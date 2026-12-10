@@ -29,7 +29,7 @@ namespace SecondBot.Client {
 
     public class IdleTalkCommand : Command {
 
-        ChatApi chatApi; // 0:mebo(free plan:1000/month), 1:OpenAI, 2:ChatGPT
+        ChatApi chatApi; // 0:mebo(free plan:1000/month), 1:OpenAI, 2:ChatGPT, 3:Gemini
         private string? mebo_apikey;
         private string? mebo_agent_id;
 
@@ -37,15 +37,21 @@ namespace SecondBot.Client {
         private string openai_prompt;
         private Dictionary<UUID, Queue<List<string>>> openai_dic = new Dictionary<UUID, Queue<List<string>>>();
 
+        private string? gemini_apikey;
+        private string? gemini_model;
+        private Dictionary<UUID, Queue<List<string>>> gemini_dic = new Dictionary<UUID, Queue<List<string>>>();
+
         public IdleTalkCommand(MyClient mclient) {
             this.mclient = mclient;
             this.chatApi = ChatApi.mebo;
         }
-        public void setKeys(ChatApi chatApi,string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string openai_prompt) {
+        public void setKeys(ChatApi chatApi,string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string openai_prompt) {
             this.chatApi = chatApi;
             this.mebo_apikey = mebo_apikey;
             this.mebo_agent_id = mebo_agent_id;
             this.openai_apikey = openai_apikey;
+            this.gemini_apikey = gemini_apikey;
+            this.gemini_model = gemini_model;
             this.openai_prompt = openai_prompt;
         }
 
@@ -86,6 +92,7 @@ namespace SecondBot.Client {
             if (this.chatApi == ChatApi.mebo) this.mebo(fromUUID, fromName, message, type);
             if (this.chatApi == ChatApi.openai) this.openai(fromUUID, fromName, message, type);
             if (this.chatApi == ChatApi.chatgpt) this.chatgpt(fromUUID, fromName, message, type);
+            if (this.chatApi == ChatApi.gemini) this.gemini(fromUUID, fromName, message, type);
             MyApplication.lastChatDateTime = DateTime.Now;
         }
 
@@ -374,6 +381,141 @@ namespace SecondBot.Client {
             } catch (Exception e) {
                 Console.WriteLine(e.Message);
                 this.mclient.Say(fromUUID, e.Message, 0, type);
+            } finally {
+                this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
+                this.mclient.Self.AnimationStop(Animations.TYPE, false);
+            }
+        }
+
+        async void gemini(UUID fromUUID, string fromName, string message ,int type) {
+            var names = new Dictionary<UUID, string>();
+            names.Add(new UUID("bb5c796d-8bc5-4fdd-8a0b-849119570fc7"), "つなかん");
+            names.Add(new UUID("4b8ef6e1-d19e-429c-8734-c39d94499873"), "Mike");
+            names.Add(new UUID("329211d0-ed42-48ee-a850-f6ec16b9c146"), "あかね");
+            names.Add(new UUID("580e4586-f5da-4bbc-a24d-f971b0608a41"), "とら");
+            names.Add(new UUID("3af08b8d-1f61-4cf1-9391-bccabfa635ca"), "マルセリーヌ");
+
+            this.mclient.Self.Chat(string.Empty, 0, ChatType.StartTyping);
+            this.mclient.Self.AnimationStart(Animations.TYPE, false);
+
+            if (this.gemini_apikey == null || this.gemini_apikey.Length == 0) {
+                this.mclient.Say(fromUUID, "gemini_apikey null", 0, type);
+
+                this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
+                this.mclient.Self.AnimationStop(Animations.TYPE, false);
+                return;
+            }
+
+            try {
+                if (message.Contains("関係を解消")) {
+                    if (gemini_dic.ContainsKey(fromUUID)) {
+                        Queue<List<string>> q = gemini_dic[fromUUID];
+                        while (q.Count > 0)
+                        {
+                            List<string>? outObj;
+                            q.TryDequeue(out outObj); // 先頭を取り出す
+                        }
+                    }
+                    throw new Exception("queueを空にしました");
+                }
+
+                string name = fromName;
+                foreach (var name_dic in names) {
+                    if (name_dic.Key == fromUUID) {
+                        name = name_dic.Value;
+                        break;
+                    }
+                }
+
+                // Gemini APIのcontents形式 (role: user / model)
+                var contents = new List<object>();
+                void AddTurn(string role, string text) {
+                    contents.Add(new {
+                        role = role,
+                        parts = new[] { new { text = text } }
+                    });
+                }
+                AddTurn("user", "あなたの名前はなんですか？");
+                AddTurn("model", "ボクの名前は立川くんだよ！");
+                AddTurn("user", "私の名前は" + name + "です。");
+                AddTurn("model", "よろしくね。" + name + "さん！");
+                AddTurn("user", "立川くんは普段何をしているの？");
+                AddTurn("model", "ボクはSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。");
+                AddTurn("user", "おはよう！");
+                AddTurn("model", "くー、みんな・・・3月を受け入れてしまっているのか・・・");
+                AddTurn("user", "( ˘ω˘ )ｽﾔｧ…");
+                AddTurn("model", "おやすー");
+
+                if (gemini_dic.ContainsKey(fromUUID)) {
+                    foreach (var item in gemini_dic[fromUUID]) {
+                        AddTurn("user", item[0]);
+                        AddTurn("model", item[1]);
+                    }
+                }
+                AddTurn("user", message);
+
+                string model = (this.gemini_model != null && this.gemini_model.Length > 0)
+                    ? this.gemini_model : "gemini-3-flash-preview";
+                var requestObject = new {
+                    systemInstruction = new {
+                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。" } }
+                    },
+                    contents = contents,
+                    generationConfig = new {
+                        maxOutputTokens = 1024
+                    }
+                };
+                string json = System.Text.Json.JsonSerializer.Serialize(requestObject);
+
+                using (var client = new HttpClient()) {
+                    var URL = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+                    var request = new HttpRequestMessage(HttpMethod.Post, URL);
+                    request.Headers.Add("x-goog-api-key", this.gemini_apikey);
+                    request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+                    var response = await client.SendAsync(request);
+                    string responseText = await response.Content.ReadAsStringAsync();
+                    if (!response.IsSuccessStatusCode) {
+                        throw new Exception("Gemini API error " + (int)response.StatusCode + ": " + responseText);
+                    }
+                    using (var document = System.Text.Json.JsonDocument.Parse(responseText)) {
+                        string answer = "";
+                        var candidates = document.RootElement.GetProperty("candidates");
+                        if (candidates.GetArrayLength() > 0
+                            && candidates[0].TryGetProperty("content", out var content)
+                            && content.TryGetProperty("parts", out var parts)) {
+                            foreach (var part in parts.EnumerateArray()) {
+                                if (part.TryGetProperty("text", out var textElement)) {
+                                    answer += textElement.GetString();
+                                }
+                            }
+                        }
+                        if (answer.Length == 0) {
+                            throw new Exception("Gemini API returned empty answer: " + responseText);
+                        }
+                        Console.WriteLine(answer);
+                        this.mclient.Say(fromUUID, answer, 0, type);
+
+                        if (gemini_dic.ContainsKey(fromUUID)) {
+                            Queue<List<string>> q = gemini_dic[fromUUID];
+                            while (q.Count > 5)
+                            {
+                                List<string>? outObj;
+                                q.TryDequeue(out outObj); // 先頭を取り出す
+                            }
+                            q.Enqueue(new List<string>() { message, answer });
+                        } else {
+                            Queue<List<string>> q2 = new Queue<List<string>>();
+                            q2.Enqueue(new List<string>() { message, answer });
+                            gemini_dic.Add(fromUUID, q2);
+                        }
+                    }
+                }
+
+            } catch (Exception e) {
+                Console.WriteLine(e.Message);
+                string mes = e.Message;
+                if (mes.Length > 500) mes = mes.Substring(0, 500);
+                this.mclient.Say(fromUUID, mes, 0, type);
             } finally {
                 this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
                 this.mclient.Self.AnimationStop(Animations.TYPE, false);

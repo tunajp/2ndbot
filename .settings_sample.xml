@@ -14,6 +14,8 @@
         <mebo_apikey></mebo_apikey>
         <mebo_agent_id></mebo_agent_id>
         <openai_apikey></openai_apikey>
+        <gemini_apikey></gemini_apikey>
+        <gemini_model>gemini-3-flash-preview</gemini_model>
         <script>scripts/default.py</script>
         <owner>ownerfirstname Resident</owner>
     </bot>
@@ -30,6 +32,8 @@
         <mebo_apikey></mebo_apikey>
         <mebo_agent_id></mebo_agent_id>
         <openai_apikey></openai_apikey>
+        <gemini_apikey></gemini_apikey>
+        <gemini_model>gemini-3-flash-preview</gemini_model>
         <script>scripts/default.py</script>
         <owner>ownerfirstname Resident</owner>
     </bot>

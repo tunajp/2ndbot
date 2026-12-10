@@ -16,6 +16,7 @@ namespace SecondBot.Client {
         mebo = 0,
         openai,
         chatgpt,
+        gemini,
     }
     public class MyApplication {
         MyClient mclient;
@@ -42,6 +43,8 @@ namespace SecondBot.Client {
         string? mebo_apikey;
         string? mebo_agent_id;
         string? openai_apikey;
+        string? gemini_apikey;
+        string? gemini_model;
         string? script;
         string owner;
 
@@ -51,7 +54,7 @@ namespace SecondBot.Client {
         private Dictionary<string, List<string>> danceDic = new Dictionary<string, List<string>>();
 
         ChatMode chatMode; // 0:指名モード 1:全レス
-        ChatApi chatApi; // 0:mebo(free plan:1000/month) 1:openai 2:chatgpt
+        ChatApi chatApi; // 0:mebo(free plan:1000/month) 1:openai 2:chatgpt 3:gemini
         private ManualResetEvent GroupsEvent = new ManualResetEvent(false);
 
         private ManualResetEvent ItemEvent = new ManualResetEvent(false);
@@ -73,14 +76,15 @@ namespace SecondBot.Client {
         private Microsoft.Scripting.Hosting.ScriptEngine scriptEngine;
         private Microsoft.Scripting.Hosting.ScriptScope scriptScope;
 
-        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? script, string owner) {
+        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string owner) {
 
             AssemblyLoadContext.Default.Unloading += MethodInvokedOnSigTerm;
 
             this.logger = new Logger(firstname + "_" + lastname);
 
             this.chatMode = ChatMode.Nominate;
-            this.chatApi = ChatApi.mebo;
+            // gemini_apikeyが設定されていたら最初からGeminiで会話する
+            this.chatApi = (gemini_apikey != null && gemini_apikey.Length > 0) ? ChatApi.gemini : ChatApi.mebo;
             this.currentAnims = new List<UUID>();
             this.followTarget = null;
             this.randomChat = true;
@@ -95,6 +99,8 @@ namespace SecondBot.Client {
             this.mebo_apikey = mebo_apikey;
             this.mebo_agent_id = mebo_agent_id;
             this.openai_apikey = openai_apikey;
+            this.gemini_apikey = gemini_apikey;
+            this.gemini_model = gemini_model;
             this.script = script;
             this.owner = owner;
 
@@ -467,7 +473,7 @@ namespace SecondBot.Client {
                             dynamic openaiPrompt = this.scriptScope.GetVariable(@"openaiPrompt");
                             string prompt = openaiPrompt(e.SourceID, e.FromName, message, 0);
 
-                            idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, prompt);
+                            idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, prompt);
                             idletalkcommand.Execute(e.SourceID, e.FromName, message, 0);
                         } catch(Exception ex) {
                             Console.WriteLine(ex.Message);
@@ -532,7 +538,7 @@ namespace SecondBot.Client {
                     dynamic openaiPrompt = this.scriptScope.GetVariable(@"openaiPrompt");
                     string prompt = openaiPrompt(fromUUID, fromName, message, type);
 
-                    idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, prompt);
+                    idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, prompt);
                     idletalkcommand.Execute(fromUUID, fromName, message, type);
                 } catch(Exception e) {
                     Console.WriteLine(e.Message);
@@ -768,6 +774,9 @@ namespace SecondBot.Client {
             } else if (message.Contains("chatgpt")) {
                 this.chatApi = ChatApi.chatgpt;
                 mes = "チャットAPIをChatGPTに変更しました。無謀な会話をお楽しみください。";
+            } else if (message.Contains("gemini") || message.Contains("ジェミニ")) {
+                this.chatApi = ChatApi.gemini;
+                mes = "チャットAPIをGeminiに変更しました。双子座の会話をお楽しみください。";
             }
             this.mclient.Say(fromUUID, mes, 0, type);
         }
