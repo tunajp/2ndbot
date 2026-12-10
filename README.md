@@ -10,6 +10,11 @@ https://mebo.work/
 
 https://openai.com/
 
+https://aistudio.google.com/ (Gemini API)
+
+.settings.xml に gemini_apikey を設定すると、起動時からGeminiで会話します。
+gemini_model でモデルを変更できます。(既定値 gemini-3-flash-preview)
+
 ```
 $ wget https://packages.microsoft.com/config/ubuntu/21.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb
 $ sudo dpkg -i packages-microsoft-prod.deb
