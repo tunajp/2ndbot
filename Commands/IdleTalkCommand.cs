@@ -309,13 +309,16 @@ namespace SecondBot.Client {
                 if (name == null) {
                     name = fromName;
                 }
+                // 名前を覚えている相手は仲いい人として「さん」付けしない
+                bool isClose = names.ContainsKey(fromUUID);
+                string callName = isClose ? name : name + "さん";
                 var messages = new List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage>();
                 //messages.Add(OpenAI.ObjectModels.RequestModels.ChatMessage.FromSystem("あなたはセクシーなお姉さんです。あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。"));
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("あなたの名前はなんですか？"));
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("ボクの名前は立川くんだよ！"));
                 if (name != null) {
                     messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("私の名前は" + name + "です。"));
-                    messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("よろしくね。" + name + "さん！"));
+                    messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("よろしくね。" + callName + "！"));
                 }
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("立川くんは普段何をしているの？"));
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("ボクはSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。"));
@@ -426,6 +429,9 @@ namespace SecondBot.Client {
                         break;
                     }
                 }
+                // 名前を覚えている相手は仲いい人として「さん」付けしない
+                bool isClose = names.ContainsKey(fromUUID);
+                string callName = isClose ? name : name + "さん";
 
                 // Gemini APIのcontents形式 (role: user / model)
                 var contents = new List<object>();
@@ -438,7 +444,7 @@ namespace SecondBot.Client {
                 AddTurn("user", "あなたの名前はなんですか？");
                 AddTurn("model", "ボクの名前は立川くんだよ！");
                 AddTurn("user", "私の名前は" + name + "です。");
-                AddTurn("model", "よろしくね。" + name + "さん！");
+                AddTurn("model", "よろしくね。" + callName + "！");
                 AddTurn("user", "立川くんは普段何をしているの？");
                 AddTurn("model", "ボクはSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。");
                 AddTurn("user", "おはよう！");
@@ -458,7 +464,7 @@ namespace SecondBot.Client {
                     ? this.gemini_model : "gemini-3-flash-preview";
                 var requestObject = new {
                     systemInstruction = new {
-                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。" } }
+                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。" + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") } }
                     },
                     contents = contents,
                     generationConfig = new {
