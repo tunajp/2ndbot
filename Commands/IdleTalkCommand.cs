@@ -71,6 +71,29 @@ namespace SecondBot.Client {
             return "以下は、この相手とのこれまでの会話の記憶です。自然に踏まえて話してください。記憶にあることを聞かれたら、覚えている範囲で答えてください。\n" + summary.Trim() + "\n";
         }
 
+        // 取扱説明書 (notecard.txt) を覚えて、コマンドの言い方を教えられるようにする。
+        // ファイルが更新されたら読み直すので、再起動なしで追随する。
+        private string commandGuideCache = "";
+        private DateTime commandGuideMtime = DateTime.MinValue;
+        private string CommandGuideInstruction() {
+            try {
+                string path = Path.Combine(AppContext.BaseDirectory, Constants.NOTECARD_TEXT_FILENAME);
+                if (!File.Exists(path)) path = Constants.NOTECARD_TEXT_FILENAME;
+                if (File.Exists(path)) {
+                    DateTime mtime = File.GetLastWriteTimeUtc(path);
+                    if (mtime != this.commandGuideMtime) {
+                        this.commandGuideCache = File.ReadAllText(path);
+                        this.commandGuideMtime = mtime;
+                    }
+                }
+            } catch (Exception ex) {
+                Console.WriteLine("failed to read notecard: " + ex.Message);
+            }
+            if (this.commandGuideCache.Length == 0) return "";
+            return "\n以下はあなたの取扱説明書です。相手がコマンドでできることを頼んでいるのに言い方が合っていないときは、実行したふりをせず、正しい言い方を1つだけ優しく教えてください。例:「ボクに座ってほしいときは『立川君休憩』って言ってみて」。通常の雑談ではコマンド案内を押し付けないでください。説明書にないコマンドを勝手に作らないでください。\n<<<取扱説明書\n"
+                + this.commandGuideCache + "\n取扱説明書>>>\n";
+        }
+
         // 伝言板・共有メモ・ブラックリスト (仲いい人だけの明示共有)
         private SharedMemoryStore shared = new SharedMemoryStore();
 
@@ -469,6 +492,7 @@ namespace SecondBot.Client {
                 string summaryInstruction = this.SummaryInstruction(fromUUID);
                 if (summaryInstruction.Length > 0) prompt += summaryInstruction;
                 prompt += this.shared.SharedInstruction(fromUUID, type == 0);
+                prompt += this.CommandGuideInstruction();
                 {
                     {
                         foreach(var item in this.memory.GetTurns(fromUUID)) {
@@ -583,8 +607,9 @@ namespace SecondBot.Client {
 
                 string summaryInstruction = this.SummaryInstruction(fromUUID);
                 string sharedInstruction = this.shared.SharedInstruction(fromUUID, type == 0);
-                if (summaryInstruction.Length + sharedInstruction.Length > 0) {
-                    messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromSystem(summaryInstruction + sharedInstruction));
+                string commandGuide = this.CommandGuideInstruction();
+                if (summaryInstruction.Length + sharedInstruction.Length + commandGuide.Length > 0) {
+                    messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromSystem(summaryInstruction + sharedInstruction + commandGuide));
                 }
                 foreach (var item in this.memory.GetTurns(fromUUID)) {
                     messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(item.User));
@@ -677,7 +702,7 @@ namespace SecondBot.Client {
                     ? this.gemini_model : "gemini-3-flash-preview";
                 var requestObject = new {
                     systemInstruction = new {
-                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。" + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) } }
+                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。" + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() } }
                     },
                     contents = contents,
                     generationConfig = new {
