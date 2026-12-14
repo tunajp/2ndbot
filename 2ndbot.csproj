@@ -16,4 +16,13 @@
     <PackageReference Include="LibreMetaverse" Version="2.0.10.575" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="notecard.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="scripts\default.py">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>
