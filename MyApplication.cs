@@ -377,12 +377,21 @@ namespace SecondBot.Client {
                 string groupName = this.activeGroupName ?? "泪橋";
                 if (groupName.Length > 0 && groupName != "none") {
                     Task.Run(() => {
-                        try {
-                            this.ActivateGroupByName(groupName);
-                        } catch (Exception ex) {
-                            // グループに所属していない等で失敗してもBOTは止めない
-                            Console.WriteLine("failed to activate group " + groupName + ": " + ex.Message);
+                        // ログイン直後はグループ一覧がまだ届いていないことがあるので、
+                        // 見つかるまで少し待って何度か試す。
+                        // グループに所属していない等で失敗してもBOTは止めない。
+                        for (int attempt = 0; attempt < 12; attempt++) {
+                            try {
+                                if (attempt > 0) {
+                                    Thread.Sleep(10000);
+                                    this.mclient.ReloadGroupsCache();
+                                }
+                                if (this.ActivateGroupByName(groupName)) return;
+                            } catch (Exception ex) {
+                                Console.WriteLine("failed to activate group " + groupName + ": " + ex.Message);
+                            }
                         }
+                        Console.WriteLine("gave up activating group " + groupName);
                     });
                 }
                 this.loiterStartRegionPos = this.mclient.Self.SimPosition;
