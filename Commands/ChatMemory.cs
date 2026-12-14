@@ -21,6 +21,8 @@ namespace SecondBot.Client {
         public string Summary { get; set; } = "";
         public List<ChatMemoryTurn> Turns { get; set; } = new List<ChatMemoryTurn>();
         public string Updated { get; set; } = "";
+        // 取扱説明書の案内を済ませたバージョン (同じ案内を繰り返さないため)
+        public int ManualVersionOffered { get; set; } = 0;
     }
 
     public class ChatMemoryStore {
@@ -111,6 +113,21 @@ namespace SecondBot.Client {
                 });
                 this.SaveLocked(data);
                 return data.Turns.Count > MaxTurnsBeforeCompaction;
+            }
+        }
+
+        public int GetManualVersionOffered(UUID uuid) {
+            lock (this.lockObject) {
+                return this.LoadLocked(uuid).ManualVersionOffered;
+            }
+        }
+
+        public void SetManualVersionOffered(UUID uuid, int version) {
+            lock (this.lockObject) {
+                var data = this.LoadLocked(uuid);
+                if (data.ManualVersionOffered >= version) return;
+                data.ManualVersionOffered = version;
+                this.SaveLocked(data);
             }
         }
 
