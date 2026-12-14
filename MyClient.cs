@@ -47,11 +47,23 @@ namespace SecondBot.Client {
                     return UUID.Zero;
             }
             lock(GroupsCache) {
-                if (GroupsCache.Count > 0) {
-                    foreach (Group currentGroup in GroupsCache.Values)
-                        if (String.Equals(currentGroup.Name, groupName, StringComparison.CurrentCultureIgnoreCase))
-                            return currentGroup.ID;
+                foreach (Group currentGroup in GroupsCache.Values)
+                    if (String.Equals(currentGroup.Name, groupName, StringComparison.CurrentCultureIgnoreCase))
+                        return currentGroup.ID;
+                // 完全一致しなければ、名前を含むグループが1つだけのときにそれを使う
+                // (正式名称に前後が付いている場合の救済)
+                UUID partial = UUID.Zero;
+                bool ambiguous = false;
+                foreach (Group currentGroup in GroupsCache.Values) {
+                    if (currentGroup.Name != null && currentGroup.Name.Contains(groupName)) {
+                        if (partial != UUID.Zero) { ambiguous = true; break; }
+                        partial = currentGroup.ID;
+                    }
                 }
+                if (!ambiguous && partial != UUID.Zero) return partial;
+                // 見つからないときは、所属グループ一覧をログに残して原因を追えるようにする
+                Console.WriteLine("groups cache (" + GroupsCache.Count + "): "
+                    + String.Join(", ", GroupsCache.Values.Select(g => g.Name + " [" + g.ID + "]")));
             }
             return UUID.Zero;
         }
