@@ -15,6 +15,9 @@ https://aistudio.google.com/ (Gemini API)
 .settings.xml に gemini_apikey を設定すると、起動時からGeminiで会話します。
 gemini_model でモデルを変更できます。(既定値 gemini-3-flash-preview)
 
+ログインすると、.settings.xml の active_group で指定したグループを自動でアクティブにします。(未指定なら泪橋、空か none で無効)
+起動直後にグループ表示が文字化けしたままになる問題への対処です。
+
 会話の記憶
 
 相手ごとの会話は memory/<UUID>.json に保存され、再起動しても引き継がれます。

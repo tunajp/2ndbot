@@ -46,6 +46,7 @@ namespace SecondBot.Client {
         string? gemini_apikey;
         string? gemini_model;
         string? script;
+        string? activeGroupName;
         string owner;
 
         MeCabIpaDicTagger tagger;
@@ -76,7 +77,7 @@ namespace SecondBot.Client {
         private Microsoft.Scripting.Hosting.ScriptEngine scriptEngine;
         private Microsoft.Scripting.Hosting.ScriptScope scriptScope;
 
-        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string owner) {
+        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string? active_group, string owner) {
 
             AssemblyLoadContext.Default.Unloading += MethodInvokedOnSigTerm;
 
@@ -102,6 +103,7 @@ namespace SecondBot.Client {
             this.gemini_apikey = gemini_apikey;
             this.gemini_model = gemini_model;
             this.script = script;
+            this.activeGroupName = active_group;
             this.owner = owner;
 
             this.tagger = MeCabIpaDicTagger.Create();
@@ -368,6 +370,21 @@ namespace SecondBot.Client {
             String mes = await SecondLifeFeedCommand.feed();
             if (e.Status == LoginStatus.Success) {
                 Console.WriteLine("Login success");
+                // 起動直後はグループ表示が文字化けしたままになるので、
+                // ログインしたら自動でアクティブグループを設定し直す。
+                // .settings.xml の active_group で指定でき、未指定なら泪橋、
+                // 空か none なら何もしない。
+                string groupName = this.activeGroupName ?? "泪橋";
+                if (groupName.Length > 0 && groupName != "none") {
+                    Task.Run(() => {
+                        try {
+                            this.ActivateGroupByName(groupName);
+                        } catch (Exception ex) {
+                            // グループに所属していない等で失敗してもBOTは止めない
+                            Console.WriteLine("failed to activate group " + groupName + ": " + ex.Message);
+                        }
+                    });
+                }
                 this.loiterStartRegionPos = this.mclient.Self.SimPosition;
                 this.mclient.Self.Chat(mes, 0, ChatType.Normal);
                 try {
@@ -704,24 +721,32 @@ namespace SecondBot.Client {
                 return;
             }
             string groupName = arr1[arr1.Length-1];
+            this.ActivateGroupByName(groupName);
+        }
+        // グループ名からアクティブグループを設定する。成功したら true。
+        bool ActivateGroupByName(string groupName) {
             Console.WriteLine(groupName);
-
+            // グループに所属していないBOTでも詰まらないよう、
+            // 取得待ちは GroupName2UUID 側の10秒・設定待ちは30秒で打ち切る
             UUID groupUUID = this.mclient.GroupName2UUID(groupName);
             Console.WriteLine(groupUUID);
-            if (UUID.Zero != groupUUID) {
-                EventHandler<PacketReceivedEventArgs> pcallback = AgentDataUpdateHandler;
-                this.mclient.Network.RegisterCallback(PacketType.AgentDataUpdate, pcallback);
-
-                Console.WriteLine("setting " + groupName + " as active group");
-                this.mclient.Groups.ActivateGroup(groupUUID);
-                GroupsEvent.WaitOne(30000, false);
-
-                this.mclient.Network.UnregisterCallback(PacketType.AgentDataUpdate, pcallback);
-                GroupsEvent.Reset();
-
-                if (String.IsNullOrEmpty(activeGroup))
-                Console.WriteLine(this.mclient.ToString() + " failed to activate the group " + groupName);
+            if (UUID.Zero == groupUUID) {
+                Console.WriteLine("group not found: " + groupName);
+                return false;
             }
+            EventHandler<PacketReceivedEventArgs> pcallback = AgentDataUpdateHandler;
+            this.mclient.Network.RegisterCallback(PacketType.AgentDataUpdate, pcallback);
+            Console.WriteLine("setting " + groupName + " as active group");
+            this.mclient.Groups.ActivateGroup(groupUUID);
+            GroupsEvent.WaitOne(30000, false);
+            this.mclient.Network.UnregisterCallback(PacketType.AgentDataUpdate, pcallback);
+            GroupsEvent.Reset();
+            if (String.IsNullOrEmpty(activeGroup)) {
+                Console.WriteLine(this.mclient.ToString() + " failed to activate the group " + groupName);
+                return false;
+            }
+            Console.WriteLine("active group: " + activeGroup);
+            return true;
         }
         void gotoHomeCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.loiter = false;
