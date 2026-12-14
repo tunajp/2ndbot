@@ -17,8 +17,8 @@
         <gemini_apikey></gemini_apikey>
         <gemini_model>gemini-3-flash-preview</gemini_model>
         <script>scripts/default.py</script>
-        <!-- ログイン時に自動で設定するアクティブグループ。未指定なら泪橋、空かnoneで無効 -->
-        <active_group>泪橋</active_group>
+        <!-- ログイン時に自動で設定するアクティブグループ。未指定ならNAMIDABASHI（泪橋）、空かnoneで無効 -->
+        <active_group>NAMIDABASHI</active_group>
         <owner>ownerfirstname Resident</owner>
     </bot>
     <bot>
@@ -37,8 +37,8 @@
         <gemini_apikey></gemini_apikey>
         <gemini_model>gemini-3-flash-preview</gemini_model>
         <script>scripts/default.py</script>
-        <!-- ログイン時に自動で設定するアクティブグループ。未指定なら泪橋、空かnoneで無効 -->
-        <active_group>泪橋</active_group>
+        <!-- ログイン時に自動で設定するアクティブグループ。未指定ならNAMIDABASHI（泪橋）、空かnoneで無効 -->
+        <active_group>NAMIDABASHI</active_group>
         <owner>ownerfirstname Resident</owner>
     </bot>
 </bots>
