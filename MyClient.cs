@@ -41,7 +41,7 @@ namespace SecondBot.Client {
             UUID tryUUID;
             if (UUID.TryParse(groupName,out tryUUID))
                     return tryUUID;
-            if (null == GroupsCache) {
+            if (null == GroupsCache || GroupsCache.Count == 0) {
                     ReloadGroupsCache();
                 if (null == GroupsCache)
                     return UUID.Zero;
