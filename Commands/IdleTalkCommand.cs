@@ -202,7 +202,7 @@ namespace SecondBot.Client {
         // そうでなければ通常の会話に回す。
         private bool TryHandleNaturalBoardMessage(UUID fromUUID, string fromName, string text, int type) {
             Match match = Regex.Match(text,
-                @"^(.+?)(に|へ)[、\s]*(.+?)(って|と)?(言っといて|言っておいて|伝えておいて|伝言しておいて)(ね|よ)?([。、,.].*)?$",
+                @"^(.+?)(に|へ)[、\s]*(.+?)(って|と)?(言っといて|言っておいて|いっといて|いっておいて|伝えておいて|つたえておいて|伝言しておいて|でんごんしておいて)(ね|よ)?([。、,.].*)?$",
                 RegexOptions.Singleline);
             string toName;
             string body;
