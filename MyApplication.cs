@@ -376,7 +376,14 @@ namespace SecondBot.Client {
                 // 空か none なら何もしない。
                 string groupName = this.activeGroupName ?? "泪橋";
                 if (groupName.Length > 0 && groupName != "none") {
-                    Task.Run(() => this.ActivateGroupByName(groupName));
+                    Task.Run(() => {
+                        try {
+                            this.ActivateGroupByName(groupName);
+                        } catch (Exception ex) {
+                            // グループに所属していない等で失敗してもBOTは止めない
+                            Console.WriteLine("failed to activate group " + groupName + ": " + ex.Message);
+                        }
+                    });
                 }
                 this.loiterStartRegionPos = this.mclient.Self.SimPosition;
                 this.mclient.Self.Chat(mes, 0, ChatType.Normal);
@@ -719,6 +726,8 @@ namespace SecondBot.Client {
         // グループ名からアクティブグループを設定する。成功したら true。
         bool ActivateGroupByName(string groupName) {
             Console.WriteLine(groupName);
+            // グループに所属していないBOTでも詰まらないよう、
+            // 取得待ちは GroupName2UUID 側の10秒・設定待ちは30秒で打ち切る
             UUID groupUUID = this.mclient.GroupName2UUID(groupName);
             Console.WriteLine(groupUUID);
             if (UUID.Zero == groupUUID) {
