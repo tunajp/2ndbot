@@ -36,6 +36,8 @@ namespace SecondBot.Client {
         private List<Primitive>? MovementTargetPrims;
 
         string? activeGroup;
+        // 「立川君終了」による意図的なログアウトかどうか
+        private bool intentionalExit = false;
 
         List<string> nicknames;
         string? home;
@@ -358,6 +360,7 @@ namespace SecondBot.Client {
         }
 
         public void exitApp() {
+            this.intentionalExit = true;
             this.loiter = false;
             this.stopDance();
             this.mclient.Network.Logout();
@@ -428,7 +431,9 @@ namespace SecondBot.Client {
             this.tagger.Dispose();
             Console.WriteLine("残り:" + Program.myAppCount);
             if (Program.myAppCount == 0) {
-                Environment.Exit(0);
+                // 意図しない切断は異常終了として、systemdの自動再起動に任せる。
+                // 「立川君終了」のときだけ正常終了して再起動させない。
+                Environment.Exit(this.intentionalExit ? 0 : 1);
             }
         }
 
