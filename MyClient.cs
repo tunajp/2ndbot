@@ -38,6 +38,8 @@ namespace SecondBot.Client {
             GroupsEvent.Set();
         }
         public UUID GroupName2UUID(String groupName) {
+            // 通称で呼ばれているグループの正式名称への読み替え
+            if (groupName == "泪橋") groupName = "NAMIDABASHI";
             UUID tryUUID;
             if (UUID.TryParse(groupName,out tryUUID))
                     return tryUUID;

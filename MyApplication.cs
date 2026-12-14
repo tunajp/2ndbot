@@ -372,9 +372,9 @@ namespace SecondBot.Client {
                 Console.WriteLine("Login success");
                 // 起動直後はグループ表示が文字化けしたままになるので、
                 // ログインしたら自動でアクティブグループを設定し直す。
-                // .settings.xml の active_group で指定でき、未指定なら泪橋、
+                // .settings.xml の active_group で指定でき、未指定ならNAMIDABASHI（泪橋）、
                 // 空か none なら何もしない。
-                string groupName = this.activeGroupName ?? "泪橋";
+                string groupName = this.activeGroupName ?? "NAMIDABASHI";
                 if (groupName.Length > 0 && groupName != "none") {
                     Task.Run(() => {
                         // ログイン直後はグループ一覧がまだ届いていないことがあるので、
