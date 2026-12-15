@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+
+namespace SecondBot.Client {
+
+    // お気に入りの場所への定期巡回。
+    //
+    // セキュリティの前提 (設計時にGeminiのレビューを受けた):
+    // - 巡回先と時間帯は patrol.json (実行ファイルと同じ場所、Git管理外、権限600)。
+    //   チャットからは追加・変更できない。運用者がファイルを編集する形のみ。
+    // - 移動時に場所名を周囲へ言わない。開始時刻にゆらぎを持たせ、行動を予測されにくくする。
+    // - 手動テレポの後は30分間巡回を止め、手動移動と巡回の引き戻し合い (往復ループ) を防ぐ。
+    // - テレポート失敗が続く場所は、その時間帯の間あきらめる (サーキットブレーカー)。
+    //
+    // patrol.json の例は patrol_sample.json を参照。変更は再起動なしで読み直し、
+    // 壊れたJSONでは前の設定を保持する。時刻は日本時間 (JST, UTC+9) で判定する。
+
+    public class PatrolPlace {
+        public string Name { get; set; } = "";
+        public string Sim { get; set; } = "";
+        public float X { get; set; }
+        public float Y { get; set; }
+        public float Z { get; set; }
+        // "HH:mm"。空なら時間帯なし (既定の場所として使う)
+        public string From { get; set; } = "";
+        public string To { get; set; } = "";
+    }
+
+    public class PatrolConfig {
+        public bool Enabled { get; set; } = false;
+        // 開始時刻のゆらぎ (分)。0で無効
+        public int JitterMinutes { get; set; } = 5;
+        public List<PatrolPlace> Places { get; set; } = new List<PatrolPlace>();
+        // 時間帯に当てはまらないときにいる場所の Name。空なら巡回しない
+        public string DefaultPlace { get; set; } = "";
+    }
+
+    public class Patrol {
+        private readonly string configPath;
+        private PatrolConfig config = new PatrolConfig();
+        private DateTime configMtime = DateTime.MinValue;
+        private bool paused = false;
+        private DateTime suspendUntil = DateTime.MinValue; // 手動テレポ後の抑制
+        private string currentPlaceName = "";              // 最後に巡回で移動した (or いるはずの) 場所
+        private string failedPlaceName = "";
+        private int failCount = 0;
+        private DateTime nextRetry = DateTime.MinValue;
+        private DateTime lastCheck = DateTime.MinValue;
+
+        public Patrol() {
+            this.configPath = Path.Combine(AppContext.BaseDirectory, "patrol.json");
+        }
+
+        public bool Paused => this.paused;
+        public void Pause() { this.paused = true; }
+        public void Resume() { this.paused = false; this.currentPlaceName = ""; }
+
+        // 手動テレポ (既存コマンド・招待・帰宅) の後に呼ぶ。30分間は巡回で引き戻さない。
+        public void SuspendForManualMove() {
+            this.suspendUntil = DateTime.UtcNow.AddMinutes(30);
+            this.currentPlaceName = "";
+        }
+
+        private void ReloadConfig() {
+            try {
+                if (!File.Exists(this.configPath)) return;
+                DateTime mtime = File.GetLastWriteTimeUtc(this.configPath);
+                if (mtime == this.configMtime) return;
+                string json = File.ReadAllText(this.configPath);
+                var loaded = JsonSerializer.Deserialize<PatrolConfig>(json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (loaded == null) return;
+                loaded.Places = (loaded.Places ?? new List<PatrolPlace>()).FindAll(IsValidPlace);
+                this.config = loaded;
+                this.configMtime = mtime;
+                this.currentPlaceName = "";
+                this.failCount = 0;
+                Console.WriteLine("patrol: config loaded, enabled=" + loaded.Enabled
+                    + ", places=" + loaded.Places.Count);
+            } catch (Exception ex) {
+                // 壊れたJSONや書き込み途中の読み込みでは前の設定を保持する
+                Console.WriteLine("patrol: failed to load patrol.json, keeping previous config: " + ex.Message);
+            }
+        }
+
+        private static bool IsValidPlace(PatrolPlace p) {
+            if (p == null || string.IsNullOrWhiteSpace(p.Name) || string.IsNullOrWhiteSpace(p.Sim)) return false;
+            if (p.X < 0 || p.X > 256 || p.Y < 0 || p.Y > 256 || p.Z < 0 || p.Z > 4096) return false;
+            bool hasFrom = !string.IsNullOrWhiteSpace(p.From);
+            bool hasTo = !string.IsNullOrWhiteSpace(p.To);
+            if (hasFrom != hasTo) return false;
+            if (hasFrom && (!TryParseTime(p.From, out _) || !TryParseTime(p.To, out _))) return false;
+            return true;
+        }
+
+        private static bool TryParseTime(string s, out int minutes) {
+            minutes = 0;
+            var parts = (s ?? "").Trim().Split(':');
+            if (parts.Length != 2) return false;
+            if (!int.TryParse(parts[0], out int h) || !int.TryParse(parts[1], out int m)) return false;
+            if (h < 0 || h > 23 || m < 0 || m > 59) return false;
+            minutes = h * 60 + m;
+            return true;
+        }
+
+        // その日のその場所の開始ゆらぎ (分)。日付と場所名から決まるので、同じ日は安定する。
+        private int JitterFor(PatrolPlace place, DateTime jstNow) {
+            int max = this.config.JitterMinutes;
+            if (max <= 0) return 0;
+            int hash = (jstNow.ToString("yyyyMMdd") + place.Name).GetHashCode();
+            return Math.Abs(hash) % (max + 1);
+        }
+
+        // 現在いるべき場所。なければ null。
+        public PatrolPlace TargetPlace(DateTime utcNow) {
+            DateTime jst = utcNow.AddHours(9);
+            int nowMin = jst.Hour * 60 + jst.Minute;
+            foreach (var place in this.config.Places) {
+                if (string.IsNullOrWhiteSpace(place.From)) continue;
+                TryParseTime(place.From, out int from);
+                TryParseTime(place.To, out int to);
+                from += this.JitterFor(place, jst);
+                bool inRange = from < to
+                    ? (nowMin >= from && nowMin < to)
+                    : (nowMin >= from || nowMin < to); // 日付跨ぎ
+                if (inRange) return place;
+            }
+            if (!string.IsNullOrWhiteSpace(this.config.DefaultPlace)) {
+                return this.config.Places.Find(p => p.Name == this.config.DefaultPlace);
+            }
+            return null;
+        }
+
+        // 1分ごとに呼ばれる想定。移動が必要なら移動先を返し、呼び出し側がテレポートする。
+        // 会話中かどうかは呼び出し側が判定して渡す。
+        public PatrolPlace Check(bool inConversation, string currentSim) {
+            DateTime utcNow = DateTime.UtcNow;
+            if ((utcNow - this.lastCheck).TotalSeconds < 50) return null;
+            this.lastCheck = utcNow;
+            this.ReloadConfig();
+            if (!this.config.Enabled || this.paused) return null;
+            if (utcNow < this.suspendUntil) return null;
+            if (inConversation) return null; // 会話が終わるまで延期
+
+            var target = this.TargetPlace(utcNow);
+            if (target == null) return null;
+            if (target.Name == this.currentPlaceName) return null;
+            // 既にそのシムにいて、巡回で来たのではない場合も、移動は不要として記録だけする
+            if (string.Equals(target.Sim, currentSim, StringComparison.OrdinalIgnoreCase)
+                && this.currentPlaceName.Length == 0 && this.failCount == 0) {
+                this.currentPlaceName = target.Name;
+                return null;
+            }
+            if (target.Name == this.failedPlaceName) {
+                if (this.failCount >= 3) return null; // その時間帯はあきらめる
+                if (utcNow < this.nextRetry) return null;
+            }
+            return target;
+        }
+
+        public void ReportResult(PatrolPlace place, bool success) {
+            if (success) {
+                this.currentPlaceName = place.Name;
+                this.failedPlaceName = "";
+                this.failCount = 0;
+                Console.WriteLine("patrol: moved to " + place.Name);
+            } else {
+                if (this.failedPlaceName != place.Name) {
+                    this.failedPlaceName = place.Name;
+                    this.failCount = 0;
+                }
+                this.failCount++;
+                this.nextRetry = DateTime.UtcNow.AddMinutes(10);
+                Console.WriteLine("patrol: teleport to " + place.Name + " failed ("
+                    + this.failCount + " times)");
+            }
+        }
+    }
+}

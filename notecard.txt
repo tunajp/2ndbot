@@ -132,3 +132,6 @@ tachikawa button click チャンネル番号 インデックス ボタン名 オ
 ■その他問い合わせ先等
 In world:tunakan Manga
 GitHub:https://github.com/tunajp/2ndbot
+
+立川君巡回止めて / 立川君巡回再開 (オーナーのみ)
+    お気に入りの場所への定期巡回を一時停止・再開します。

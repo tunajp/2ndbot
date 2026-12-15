@@ -29,6 +29,7 @@ namespace SecondBot.Client {
         private bool randomChat;
 
         private bool loiter;
+        private Patrol patrol = new Patrol();
         private bool dancing;
         private DateTime lastLoiterDateTime;
         private Vector3 loiterStartRegionPos;
@@ -135,6 +136,8 @@ namespace SecondBot.Client {
             commandDic.Add("rightCommand", new List<string>(){"右へ", "to right"});
             commandDic.Add("leftCommand", new List<string>(){"左へ", "to left"});
             commandDic.Add("loiterCommand", new List<string>(){"うろうろ", "loiter"});
+            commandDic.Add("patrolPauseCommand", new List<string>(){"巡回止めて", "巡回停止", "patrol pause"});
+            commandDic.Add("patrolResumeCommand", new List<string>(){"巡回再開", "patrol resume"});
             commandDic.Add("randomCommand", new List<string>(){"ランダム発言", "random message"});
             commandDic.Add("animListCommand", new List<string>(){"アニメリスト", "anim list"});
             commandDic.Add("animCommand", new List<string>(){"アニメ", "anim"});
@@ -520,6 +523,7 @@ namespace SecondBot.Client {
 
             switch (e.IM.Dialog) {
                 case InstantMessageDialog.RequestTeleport:
+                    this.patrol.SuspendForManualMove();
                     this.loiter = false;
                     this.stopDance();
                     Console.WriteLine("Accepting teleport lure:" + e.IM.FromAgentName);
@@ -696,6 +700,7 @@ namespace SecondBot.Client {
             this.mclient.Self.AutoPilotCancel();
         }
         void teleportCommand(UUID fromUUID, string fromName, string message ,int type) {
+            this.patrol.SuspendForManualMove();
             this.loiter = false;
             this.stopDance();
             this.dancing = false;
@@ -763,6 +768,7 @@ namespace SecondBot.Client {
             return true;
         }
         void gotoHomeCommand(UUID fromUUID, string fromName, string message ,int type) {
+            this.patrol.SuspendForManualMove();
             this.loiter = false;
             this.stopDance();
             this.dancing = false;
@@ -892,6 +898,16 @@ namespace SecondBot.Client {
         }
         void leftCommand(UUID fromUUID, string fromName, string message ,int type) {
             movecommand.Left();
+        }
+        void patrolPauseCommand(UUID fromUUID, string fromName, string message ,int type) {
+            if (fromName != this.owner) return;
+            this.patrol.Pause();
+            this.mclient.Say(fromUUID, "巡回を止めたよ", 0, type);
+        }
+        void patrolResumeCommand(UUID fromUUID, string fromName, string message ,int type) {
+            if (fromName != this.owner) return;
+            this.patrol.Resume();
+            this.mclient.Say(fromUUID, "巡回を再開するよ", 0, type);
         }
         void loiterCommand(UUID fromUUID, string fromName, string message ,int type) {
             //this.findRandomObject();
@@ -1223,6 +1239,24 @@ namespace SecondBot.Client {
             //    if (c.Active)
             //        c.Think();
             this.follow();
+            try {
+                bool inConversation = (DateTime.Now - MyApplication.lastChatDateTime).TotalMinutes < 5
+                    || this.dancing || this.followTarget != null;
+                string currentSim = this.mclient.Network.CurrentSim != null
+                    ? this.mclient.Network.CurrentSim.Name : "";
+                var patrolTarget = this.patrol.Check(inConversation, currentSim);
+                if (patrolTarget != null) {
+                    this.loiter = false;
+                    standupcommand.setCurrentAnims(this.currentAnims);
+                    standupcommand.Execute(UUID.Zero, "", "", 0);
+                    bool ok = this.mclient.Self.Teleport(patrolTarget.Sim,
+                        new Vector3(patrolTarget.X, patrolTarget.Y, patrolTarget.Z));
+                    if (!ok) Console.WriteLine("patrol: " + this.mclient.Self.TeleportMessage);
+                    this.patrol.ReportResult(patrolTarget, ok);
+                }
+            } catch (Exception ex) {
+                Console.WriteLine("patrol: " + ex.Message);
+            }
             if (this.randomChat) {
                 TimeSpan d = DateTime.Now - MyApplication.lastChatDateTime;
                 if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER) {
