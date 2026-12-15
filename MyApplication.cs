@@ -34,6 +34,8 @@ namespace SecondBot.Client {
         private DateTime lastLoiterDateTime;
         private Vector3 loiterStartRegionPos;
         static public DateTime lastChatDateTime;
+        // 相手から話しかけられた最後の時刻 (自分のランダム発言では更新しない)。巡回・うろうろの会話中判定用。
+        static public DateTime lastIncomingChatDateTime = DateTime.MinValue;
         private List<Primitive>? MovementTargetPrims;
 
         string? activeGroup;
@@ -1240,7 +1242,7 @@ namespace SecondBot.Client {
             //        c.Think();
             this.follow();
             try {
-                bool inConversation = (DateTime.Now - MyApplication.lastChatDateTime).TotalMinutes < 5
+                bool inConversation = (DateTime.Now - MyApplication.lastIncomingChatDateTime).TotalMinutes < 5
                     || this.dancing || this.followTarget != null;
                 string currentSim = this.mclient.Network.CurrentSim != null
                     ? this.mclient.Network.CurrentSim.Name : "";
