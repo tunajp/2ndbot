@@ -380,6 +380,7 @@ namespace SecondBot.Client {
         }
 
         public override void Execute(UUID fromUUID, string fromName, string message ,int type) {
+            MyApplication.lastIncomingChatDateTime = DateTime.Now;
             // エラーメッセージっぽいのと日本語が含まれないのはチャットから除外
             if (message.Contains("User not online")) {
                 return;
