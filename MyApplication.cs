@@ -1246,7 +1246,8 @@ namespace SecondBot.Client {
                     || this.dancing || this.followTarget != null;
                 string currentSim = this.mclient.Network.CurrentSim != null
                     ? this.mclient.Network.CurrentSim.Name : "";
-                var patrolTarget = this.patrol.Check(inConversation, currentSim);
+                var patrolTarget = this.mclient.Network.Connected
+                    ? this.patrol.Check(inConversation, currentSim) : null;
                 if (patrolTarget != null) {
                     this.loiter = false;
                     standupcommand.setCurrentAnims(this.currentAnims);
