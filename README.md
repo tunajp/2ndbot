@@ -70,7 +70,7 @@ $ dotnet publish
 運用者側から定期的に取得します。`.settings.xml`（認証情報）は含めません（ホワイトリスト方式）。
 
 ```
-$ BACKUP_DIR=~/tachikawa-backups ./scripts/backup-from-vm.sh
+$ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 ```
 
 保存先は権限700、ファイルは600、直近14世代を保持します。

@@ -4,7 +4,7 @@
 # .settings.xml（認証情報）はホワイトリスト方式で含めない。
 #
 # 使い方:
-#   BACKUP_DIR=~/tachikawa-backups ./scripts/backup-from-vm.sh
+#   BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 # 環境変数:
 #   VM_NAME   (既定 tachikawavm)
 #   VM_ZONE   (既定 us-west1-b)
