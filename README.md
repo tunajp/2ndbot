@@ -63,3 +63,15 @@ $ dotnet run
 
 $ dotnet publish
 ```
+
+## バックアップ
+
+会話記憶（`memory/`）・`friends.json`・`patrol.json`・`log/` はVM上にしかないため、
+運用者側から定期的に取得します。`.settings.xml`（認証情報）は含めません（ホワイトリスト方式）。
+
+```
+$ BACKUP_DIR=~/tachikawa-backups ./scripts/backup-from-vm.sh
+```
+
+保存先は権限700、ファイルは600、直近14世代を保持します。
+取得後にsha256で整合性を確認し、失敗した場合は異常終了して古い世代を消しません。
