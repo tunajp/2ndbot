@@ -374,10 +374,48 @@ namespace SecondBot.Client {
         void MethodInvokedOnSigTerm(AssemblyLoadContext sender) {
             Console.WriteLine("SIGHUP");
         }
+
+        // ログイン失敗の記録（無限ループ防止用）。アプリのフォルダに
+        // 失敗時刻（UTC ticks）を1行ずつ残し、30分以内の回数を数える。
+        static string LoginFailureFile =>
+            System.IO.Path.Combine(AppContext.BaseDirectory, "login-failures.txt");
+
+        static int RecordLoginFailure() {
+            try {
+                var now = DateTime.UtcNow;
+                var times = new List<DateTime>();
+                if (System.IO.File.Exists(LoginFailureFile)) {
+                    foreach (var line in System.IO.File.ReadAllLines(LoginFailureFile)) {
+                        if (long.TryParse(line.Trim(), out long ticks)) {
+                            var t = new DateTime(ticks, DateTimeKind.Utc);
+                            if (now - t < TimeSpan.FromMinutes(30)) times.Add(t);
+                        }
+                    }
+                }
+                times.Add(now);
+                System.IO.File.WriteAllLines(LoginFailureFile,
+                    times.Select(t => t.Ticks.ToString()));
+                return times.Count;
+            } catch (Exception ex) {
+                Console.WriteLine("failed to record login failure: " + ex.Message);
+                return 1;
+            }
+        }
+
+        static void ClearLoginFailures() {
+            try {
+                if (System.IO.File.Exists(LoginFailureFile)) {
+                    System.IO.File.Delete(LoginFailureFile);
+                }
+            } catch (Exception ex) {
+                Console.WriteLine("failed to clear login failures: " + ex.Message);
+            }
+        }
         async void Network_OnLogin(object? sender, LoginProgressEventArgs e) {
             String mes = await SecondLifeFeedCommand.feed();
             if (e.Status == LoginStatus.Success) {
                 Console.WriteLine("Login success");
+                ClearLoginFailures();
                 // 起動直後はグループ表示が文字化けしたままになるので、
                 // ログインしたら自動でアクティブグループを設定し直す。
                 // .settings.xml の active_group で指定でき、未指定ならNAMIDABASHI（泪橋）、
@@ -414,12 +452,17 @@ namespace SecondBot.Client {
                 }
             }
             else if (e.Status == LoginStatus.Failed) {
-                Console.WriteLine("Login Failed");
+                Console.WriteLine("Login Failed: " + e.Message);
                 Program.myAppCount -= 1;
                 this.tagger.Dispose();
                 if (Program.myAppCount == 0) {
                     Console.WriteLine(mes);
-                    Environment.Exit(0);
+                    // ログイン失敗も異常終了にしてsystemdの自動再起動に任せる。
+                    // ただし30分以内に5回失敗したら、無限ループ防止のため
+                    // 正常終了して止める（朝夜の定期報告で気づける）。
+                    int failures = RecordLoginFailure();
+                    Console.WriteLine("login failures in last 30min: " + failures);
+                    Environment.Exit(failures >= 5 ? 0 : 1);
                 }
                 return;
             }
