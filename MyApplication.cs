@@ -415,6 +415,7 @@ namespace SecondBot.Client {
             String mes = await SecondLifeFeedCommand.feed();
             if (e.Status == LoginStatus.Success) {
                 Console.WriteLine("Login success");
+                ConnectionStats.RecordLogin();
                 ClearLoginFailures();
                 // 起動直後はグループ表示が文字化けしたままになるので、
                 // ログインしたら自動でアクティブグループを設定し直す。
@@ -475,6 +476,7 @@ namespace SecondBot.Client {
         }
         void Network_OnDisconnected(object? sender, DisconnectedEventArgs e) {
             Console.WriteLine("Disconnected");
+            ConnectionStats.RecordDisconnect();
             Program.myAppCount -= 1;
             this.tagger.Dispose();
             Console.WriteLine("残り:" + Program.myAppCount);
