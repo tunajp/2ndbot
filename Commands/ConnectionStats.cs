@@ -17,7 +17,7 @@ namespace SecondBot.Client {
             public string LastDisconnectUtc { get; set; } = "";
         }
 
-        static string FilePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "stats.json");
+        static string FilePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "log", "stats.json");
 
         public static void RecordLogin() => Update(s => {
             s.LoginCount++;
@@ -34,6 +34,7 @@ namespace SecondBot.Client {
                 try {
                     var stats = Load();
                     change(stats);
+                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                     var tmp = FilePath + ".tmp";
                     File.WriteAllText(tmp, JsonSerializer.Serialize(stats, new JsonSerializerOptions { WriteIndented = true }));
                     File.Move(tmp, FilePath, true);
