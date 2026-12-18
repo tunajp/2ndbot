@@ -27,7 +27,7 @@ namespace SecondBot.Client {
         public string From { get; set; } = "";
         public string To { get; set; } = "";
         // この場所でできることの候補。自律行動が気分で選ぶ。
-        // loiter (うろうろ) / sit_pad (ダンスパッドに座る) / stand (立つ) / idle (ぼーっとする)
+        // loiter (うろうろ) / sit_pad (ダンスパッドに座る) / sit_chair (椅子に座る) / stand (立つ) / idle (ぼーっとする)
         public List<string> Actions { get; set; } = new List<string>();
     }
 

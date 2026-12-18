@@ -346,6 +346,7 @@ namespace SecondBot.Client {
                 switch (action) {
                     case "dance_solo": this.danceCommand(fromUUID, fromName, "", type); break;
                     case "sit_pad": this.sitDancePad(); break;
+                    case "sit_chair": this.sitChair(); break;
                     case "stand": this.standCommand(fromUUID, fromName, "", type); break;
                     case "loiter": this.loiterCommand(fromUUID, fromName, "", type); break;
                     case "stop": this.stopCommand(fromUUID, fromName, "", type); break;
@@ -1014,7 +1015,10 @@ namespace SecondBot.Client {
         // ダンスパッドに座ってみんなと踊る (一人で踊る danceCommand とは別)。
         // 近くのオブジェクトから名前でパッドを探して座る。見つからない場合は
         // 周囲のオブジェクト名をログに残す (実データで正式名称を確定するため)。
-        void sitDancePad() {
+        void sitDancePad() { this.sitNearbyObject(new[] { "Dance" }, "dance pad"); }
+        // 近くの椅子に座る (ダンスパッドとは別)。
+        void sitChair() { this.sitNearbyObject(new[] { "Chair", "Stool", "Bench", "Sofa" }, "chair"); }
+        void sitNearbyObject(string[] keywords, string label) {
             Vector3 location = this.mclient.Self.SimPosition;
             var prims = this.mclient.Network.CurrentSim.ObjectsPrimitives.FindAll(
                 prim => prim.ParentID == 0 && prim.Position != Vector3.Zero
@@ -1026,16 +1030,16 @@ namespace SecondBot.Client {
                 string name = prim.Properties?.Name ?? "";
                 float dist = Vector3.Distance(prim.Position, location);
                 Console.WriteLine("nearby object: " + name + " dist=" + dist.ToString("0.0"));
-                if (name.IndexOf("Dance", StringComparison.OrdinalIgnoreCase) >= 0 && dist < best) {
+                if (Array.Exists(keywords, k => name.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) && dist < best) {
                     pad = prim; best = dist;
                 }
             }
             if (pad != null) {
-                Console.WriteLine("sit dance pad: " + pad.Properties.Name + " dist=" + best.ToString("0.0"));
+                Console.WriteLine("sit " + label + ": " + pad.Properties.Name + " dist=" + best.ToString("0.0"));
                 this.mclient.Self.RequestSit(pad.ID, Vector3.Zero);
                 this.mclient.Self.Sit();
             } else {
-                Console.WriteLine("sit dance pad: pad not found nearby");
+                Console.WriteLine("sit " + label + ": not found nearby");
             }
         }
         async void secondLifeCommand(UUID fromUUID, string fromName, string message ,int type) {
@@ -1485,6 +1489,10 @@ namespace SecondBot.Client {
                 case "sit_pad":
                     this.loiter = false;
                     this.sitDancePad();
+                    break;
+                case "sit_chair":
+                    this.loiter = false;
+                    this.sitChair();
                     break;
                 case "stand":
                     this.loiter = false;

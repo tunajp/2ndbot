@@ -6,7 +6,8 @@
     {
       "Actions": [
         "idle",
-        "loiter"
+        "loiter",
+        "sit_chair"
       ],
       "From": "",
       "Name": "いつもの場所",

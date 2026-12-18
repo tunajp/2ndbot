@@ -80,7 +80,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
   "DefaultPlace": "いつもの場所",
   "Places": [
     { "Name": "いつもの場所", "Sim": "Susukino", "X": 30, "Y": 227, "Z": 24,
-      "From": "", "To": "", "Actions": ["idle", "loiter"] },
+      "From": "", "To": "", "Actions": ["idle", "loiter", "sit_chair"] },
     { "Name": "ダンスフロア", "Sim": "TokyoMainLand", "X": 19, "Y": 94, "Z": 23,
       "From": "22:00", "To": "00:00",
       "Actions": ["sit_pad", "stand", "loiter", "idle"] }
@@ -93,6 +93,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 - `Actions`: その場所でできることの候補。会話中でないときに数分おきに気分で選びます
   - `loiter`: 周辺をうろうろする
   - `sit_pad`: 近くのダンスパッド（名前に Dance を含むオブジェクト）に座ってみんなと踊る
+  - `sit_chair`: 近くの椅子（Chair / Stool / Bench / Sofa を名前に含むオブジェクト）に座る
   - `stand`: 立つ
   - `idle`: ぼーっとする
 - 会話中・ダンス中・追従中は行動を切り替えません。手動テレポートの後は 30 分間巡回を止めます
