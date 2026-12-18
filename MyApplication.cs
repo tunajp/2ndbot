@@ -42,6 +42,8 @@ namespace SecondBot.Client {
         private DateTime nextBehaviorAt = DateTime.MinValue;
         private string currentBehavior = "";
         private readonly Random behaviorRandom = new Random();
+        // チャットモード自動切替: 手動切替の尊重期限
+        private DateTime chatModeManualUntil = DateTime.MinValue;
 
         string? activeGroup;
         // 「立川君終了」による意図的なログアウトかどうか
@@ -93,7 +95,7 @@ namespace SecondBot.Client {
 
             this.logger = new Logger(firstname + "_" + lastname);
 
-            this.chatMode = ChatMode.Nominate;
+            this.chatMode = ChatMode.All; // 既定は全レスモード (指名モードへは「立川君チャットモード指名」で切替)
             // gemini_apikeyが設定されていたら最初からGeminiで会話する
             this.chatApi = (gemini_apikey != null && gemini_apikey.Length > 0) ? ChatApi.gemini : ChatApi.mebo;
             this.currentAnims = new List<UUID>();
@@ -857,8 +859,28 @@ namespace SecondBot.Client {
             string mes = "ここをホームに設定しました";
             this.mclient.Say(fromUUID, mes, 0, type);
         }
+        // 人が多いときは指名モード、静かになったら全レスモードへ自動で切り替える。
+        // LibreMetaverse の ObjectsAvatars で、チャットが届く範囲 (20m) の人数を数える。
+        // 8人以上で指名、4人以下で全レス (ヒステリシス)。手動切替は1時間尊重する。
+        void AutoChatMode() {
+            if (DateTime.UtcNow < this.chatModeManualUntil) return;
+            var sim = this.mclient.Network.CurrentSim;
+            if (sim == null) return;
+            Vector3 me = this.mclient.Self.SimPosition;
+            int count = sim.ObjectsAvatars.FindAll(av =>
+                av.ID != this.mclient.Self.AgentID
+                && Vector3.Distance(av.Position, me) <= 20).Count;
+            if (count >= 8 && this.chatMode == ChatMode.All) {
+                this.chatMode = ChatMode.Nominate;
+                Console.WriteLine("chat mode: auto -> Nominate (avatars nearby=" + count + ")");
+            } else if (count <= 4 && this.chatMode == ChatMode.Nominate) {
+                this.chatMode = ChatMode.All;
+                Console.WriteLine("chat mode: auto -> All (avatars nearby=" + count + ")");
+            }
+        }
         void chatModeCommand(UUID fromUUID, string fromName, string message ,int type) {
             string mes = "";
+            this.chatModeManualUntil = DateTime.UtcNow.AddHours(1);
             if (message.Contains("指名")) {
                 this.chatMode = ChatMode.Nominate;
                 mes = "チャットモードを指名モードに変更しました。";
@@ -1364,6 +1386,7 @@ namespace SecondBot.Client {
                 Console.WriteLine("patrol: " + ex.Message);
             }
             try {
+                this.AutoChatMode();
                 this.AutonomousBehavior();
             } catch (Exception ex) {
                 Console.WriteLine("behavior: " + ex.Message);
