@@ -26,8 +26,13 @@ namespace SecondBot.Client {
         // "HH:mm"。空なら時間帯なし (既定の場所として使う)
         public string From { get; set; } = "";
         public string To { get; set; } = "";
+        // どのような場所かの説明 (例: いつもの休憩場所、ダンスフロア、サンドボックス)。
+        public string Description { get; set; } = "";
+        // 場所の種別。sandbox のときだけオブジェクト作成 (build) ができる。
+        public string Kind { get; set; } = "";
         // この場所でできることの候補。自律行動が気分で選ぶ。
-        // loiter (うろうろ) / sit_pad (ダンスパッドに座る) / sit_chair (椅子に座る) / stand (立つ) / idle (ぼーっとする)
+        // loiter (うろうろ) / sit_pad (ダンスパッドに座る) / sit_chair (椅子に座る) /
+        // stand (立つ) / idle (ぼーっとする) / build (サンドボックスで物を作る)
         public List<string> Actions { get; set; } = new List<string>();
     }
 

@@ -30,6 +30,7 @@ namespace SecondBot.Client {
 
         private bool loiter;
         private Patrol patrol = new Patrol();
+        private BuildObject buildObject;
         private MemoryWatch memoryWatch = new MemoryWatch();
         private bool dancing;
         private DateTime lastLoiterDateTime;
@@ -1568,6 +1569,18 @@ namespace SecondBot.Client {
                 this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
                 return;
             }
+            // build はサンドボックスと明記された場所でのみ候補にする
+            actions = actions.FindAll(a => a != "build"
+                || string.Equals(place.Kind, "sandbox", StringComparison.OrdinalIgnoreCase));
+            if (this.quietMode) {
+                // イベント中は座る・立つ・ぼーっとするだけにする
+                actions = actions.FindAll(a => a == "sit_chair" || a == "stand" || a == "idle");
+                if (actions.Count == 0) actions = new List<string> { "idle" };
+            }
+            if (actions.Count == 0) {
+                this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
+                return;
+            }
             // 同じ行動の連続もあり。3〜10分ごとに選び直す。
             string next = actions[this.behaviorRandom.Next(actions.Count)];
             this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(3 + this.behaviorRandom.Next(8));
@@ -1592,6 +1605,11 @@ namespace SecondBot.Client {
                     break;
                 case "idle":
                     this.loiter = false;
+                    break;
+                case "build":
+                    this.loiter = false;
+                    if (this.buildObject == null) this.buildObject = new BuildObject(this.mclient);
+                    this.buildObject.BuildInSandbox();
                     break;
             }
         }
