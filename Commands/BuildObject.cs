@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Threading;
+using OpenMetaverse;
+
+namespace SecondBot.Client {
+
+    // サンドボックスで小さなオブジェクトを作って遊ぶ。
+    //
+    // セキュリティの前提 (設計時にGeminiのレビューを受けた):
+    // - 巡回設定で Kind="sandbox" と明記された場所でのみ作る。
+    // - 作る前に区画の作成権限 (CreateObjects / CreateGroupObjects) を確認する。
+    // - プリム1個、サイズは各辺0.1m〜3mに制限。臨時 (Temporary) 属性で自動消滅。
+    // - スクリプトは固定テンプレートのみ。チャットやLLMから任意の本文は受け取らない。
+    //   全テンプレートに llDie() の自己消滅タイマーを含める。
+    // - 30分に1個まで、同時存在は最大3個。名前と説明に持ち主と消滅予定を書く。
+    public class BuildObject {
+        private readonly MyClient mclient;
+        private DateTime lastBuild = DateTime.MinValue;
+        private readonly List<DateTime> builtAt = new List<DateTime>();
+
+        private class Template {
+            public string Name = "";
+            public PrimType Type;
+            public Vector3 Scale;
+            public string Script = "";
+        }
+
+        private static readonly Template[] Templates = {
+            new Template {
+                Name = "回転する椅子",
+                Type = PrimType.Cylinder,
+                Scale = new Vector3(0.8f, 0.8f, 0.5f),
+                Script = "default{state_entry(){llSitTarget(<0,0,0.6>,ZERO_ROTATION);"
+                    + "llTargetOmega(<0,0,1>,0.5,1.0);llSetTimerEvent(1800);}"
+                    + "timer(){llDie();}}",
+            },
+            new Template {
+                Name = "箱",
+                Type = PrimType.Box,
+                Scale = new Vector3(0.6f, 0.6f, 0.6f),
+                Script = "default{state_entry(){llSetTimerEvent(1800);}timer(){llDie();}}",
+            },
+            new Template {
+                Name = "ボール",
+                Type = PrimType.Sphere,
+                Scale = new Vector3(0.5f, 0.5f, 0.5f),
+                Script = "default{state_entry(){llTargetOmega(<1,0,0>,1.0,1.0);"
+                    + "llSetTimerEvent(1800);}timer(){llDie();}}",
+            },
+        };
+
+        public BuildObject(MyClient mclient) {
+            this.mclient = mclient;
+        }
+
+        private static float ClampSize(float v) {
+            return Math.Max(0.1f, Math.Min(3.0f, v));
+        }
+
+        // サンドボックスで1個作る。権限確認から非同期で進む。
+        public void BuildInSandbox() {
+            DateTime now = DateTime.UtcNow;
+            this.builtAt.RemoveAll(t => (now - t).TotalMinutes > 30);
+            if ((now - this.lastBuild).TotalMinutes < 30) {
+                Console.WriteLine("build: cooldown, skip");
+                return;
+            }
+            if (this.builtAt.Count >= 3) {
+                Console.WriteLine("build: cap reached (3), skip");
+                return;
+            }
+            var sim = this.mclient.Network.CurrentSim;
+            if (sim == null) return;
+            Vector3 pos = this.mclient.Self.SimPosition;
+
+            // 区画の作成権限を確認してから作る
+            EventHandler<ParcelPropertiesEventArgs> handler = null;
+            handler = (sender, e) => {
+                this.mclient.Parcels.ParcelProperties -= handler;
+                try {
+                    var parcel = e.Parcel;
+                    bool canCreate = (parcel.Flags & ParcelFlags.CreateObjects) != 0;
+                    bool canGroup = (parcel.Flags & ParcelFlags.CreateGroupObjects) != 0;
+                    Console.WriteLine("build: parcel=" + parcel.Name
+                        + " flags=" + parcel.Flags
+                        + " createObjects=" + canCreate
+                        + " createGroupObjects=" + canGroup
+                        + " prims=" + parcel.TotalPrims + "/" + parcel.MaxPrims);
+                    if (!canCreate && !canGroup) {
+                        Console.WriteLine("build: no build permission here, skip");
+                        return;
+                    }
+                    if (parcel.MaxPrims > 0 && parcel.TotalPrims >= parcel.MaxPrims) {
+                        Console.WriteLine("build: parcel prims full, skip");
+                        return;
+                    }
+                    UUID groupId = canCreate ? UUID.Zero : parcel.GroupID;
+                    this.CreatePrim(sim, pos, groupId);
+                } catch (Exception ex) {
+                    Console.WriteLine("build: parcel check failed: " + ex.Message);
+                }
+            };
+            this.mclient.Parcels.ParcelProperties += handler;
+            this.mclient.Parcels.RequestParcelProperties(sim, pos.X, pos.Y, pos.X, pos.Y, 0, false);
+            Console.WriteLine("build: checking parcel permission at " + pos);
+        }
+
+        private void CreatePrim(Simulator sim, Vector3 pos, UUID groupId) {
+            var template = Templates[new Random().Next(Templates.Length)];
+            var scale = new Vector3(
+                ClampSize(template.Scale.X),
+                ClampSize(template.Scale.Y),
+                ClampSize(template.Scale.Z));
+            // 自分の少し前に置く
+            Vector3 at = pos + new Vector3(2f, 0f, 0.5f);
+            var data = new Primitive.ConstructionData {
+                PCode = PCode.Prim,
+                Material = Material.Wood,
+                ProfileCurve = ProfileCurve.Circle,
+                PathCurve = PathCurve.Line,
+                PathBegin = 0f,
+                PathEnd = 1f,
+                PathScaleX = 1f,
+                PathScaleY = 1f,
+                ProfileBegin = 0f,
+                ProfileEnd = 1f,
+            };
+            if (template.Type == PrimType.Box) {
+                data.ProfileCurve = ProfileCurve.Square;
+            }
+            this.lastBuild = DateTime.UtcNow;
+            this.builtAt.Add(DateTime.UtcNow);
+            Console.WriteLine("build: creating " + template.Name + " at " + at
+                + " scale=" + scale + " temporary");
+            this.mclient.Objects.AddPrim(sim, data, groupId, at, scale,
+                Quaternion.Identity, PrimFlags.Temporary);
+            // 作られたプリムを見つけて名前・説明・スクリプトを付ける
+            this.WatchForPrim(sim, at, template);
+        }
+
+        private void WatchForPrim(Simulator sim, Vector3 at, Template template) {
+            EventHandler<PrimEventArgs> handler = null;
+            handler = (sender, e) => {
+                try {
+                    var prim = e.Prim;
+                    if (prim == null) return;
+                    if (Vector3.Distance(prim.Position, at) > 2f) return;
+                    this.mclient.Objects.ObjectUpdate -= handler;
+                    Console.WriteLine("build: prim created localID=" + prim.LocalID
+                        + " id=" + prim.ID);
+                    this.mclient.Objects.SetName(sim, prim.LocalID,
+                        "立川君の" + template.Name + " (temporary)");
+                    this.mclient.Objects.SetDescription(sim, prim.LocalID,
+                        "Made by Tachikawa-kun in a sandbox. Will disappear within 30 minutes.");
+                    this.EmbedScript(prim, template);
+                } catch (Exception ex) {
+                    Console.WriteLine("build: watch failed: " + ex.Message);
+                }
+            };
+            this.mclient.Objects.ObjectUpdate += handler;
+            // 30秒で見張りをやめる
+            new Timer(_ => { this.mclient.Objects.ObjectUpdate -= handler; },
+                null, 30000, Timeout.Infinite);
+        }
+
+        private void EmbedScript(Primitive prim, Template template) {
+            try {
+                byte[] scriptData = Encoding.UTF8.GetBytes(template.Script);
+                this.mclient.Inventory.RequestCreateItem(
+                    this.mclient.Inventory.FindFolderForType(AssetType.LSLText),
+                    "tachikawa-" + template.Name, "temporary script",
+                    AssetType.LSLText, UUID.Random(), InventoryType.LSL,
+                    PermissionMask.All,
+                    (createSuccess, item) => {
+                        if (!createSuccess || item == null) {
+                            Console.WriteLine("build: script item creation failed");
+                            return;
+                        }
+                        Console.WriteLine("build: script item created " + item.UUID);
+                        this.mclient.Inventory.CopyScriptToTask(prim.LocalID, item, true);
+                        this.mclient.Inventory.RequestUpdateScriptTask(
+                            scriptData, item.UUID, prim.ID, true, false,
+                            (uploadSuccess, status, running, errors, itemID, assetID) => {
+                                Console.WriteLine("build: script upload success="
+                                    + uploadSuccess + " status=" + status);
+                            });
+                    });
+            } catch (Exception ex) {
+                Console.WriteLine("build: embed script failed: " + ex.Message);
+            }
+        }
+    }
+}

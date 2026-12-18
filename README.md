@@ -80,7 +80,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
   "DefaultPlace": "いつもの場所",
   "Places": [
     { "Name": "いつもの場所", "Sim": "Susukino", "X": 30, "Y": 227, "Z": 24,
-      "From": "", "To": "", "Actions": ["idle", "loiter", "sit_chair"] },
+      "From": "", "To": "", "Description": "いつもの休憩場所", "Kind": "home", "Actions": ["idle", "loiter", "sit_chair"] },
     { "Name": "ダンスフロア", "Sim": "TokyoMainLand", "X": 19, "Y": 94, "Z": 23,
       "From": "22:00", "To": "00:00",
       "Actions": ["sit_pad", "stand", "loiter", "idle"] }
@@ -94,6 +94,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
   - `loiter`: 周辺をうろうろする
   - `sit_pad`: 近くのダンスパッド（名前に Dance を含むオブジェクト）に座ってみんなと踊る
   - `sit_chair`: 近くの椅子（Chair / Stool / Bench / Sofa を名前に含むオブジェクト）に座る
+  - `build`: サンドボックス（Kind が sandbox）で小さなオブジェクトを作る。区画の作成権限を確認してから、臨時属性・自己消滅スクリプト付きで作る
   - `stand`: 立つ
   - `idle`: ぼーっとする
 - 会話中・ダンス中・追従中は行動を切り替えません。手動テレポートの後は 30 分間巡回を止めます
