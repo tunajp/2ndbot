@@ -1613,7 +1613,7 @@ namespace SecondBot.Client {
                 case "build":
                     this.loiter = false;
                     if (this.buildObject == null) this.buildObject = new BuildObject(this.mclient);
-                    this.buildObject.BuildInSandbox();
+                    this.buildObject.BuildInSandbox(new Vector3(place.X, place.Y, place.Z));
                     break;
             }
         }

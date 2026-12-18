@@ -60,7 +60,28 @@ namespace SecondBot.Client {
         }
 
         // サンドボックスで1個作る。権限確認から非同期で進む。
-        public void BuildInSandbox() {
+        // 着地点 (ランディングポイント) では作れないことがあるため、
+        // 巡回地点の座標まで移動してから作る。
+        public void BuildInSandbox(Vector3 targetPos) {
+            Vector3 pos0 = this.mclient.Self.SimPosition;
+            if (Vector3.Distance(pos0, targetPos) > 5f) {
+                Console.WriteLine("build: moving to sandbox area " + targetPos
+                    + " from " + pos0);
+                uint rx, ry;
+                Utils.LongToUInts(this.mclient.Network.CurrentSim.Handle, out rx, out ry);
+                this.mclient.Self.AutoPilot(targetPos.X + rx, targetPos.Y + ry, targetPos.Z);
+                new Timer(_ => {
+                    Vector3 now = this.mclient.Self.SimPosition;
+                    Console.WriteLine("build: arrived check pos=" + now
+                        + " distance=" + Vector3.Distance(now, targetPos).ToString("F1") + "m");
+                    this.BuildInSandboxHere();
+                }, null, 20000, Timeout.Infinite);
+                return;
+            }
+            this.BuildInSandboxHere();
+        }
+
+        private void BuildInSandboxHere() {
             DateTime now = DateTime.UtcNow;
             this.builtAt.RemoveAll(t => (now - t).TotalMinutes > 30);
             if ((now - this.lastBuild).TotalMinutes < 30) {
