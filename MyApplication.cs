@@ -38,6 +38,10 @@ namespace SecondBot.Client {
         // 相手から話しかけられた最後の時刻 (自分のランダム発言では更新しない)。巡回・うろうろの会話中判定用。
         static public DateTime lastIncomingChatDateTime = DateTime.MinValue;
         private List<Primitive>? MovementTargetPrims;
+        // 自律行動: 次に行動を選び直す時刻と今の行動
+        private DateTime nextBehaviorAt = DateTime.MinValue;
+        private string currentBehavior = "";
+        private readonly Random behaviorRandom = new Random();
 
         string? activeGroup;
         // 「立川君終了」による意図的なログアウトかどうか
@@ -342,6 +346,7 @@ namespace SecondBot.Client {
                 switch (action) {
                     case "dance_solo": this.danceCommand(fromUUID, fromName, "", type); break;
                     case "sit_pad": this.sitDancePad(); break;
+                    case "sit_chair": this.sitChair(); break;
                     case "stand": this.standCommand(fromUUID, fromName, "", type); break;
                     case "loiter": this.loiterCommand(fromUUID, fromName, "", type); break;
                     case "stop": this.stopCommand(fromUUID, fromName, "", type); break;
@@ -1010,7 +1015,10 @@ namespace SecondBot.Client {
         // ダンスパッドに座ってみんなと踊る (一人で踊る danceCommand とは別)。
         // 近くのオブジェクトから名前でパッドを探して座る。見つからない場合は
         // 周囲のオブジェクト名をログに残す (実データで正式名称を確定するため)。
-        void sitDancePad() {
+        void sitDancePad() { this.sitNearbyObject(new[] { "Dance" }, "dance pad"); }
+        // 近くの椅子に座る (ダンスパッドとは別)。
+        void sitChair() { this.sitNearbyObject(new[] { "Chair", "Stool", "Bench", "Sofa" }, "chair"); }
+        void sitNearbyObject(string[] keywords, string label) {
             Vector3 location = this.mclient.Self.SimPosition;
             var prims = this.mclient.Network.CurrentSim.ObjectsPrimitives.FindAll(
                 prim => prim.ParentID == 0 && prim.Position != Vector3.Zero
@@ -1022,16 +1030,16 @@ namespace SecondBot.Client {
                 string name = prim.Properties?.Name ?? "";
                 float dist = Vector3.Distance(prim.Position, location);
                 Console.WriteLine("nearby object: " + name + " dist=" + dist.ToString("0.0"));
-                if (name.IndexOf("Dance", StringComparison.OrdinalIgnoreCase) >= 0 && dist < best) {
+                if (Array.Exists(keywords, k => name.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) && dist < best) {
                     pad = prim; best = dist;
                 }
             }
             if (pad != null) {
-                Console.WriteLine("sit dance pad: " + pad.Properties.Name + " dist=" + best.ToString("0.0"));
+                Console.WriteLine("sit " + label + ": " + pad.Properties.Name + " dist=" + best.ToString("0.0"));
                 this.mclient.Self.RequestSit(pad.ID, Vector3.Zero);
                 this.mclient.Self.Sit();
             } else {
-                Console.WriteLine("sit dance pad: pad not found nearby");
+                Console.WriteLine("sit " + label + ": not found nearby");
             }
         }
         async void secondLifeCommand(UUID fromUUID, string fromName, string message ,int type) {
@@ -1355,6 +1363,11 @@ namespace SecondBot.Client {
             } catch (Exception ex) {
                 Console.WriteLine("patrol: " + ex.Message);
             }
+            try {
+                this.AutonomousBehavior();
+            } catch (Exception ex) {
+                Console.WriteLine("behavior: " + ex.Message);
+            }
             if (this.randomChat) {
                 TimeSpan d = DateTime.Now - MyApplication.lastChatDateTime;
                 if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER) {
@@ -1444,6 +1457,51 @@ namespace SecondBot.Client {
                 Console.WriteLine(ex.Message);
             }
 
+        }
+
+        // 場所ごとの行動候補から、気分で選んで自律行動する。
+        // 会話中・ダンス中・追従中は切り替えない (姿勢を維持する)。
+        private void AutonomousBehavior() {
+            if (!this.mclient.Network.Connected) return;
+            if (DateTime.UtcNow < this.nextBehaviorAt) return;
+            bool inConversation = (DateTime.Now - MyApplication.lastIncomingChatDateTime).TotalMinutes < 5
+                || this.dancing || this.followTarget != null;
+            if (inConversation) {
+                this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
+                return;
+            }
+            var place = this.patrol.CurrentPlace();
+            var actions = place?.Actions;
+            if (actions == null || actions.Count == 0) {
+                this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
+                return;
+            }
+            // 同じ行動の連続もあり。3〜10分ごとに選び直す。
+            string next = actions[this.behaviorRandom.Next(actions.Count)];
+            this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(3 + this.behaviorRandom.Next(8));
+            if (next == this.currentBehavior && next != "loiter") return;
+            this.currentBehavior = next;
+            Console.WriteLine("behavior: " + next + " at " + place.Name);
+            switch (next) {
+                case "loiter":
+                    this.loiterCommand(UUID.Zero, "", "", 0);
+                    break;
+                case "sit_pad":
+                    this.loiter = false;
+                    this.sitDancePad();
+                    break;
+                case "sit_chair":
+                    this.loiter = false;
+                    this.sitChair();
+                    break;
+                case "stand":
+                    this.loiter = false;
+                    this.standCommand(UUID.Zero, "", "", 0);
+                    break;
+                case "idle":
+                    this.loiter = false;
+                    break;
+            }
         }
 
         private void findRandomObject() {
