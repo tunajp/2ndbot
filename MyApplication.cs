@@ -45,6 +45,10 @@ namespace SecondBot.Client {
         // 自律行動: 次に行動を選び直す時刻と今の行動
         private DateTime nextBehaviorAt = DateTime.MinValue;
         private string currentBehavior = "";
+        // はまり検知: うろうろ中なのに位置が変わらない状態の開始時刻と場所
+        private Vector3 stuckWatchPos;
+        private DateTime stuckWatchSince = DateTime.MinValue;
+        private DateTime lastStuckReturn = DateTime.MinValue;
         private readonly Random behaviorRandom = new Random();
         // チャットモード自動切替: 手動切替の尊重期限と直近チャット履歴
         private DateTime chatModeManualUntil = DateTime.MinValue;
@@ -1437,6 +1441,11 @@ namespace SecondBot.Client {
                 Console.WriteLine("patrol: " + ex.Message);
             }
             try {
+                this.CheckStuck();
+            } catch (Exception ex) {
+                Console.WriteLine("stuck watchdog: " + ex.Message);
+            }
+            try {
                 this.AutoChatMode();
                 this.AutonomousBehavior();
             } catch (Exception ex) {
@@ -1568,6 +1577,43 @@ namespace SecondBot.Client {
 
         // 場所ごとの行動候補から、気分で選んで自律行動する。
         // 会話中・ダンス中・追従中は切り替えない (姿勢を維持する)。
+        // 天井や壁にはまって動けなくなったら巡回地点へ戻る。
+        // 高さでは判断しない (建物内や高低差で誤判定するため)。
+        // うろうろ中・座っていない・踊っていない・会話中でないのに
+        // 3分間ほぼ位置が変わらなければ、はまっているとみなす。
+        private void CheckStuck() {
+            if (!this.mclient.Network.Connected) return;
+            bool inConversation = (DateTime.Now - MyApplication.lastIncomingChatDateTime).TotalMinutes < 5;
+            bool shouldMove = this.loiter && !this.dancing && this.followTarget == null
+                && this.mclient.Self.SittingOn == 0 && !inConversation;
+            Vector3 pos = this.mclient.Self.SimPosition;
+            if (!shouldMove || pos == Vector3.Zero) {
+                this.stuckWatchSince = DateTime.MinValue;
+                return;
+            }
+            if (this.stuckWatchSince == DateTime.MinValue
+                    || Vector3.Distance(pos, this.stuckWatchPos) > 1f) {
+                this.stuckWatchPos = pos;
+                this.stuckWatchSince = DateTime.UtcNow;
+                return;
+            }
+            if ((DateTime.UtcNow - this.stuckWatchSince).TotalMinutes < 3) return;
+            if ((DateTime.UtcNow - this.lastStuckReturn).TotalMinutes < 10) return;
+            var place = this.patrol.CurrentPlace();
+            if (place == null) return;
+            Console.WriteLine("stuck watchdog: not moved for 3min at <"
+                + pos.X.ToString("F1") + "," + pos.Y.ToString("F1") + "," + pos.Z.ToString("F1")
+                + ">, returning to " + place.Name);
+            this.lastStuckReturn = DateTime.UtcNow;
+            this.stuckWatchSince = DateTime.MinValue;
+            this.loiter = false;
+            this.mclient.Self.AutoPilotCancel();
+            standupcommand.setCurrentAnims(this.currentAnims);
+            standupcommand.Execute(UUID.Zero, "", "", 0);
+            bool ok = this.mclient.Self.Teleport(place.Sim, new Vector3(place.X, place.Y, place.Z));
+            if (!ok) Console.WriteLine("stuck watchdog: " + this.mclient.Self.TeleportMessage);
+        }
+
         private void AutonomousBehavior() {
             if (!this.mclient.Network.Connected) return;
             if (DateTime.UtcNow < this.nextBehaviorAt) return;
