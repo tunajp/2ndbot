@@ -1432,7 +1432,11 @@ namespace SecondBot.Client {
             } catch (Exception ex) {
                 Console.WriteLine("behavior: " + ex.Message);
             }
-            if (this.randomChat && !this.quietMode) {
+            var currentPlace = this.patrol.CurrentPlace();
+            bool placeAllowsRandom = currentPlace == null
+                || (currentPlace.AllowRandomChat
+                    && !string.Equals(currentPlace.Kind, "sandbox", StringComparison.OrdinalIgnoreCase));
+            if (this.randomChat && !this.quietMode && placeAllowsRandom) {
                 TimeSpan d = DateTime.Now - MyApplication.lastChatDateTime;
                 if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER) {
                     Console.WriteLine("ランダムな発言");
