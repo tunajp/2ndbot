@@ -337,6 +337,16 @@ namespace SecondBot.Client {
             updateTimer.Start();
 
             this.idletalkcommand = new IdleTalkCommand(this.mclient);
+            this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, type) => {
+                // 自然な会話から拾った行動。ホワイトリスト検証はNaturalAction側で済んでいる。
+                switch (action) {
+                    case "dance": this.danceCommand(fromUUID, fromName, "", type); break;
+                    case "stand": this.standCommand(fromUUID, fromName, "", type); break;
+                    case "loiter": this.loiterCommand(fromUUID, fromName, "", type); break;
+                    case "stop": this.stopCommand(fromUUID, fromName, "", type); break;
+                    case "rest": this.restCommand(fromUUID, fromName, "", type); break;
+                }
+            };
             this.standupcommand = new StandupCommand(this.mclient);
             this.teleportcommand = new TeleportCommand(this.mclient);
             this.movecommand = new MoveCommand(this.mclient);

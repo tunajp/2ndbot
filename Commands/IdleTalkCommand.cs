@@ -43,6 +43,9 @@ namespace SecondBot.Client {
         // チャットAPIを切り替えても同じ記憶を使う。
         private ChatMemoryStore memory = new ChatMemoryStore();
 
+        // 自然な会話から拾った行動の実行先 (MyApplicationが設定する)
+        public Action<string, UUID, string, int>? OnNaturalAction;
+
         public IdleTalkCommand(MyClient mclient) {
             this.mclient = mclient;
             this.chatApi = ChatApi.mebo;
@@ -703,7 +706,7 @@ namespace SecondBot.Client {
                     ? this.gemini_model : "gemini-3-flash-preview";
                 var requestObject = new {
                     systemInstruction = new {
-                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。" + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() } }
+                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。" + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (type == 0 ? NaturalAction.Instruction() : "") } }
                     },
                     contents = contents,
                     generationConfig = new {
@@ -737,10 +740,16 @@ namespace SecondBot.Client {
                         if (answer.Length == 0) {
                             throw new Exception("Gemini API returned empty answer: " + responseText);
                         }
-                        Console.WriteLine(answer);
-                        this.mclient.Say(fromUUID, answer, 0, type);
+                        string? naturalAction = NaturalAction.Extract(answer, fromUUID.ToString(), type, out string cleaned);
+                        if (cleaned.Length == 0) cleaned = "うん！";
+                        Console.WriteLine(cleaned);
+                        this.mclient.Say(fromUUID, cleaned, 0, type);
 
-                        this.RecordTurn(fromUUID, fromName, message, answer);
+                        this.RecordTurn(fromUUID, fromName, message, cleaned);
+                        if (naturalAction != null) {
+                            Console.WriteLine("natural action: " + naturalAction + " (invited by " + fromName + ")");
+                            this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
+                        }
                     }
                 }
 
