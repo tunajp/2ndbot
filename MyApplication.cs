@@ -34,6 +34,9 @@ namespace SecondBot.Client {
         private bool dancing;
         private DateTime lastLoiterDateTime;
         private Vector3 loiterStartRegionPos;
+        // うろうろ引っかかり検知: 前回の移動目標と移動開始位置
+        private Vector3? loiterTargetPos = null;
+        private Vector3 loiterMoveStartPos;
         static public DateTime lastChatDateTime;
         // 相手から話しかけられた最後の時刻 (自分のランダム発言では更新しない)。巡回・うろうろの会話中判定用。
         static public DateTime lastIncomingChatDateTime = DateTime.MinValue;
@@ -1444,6 +1447,33 @@ namespace SecondBot.Client {
 
                 TimeSpan d = DateTime.Now - this.lastLoiterDateTime;
                 if (d.TotalSeconds > Constants.LOITER_TIMER) {
+                    // 引っかかり検知: 目標が遠いのにほとんど動けていなければ壁などに
+                    // ぶつかり続けているとみなし、逆向きへ方向転換する。
+                    if (this.loiterTargetPos.HasValue) {
+                        Vector3 nowPos = this.mclient.Self.SimPosition;
+                        float toTarget = Vector3.Distance(nowPos, this.loiterTargetPos.Value);
+                        float moved = Vector3.Distance(nowPos, this.loiterMoveStartPos);
+                        if (toTarget > 2f && moved < 0.5f) {
+                            Console.WriteLine("loiter stuck: moved=" + moved.ToString("0.0")
+                                + "m toTarget=" + toTarget.ToString("0.0") + "m, turning around");
+                            this.mclient.Self.AutoPilotCancel();
+                            Vector3 away = nowPos - this.loiterTargetPos.Value;
+                            away.Z = 0;
+                            if (away.Length() < 0.1f) away = new Vector3(1, 0, 0);
+                            away.Normalize();
+                            Vector3 escape = nowPos + away * 5f;
+                            this.mclient.Self.Movement.TurnToward(escape);
+                            this.mclient.Self.Movement.SendUpdate(false);
+                            uint rx, ry;
+                            Utils.LongToUInts(this.mclient.Network.CurrentSim.Handle, out rx, out ry);
+                            this.mclient.Self.AutoPilot(escape.X + rx, escape.Y + ry, escape.Z - 2f);
+                            this.loiterTargetPos = escape;
+                            this.loiterMoveStartPos = nowPos;
+                            this.lastLoiterDateTime = DateTime.Now;
+                            return;
+                        }
+                        this.loiterTargetPos = null;
+                    }
                     Random r = new System.Random();
                     int nextAction = r.Next(0, 20); // 0-19
                     standupcommand.setCurrentAnims(this.currentAnims);
@@ -1470,6 +1500,8 @@ namespace SecondBot.Client {
                             double yTarget = (double)this.loiterStartRegionPos.Y + targetY + (double)regionY;
                             double zTarget = this.loiterStartRegionPos.Z - 2f;
                             this.mclient.Self.AutoPilot(xTarget, yTarget, zTarget);
+                            this.loiterTargetPos = newDirection;
+                            this.loiterMoveStartPos = this.mclient.Self.SimPosition;
                             break;
                         }
                     } else if (nextAction < 12 ) { // sit
