@@ -41,6 +41,12 @@ namespace SecondBot.Client {
     }
 
     public class Patrol {
+        // 目的地と同じシムでこの距離以内にいたら、テレポートせず到着扱いにする。
+        // 再起動直後は currentPlaceName が空で、すでに目的地にいても同じ場所への
+        // テレポートを試して "Could not teleport closer to destination" で
+        // 失敗回数を積み上げてしまうため (2026-12-18 実ログで確認)。
+        public const double ArrivalDistanceMeters = 20.0;
+
         private readonly string configPath;
         private PatrolConfig config = new PatrolConfig();
         private DateTime configMtime = DateTime.MinValue;
@@ -143,9 +149,18 @@ namespace SecondBot.Client {
             return null;
         }
 
+        // 現在位置が目的地の到着圏内かどうか (同じシムであることは呼び出し側で確認する)。
+        public static double DistanceTo(PatrolPlace place, float x, float y, float z) {
+            double dx = place.X - x;
+            double dy = place.Y - y;
+            double dz = place.Z - z;
+            return Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+
         // 1分ごとに呼ばれる想定。移動が必要なら移動先を返し、呼び出し側がテレポートする。
-        // 会話中かどうかは呼び出し側が判定して渡す。
-        public PatrolPlace Check(bool inConversation, string currentSim) {
+        // 会話中かどうかと現在位置 (シム名・座標) は呼び出し側が渡す。
+        public PatrolPlace Check(bool inConversation, string currentSim,
+                float currentX, float currentY, float currentZ) {
             DateTime utcNow = DateTime.UtcNow;
             if ((utcNow - this.lastCheck).TotalSeconds < 50) return null;
             this.lastCheck = utcNow;
@@ -157,11 +172,29 @@ namespace SecondBot.Client {
             var target = this.TargetPlace(utcNow);
             if (target == null) return null;
             if (target.Name == this.currentPlaceName) return null;
-            // 既にそのシムにいて、巡回で来たのではない場合も、移動は不要として記録だけする
-            if (string.Equals(target.Sim, currentSim, StringComparison.OrdinalIgnoreCase)
-                && this.currentPlaceName.Length == 0 && this.failCount == 0) {
-                this.currentPlaceName = target.Name;
+            // ログイン直後などで今いるシムがまだ分からない間は試さない。
+            // ここで失敗すると failCount が増え、到着判定まで巻き込んでしまう。
+            if (string.IsNullOrWhiteSpace(currentSim)) {
+                Console.WriteLine("patrol: current sim unknown, deferring check for " + target.Name);
                 return null;
+            }
+            // すでに目的地の近くにいるなら、テレポートせず到着として記録する。
+            // 過去の失敗回数が残っていても到着でリセットする。
+            if (string.Equals(target.Sim, currentSim, StringComparison.OrdinalIgnoreCase)) {
+                double distance = DistanceTo(target, currentX, currentY, currentZ);
+                if (distance <= ArrivalDistanceMeters) {
+                    this.currentPlaceName = target.Name;
+                    this.failedPlaceName = "";
+                    this.failCount = 0;
+                    Console.WriteLine("patrol: already near " + target.Name
+                        + " (sim=" + currentSim
+                        + ", pos=" + currentX.ToString("F1") + "," + currentY.ToString("F1")
+                        + "," + currentZ.ToString("F1")
+                        + ", dest=" + target.X.ToString("F1") + "," + target.Y.ToString("F1")
+                        + "," + target.Z.ToString("F1")
+                        + ", distance=" + distance.ToString("F1") + "m), treating as arrived");
+                    return null;
+                }
             }
             if (target.Name == this.failedPlaceName) {
                 if (this.failCount >= 3) return null; // その時間帯はあきらめる

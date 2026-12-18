@@ -1395,8 +1395,10 @@ namespace SecondBot.Client {
                     || this.dancing || this.followTarget != null;
                 string currentSim = this.mclient.Network.CurrentSim != null
                     ? this.mclient.Network.CurrentSim.Name : "";
+                Vector3 currentPos = this.mclient.Self.SimPosition;
                 var patrolTarget = this.mclient.Network.Connected
-                    ? this.patrol.Check(inConversation, currentSim) : null;
+                    ? this.patrol.Check(inConversation, currentSim,
+                        currentPos.X, currentPos.Y, currentPos.Z) : null;
                 if (patrolTarget != null) {
                     this.loiter = false;
                     standupcommand.setCurrentAnims(this.currentAnims);
