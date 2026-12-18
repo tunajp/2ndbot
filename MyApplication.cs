@@ -1561,13 +1561,16 @@ namespace SecondBot.Client {
         private void AutonomousBehavior() {
             if (!this.mclient.Network.Connected) return;
             if (DateTime.UtcNow < this.nextBehaviorAt) return;
+            var place = this.patrol.CurrentPlace();
+            bool inSandbox = place != null
+                && string.Equals(place.Kind, "sandbox", StringComparison.OrdinalIgnoreCase);
             bool inConversation = (DateTime.Now - MyApplication.lastIncomingChatDateTime).TotalMinutes < 5
                 || this.dancing || this.followTarget != null;
-            if (inConversation) {
+            // サンドボックスでは近くの会話で物作りを止めない
+            if (inConversation && !inSandbox) {
                 this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
                 return;
             }
-            var place = this.patrol.CurrentPlace();
             var actions = place?.Actions;
             if (actions == null || actions.Count == 0) {
                 this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
@@ -1576,7 +1579,7 @@ namespace SecondBot.Client {
             // build はサンドボックスと明記された場所でのみ候補にする
             actions = actions.FindAll(a => a != "build"
                 || string.Equals(place.Kind, "sandbox", StringComparison.OrdinalIgnoreCase));
-            if (this.quietMode) {
+            if (this.quietMode && !inSandbox) {
                 // イベント中は座る・立つ・ぼーっとするだけにする
                 actions = actions.FindAll(a => a == "sit_chair" || a == "stand" || a == "idle");
                 if (actions.Count == 0) actions = new List<string> { "idle" };
