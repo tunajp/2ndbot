@@ -42,6 +42,10 @@ namespace SecondBot.Client {
         private DateTime nextBehaviorAt = DateTime.MinValue;
         private string currentBehavior = "";
         private readonly Random behaviorRandom = new Random();
+        // チャットモード自動切替: 手動切替の尊重期限と直近チャット履歴
+        private DateTime chatModeManualUntil = DateTime.MinValue;
+        private readonly List<DateTime> recentChatTimes = new List<DateTime>();
+        private readonly Dictionary<UUID, DateTime> recentSpeakers = new Dictionary<UUID, DateTime>();
 
         string? activeGroup;
         // 「立川君終了」による意図的なログアウトかどうか
@@ -93,7 +97,7 @@ namespace SecondBot.Client {
 
             this.logger = new Logger(firstname + "_" + lastname);
 
-            this.chatMode = ChatMode.Nominate;
+            this.chatMode = ChatMode.All; // 既定は全レスモード (指名モードへは「立川君チャットモード指名」で切替)
             // gemini_apikeyが設定されていたら最初からGeminiで会話する
             this.chatApi = (gemini_apikey != null && gemini_apikey.Length > 0) ? ChatApi.gemini : ChatApi.mebo;
             this.currentAnims = new List<UUID>();
@@ -522,6 +526,12 @@ namespace SecondBot.Client {
                 }
                 string message = e.Message;
                 message = message.Trim();
+                if (e.SourceType == ChatSourceType.Agent) {
+                    lock (this.recentChatTimes) {
+                        this.recentChatTimes.Add(DateTime.UtcNow);
+                        this.recentSpeakers[e.SourceID] = DateTime.UtcNow;
+                    }
+                }
 
                 Console.WriteLine(message);
 
@@ -857,8 +867,44 @@ namespace SecondBot.Client {
             string mes = "ここをホームに設定しました";
             this.mclient.Say(fromUUID, mes, 0, type);
         }
+        // 人が多い・チャットが荒いときは指名モード、静かになったら全レスへ自動切替。
+        // 判定は2系統: (1) ObjectsAvatars で20m以内の人数 8人以上
+        // (2) チャット履歴: 直近1分で15発言以上、または直近5分の発言者6人以上
+        // (スパムやイベントの大量発言対策)。戻るのは両方とも静かなときだけ。
+        // 手動切替は1時間尊重する。
+        void AutoChatMode() {
+            if (DateTime.UtcNow < this.chatModeManualUntil) return;
+            var sim = this.mclient.Network.CurrentSim;
+            if (sim == null) return;
+            Vector3 me = this.mclient.Self.SimPosition;
+            int count = sim.ObjectsAvatars.FindAll(av =>
+                av.ID != this.mclient.Self.AgentID
+                && Vector3.Distance(av.Position, me) <= 20).Count;
+            DateTime now = DateTime.UtcNow;
+            int msgsPerMin, speakers;
+            lock (this.recentChatTimes) {
+                this.recentChatTimes.RemoveAll(t => (now - t).TotalMinutes > 1);
+                msgsPerMin = this.recentChatTimes.Count;
+                var stale = this.recentSpeakers.Where(kv => (now - kv.Value).TotalMinutes > 5)
+                    .Select(kv => kv.Key).ToList();
+                foreach (var k in stale) this.recentSpeakers.Remove(k);
+                speakers = this.recentSpeakers.Count;
+            }
+            bool crowded = count >= 8 || msgsPerMin >= 15 || speakers >= 6;
+            bool quiet = count <= 4 && msgsPerMin < 5 && speakers <= 3;
+            if (crowded && this.chatMode == ChatMode.All) {
+                this.chatMode = ChatMode.Nominate;
+                Console.WriteLine("chat mode: auto -> Nominate (avatars=" + count
+                    + " msgs/min=" + msgsPerMin + " speakers=" + speakers + ")");
+            } else if (quiet && this.chatMode == ChatMode.Nominate) {
+                this.chatMode = ChatMode.All;
+                Console.WriteLine("chat mode: auto -> All (avatars=" + count
+                    + " msgs/min=" + msgsPerMin + " speakers=" + speakers + ")");
+            }
+        }
         void chatModeCommand(UUID fromUUID, string fromName, string message ,int type) {
             string mes = "";
+            this.chatModeManualUntil = DateTime.UtcNow.AddHours(1);
             if (message.Contains("指名")) {
                 this.chatMode = ChatMode.Nominate;
                 mes = "チャットモードを指名モードに変更しました。";
@@ -1364,6 +1410,7 @@ namespace SecondBot.Client {
                 Console.WriteLine("patrol: " + ex.Message);
             }
             try {
+                this.AutoChatMode();
                 this.AutonomousBehavior();
             } catch (Exception ex) {
                 Console.WriteLine("behavior: " + ex.Message);
