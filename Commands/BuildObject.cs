@@ -19,6 +19,8 @@ namespace SecondBot.Client {
         private readonly MyClient mclient;
         private DateTime lastBuild = DateTime.MinValue;
         private readonly List<DateTime> builtAt = new List<DateTime>();
+        private Timer moveTimer; // GCされないよう保持する
+        private Timer watchTimer;
 
         private class Template {
             public string Name = "";
@@ -70,7 +72,7 @@ namespace SecondBot.Client {
                 uint rx, ry;
                 Utils.LongToUInts(this.mclient.Network.CurrentSim.Handle, out rx, out ry);
                 this.mclient.Self.AutoPilot(targetPos.X + rx, targetPos.Y + ry, targetPos.Z);
-                new Timer(_ => {
+                this.moveTimer = new Timer(_ => {
                     Vector3 now = this.mclient.Self.SimPosition;
                     Console.WriteLine("build: arrived check pos=" + now
                         + " distance=" + Vector3.Distance(now, targetPos).ToString("F1") + "m");
@@ -182,7 +184,7 @@ namespace SecondBot.Client {
             };
             this.mclient.Objects.ObjectUpdate += handler;
             // 30秒で見張りをやめる
-            new Timer(_ => { this.mclient.Objects.ObjectUpdate -= handler; },
+            this.watchTimer = new Timer(_ => { this.mclient.Objects.ObjectUpdate -= handler; },
                 null, 30000, Timeout.Infinite);
         }
 
