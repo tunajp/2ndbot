@@ -1,77 +1,157 @@
-# 2ndbot
+# 2ndbot（立川君）
 
-Second Life Bot System.
+Second Life の住人として暮らす BOT です。[LibreMetaverse](https://github.com/cinderblocks/libremetaverse) を使い、LLM（既定は Gemini）で周囲の人と会話します。
 
-using libremetaverse
+できることの概要:
 
-Chat API
+- 公開チャット・IM での会話（相手ごとの会話記憶つき、再起動しても残ります）
+- 自然な会話からの行動（「一緒に踊ろう」→ダンスパッドに座る、「踊って見せて」→一人で踊る、など）
+- お気に入りの場所への時間帯ごとの定期巡回と、場所ごとの行動候補からの自律行動（うろうろ・座る・立つ・ぼーっとする）
+- 仲いい人同士の伝言板・共有メモ・ブラックリスト（明示的に預けられたものだけが共有されます）
+- 取扱説明書（ノートカード）の配布と、あやふやな頼み方への正しい言い方の案内
+- 意図しない切断・ログイン失敗時の自動再起動（systemd 前提）、ログローテーション、メモリ見守り
 
-https://mebo.work/
+## 動作環境
 
-https://openai.com/
+- .NET 11 SDK（ビルド時）／ .NET 11 ランタイム（実行時。自己完結型で発行すればランタイム不要）
+- Linux（Ubuntu 24.04 で動作確認）。Second Life への UDP 接続ができるネットワークが必要です
+  （クラウド VM で動かす場合は、送信 UDP が制限されていない環境を選んでください）
 
-https://aistudio.google.com/ (Gemini API)
+主な依存パッケージ: LibreMetaverse / Betalgo.Ranul.OpenAI / IronPython / LibNMeCab.IpaDicBin / GalMoji
 
-.settings.xml に gemini_apikey を設定すると、起動時からGeminiで会話します。
-gemini_model でモデルを変更できます。(既定値 gemini-3-flash-preview)
+## インストール
 
-ログインすると、.settings.xml の active_group で指定したグループを自動でアクティブにします。(未指定ならNAMIDABASHI（泪橋）、空か none で無効)
-起動直後にグループ表示が文字化けしたままになる問題への対処です。
-
-会話の記憶
-
-相手ごとの会話は memory/<UUID>.json に保存され、再起動しても引き継がれます。
-直近の会話が24往復を超えると、古い分はGeminiで要約して記憶に畳み込み、直近10往復だけをそのまま残します。
-チャットAPIを切り替えても同じ記憶を使います。
-「関係を解消」と話しかけると、その相手の記憶は消えます。
-memory フォルダはGit管理外です。デプロイで入れ替える場合は引き継いでください。
-
-伝言板・共有メモ・ブラックリスト
-
-仲いい人リストは friends.json（実行ファイルと同じ場所、Git管理外）で管理します。
-形式は friends_sample.json を参照してください。ファイルが無い場合は従来の組み込みリストを使います。
-編集は再起動なしで反映されます。デプロイで入れ替える場合は引き継いでください。
-
-仲いい人だけが以下を使えます。リスト外の人には共有情報が一切渡りません。
-
-- 伝言: 「○○に伝えて：本文」や「○○によろしく言っといて」と話しかけると預かり、宛先が次に話しかけたときにIMで渡します。配達したら差出人にもIMで知らせます。本文は書いたままの文で、言い換えはしません
-- 共有メモ: 「みんなに教えておいて：本文」で登録し、仲いい人が聞いたときに答えます。「共有メモを消して」で自分の分を消せます
-- ブラックリスト: 「○○をブラックリストに入れて」「○○をブラックリストから外して」「ブラックリスト見せて」で各自が管理します。自分の伝言と共有メモは、自分のブラックリストの人には届きません。相手のブラックリストに自分が入っている場合も届きません
-
-共有メモは memory/shared.json に保存されます。運用者が外から直接編集して書き足すこともできます。
-その場合 AuthorUuid を空文字にすると、仲いい人全員に見える運用者メモになります。
-伝言は memory/messages.json、ブラックリストは memory/blacklists.json に保存されます。
-個人の会話記憶は共有されません。共有されるのは、明示的に預けられた伝言と共有メモだけです。
-
+```bash
+git clone https://github.com/tunajp/2ndbot.git
+cd 2ndbot
+cp .settings_sample.xml .settings.xml
+# .settings.xml を編集してアカウントとAPIキーを設定する（下記）
+dotnet run
 ```
-$ wget https://packages.microsoft.com/config/ubuntu/21.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb
-$ sudo dpkg -i packages-microsoft-prod.deb
-$ rm packages-microsoft-prod.deb
 
-$ sudo apt-get update; \
-  sudo apt-get install -y apt-transport-https && \
-  sudo apt-get update && \
-  sudo apt-get install -y dotnet-sdk-6.0
+配布用に自己完結型で発行する場合（発行先に .NET ランタイムは不要です）:
 
-$ dotnet new console -o 2ndbot
-$ cd 2ndbot
-$ dotnet add package LibreMetaverse
-
-$ copy .setting_sample.xml .settings.xml
-$ vim .setting.xml
-$ dotnet run
-
-$ dotnet publish
+```bash
+dotnet publish -c Release -r linux-x64 --self-contained true -o publish
+# publish/ の中身を実行先へ配置し、.settings.xml 等を同じ場所に置く
 ```
+
+注意: 単一ファイル発行（PublishSingleFile）は IronPython の参照解決で失敗するため使えません。フォルダ発行にしてください。
+
+## 設定
+
+設定ファイルはすべて実行ファイルと同じ場所に置きます。認証情報を含むファイルは権限 600 にし、Git へ入れないでください（`.gitignore` 済みです）。
+
+### .settings.xml（必須）
+
+`.settings_sample.xml` をコピーして編集します。主な項目:
+
+| 項目 | 説明 |
+| --- | --- |
+| `firstname` / `lastname` / `password` | Second Life のアカウント |
+| `start` | ログイン位置（`last` で前回の場所） |
+| `nickname` | 呼びかけに反応する名前（複数可） |
+| `home` | 帰宅先 `Sim名/X/Y/Z` |
+| `bed` | 「休憩」で座るオブジェクトの UUID |
+| `gemini_apikey` | 設定すると起動時から Gemini で会話します |
+| `gemini_model` | Gemini のモデル名（既定 `gemini-3-flash-preview`） |
+| `mebo_apikey` / `mebo_agent_id` | mebo を使う場合 |
+| `openai_apikey` | OpenAI / ChatGPT を使う場合 |
+| `active_group` | ログイン時に自動でアクティブにするグループ名（未指定なら NAMIDABASHI、空か `none` で無効） |
+| `owner` | オーナーの名前（終了・巡回停止などの強い操作はオーナーのみ） |
+| `script` | IronPython スクリプト（既定 `scripts/default.py`） |
+
+会話 API は「立川君チャットAPI gemini」のようにチャットで切り替えられます（mebo / openai / chatgpt / gemini）。
+
+### friends.json（仲いい人リスト）
+
+`friends_sample.json` を参考に作成します。ファイルが無い場合は組み込みリストを使います。編集は再起動なしで反映されます（壊れた JSON では前の設定を保持します）。
+
+仲いい人だけが伝言・共有メモ・ブラックリストを使えます。リスト外の人には共有情報が一切渡りません。仲いい人には「さん」付けせず呼び捨てで話します。
+
+### patrol.json（定期巡回と自律行動）
+
+`patrol_sample.json` を参考に作成します。編集は再起動なしで反映されます。時刻は日本時間（JST）で判定します。
+
+```json
+{
+  "Enabled": true,
+  "JitterMinutes": 5,
+  "DefaultPlace": "いつもの場所",
+  "Places": [
+    { "Name": "いつもの場所", "Sim": "Susukino", "X": 30, "Y": 227, "Z": 24,
+      "From": "", "To": "", "Actions": ["idle", "loiter"] },
+    { "Name": "ダンスフロア", "Sim": "TokyoMainLand", "X": 19, "Y": 94, "Z": 23,
+      "From": "22:00", "To": "00:00",
+      "Actions": ["sit_pad", "stand", "loiter", "idle"] }
+  ]
+}
+```
+
+- `From` / `To` は `"HH:mm"`。空なら時間帯なし（`DefaultPlace` として使う場所）。日付跨ぎ（例 `23:00`〜`01:00`）も可
+- `JitterMinutes`: 開始時刻のゆらぎ（分）。行動を予測されにくくします
+- `Actions`: その場所でできることの候補。会話中でないときに数分おきに気分で選びます
+  - `loiter`: 周辺をうろうろする
+  - `sit_pad`: 近くのダンスパッド（名前に Dance を含むオブジェクト）に座ってみんなと踊る
+  - `stand`: 立つ
+  - `idle`: ぼーっとする
+- 会話中・ダンス中・追従中は行動を切り替えません。手動テレポートの後は 30 分間巡回を止めます
+- 巡回先はチャットからは追加・変更できません（運用者がファイルを編集する形のみ）。「立川君巡回止めて」「立川君巡回再開」はオーナーのみ
+
+## 会話と行動
+
+- 相手ごとの会話は `memory/<UUID>.json` に保存されます。24 往復を超えると古い分は Gemini で要約して畳み込み、直近 10 往復を残します。「関係を解消」でその相手の記憶は消えます
+- 自然な会話からの行動: 公開チャットで誘われると、自分の意思で行動を選ぶことがあります（ダンスパッドに座る／一人で踊る／うろうろ／立つ／止まる／休む）。毎回即座に応じるわけではありません。IM では行動しません。テレポート・終了などの強い操作は自然文では実行されません
+- 定型コマンド（「立川君マニュアル」で説明書ノートカードを配布）: うろうろ、踊る、休憩、立って、止まって、おいで、テレポ、帰って、グループ、チャットAPI、ランダム発言 ON/OFF、巡回止めて／再開、終了（オーナーのみ）など
+- あやふやな頼み方をされたら、実行したふりをせず正しい言い方を 1 つだけ優しく教えます
+
+伝言・共有メモ・ブラックリスト（仲いい人のみ）:
+
+- 伝言: 「○○に伝えて：本文」「○○によろしく言っといて」で預かり、宛先が次に話しかけたときに IM で渡します。本文は書いたまま渡し、言い換えはしません
+- 共有メモ: 「みんなに教えておいて：本文」で登録。「共有メモを消して」で自分の分を消せます
+- ブラックリスト: 「○○をブラックリストに入れて／から外して」「ブラックリスト見せて」。自分の伝言と共有メモは、自分のブラックリストの人にも、相手のブラックリストに自分が入っている場合にも届きません
+
+保存先: `memory/shared.json`（共有メモ）/ `memory/messages.json`（伝言）/ `memory/blacklists.json`。運用者が外から直接編集して書き足すこともできます（共有メモは `AuthorUuid` を空文字にすると仲いい人全員に見える運用者メモになります）。個人の会話記憶は共有されません。
+
+## ログと状態ファイル
+
+`log/` の下に記録されます（デプロイ・バックアップの引き継ぎ対象）:
+
+- `log/tuna_Tachikawa/chat.txt`: 周囲チャット（時刻は UTC）
+- `log/tuna_Tachikawa/<相手>.txt`: IM の受信分（返信はジャーナル／コンソールに出ます）
+- `log/stats.json`: ログイン・切断の回数と最終時刻
+- `log/memory.json`: メモリ使用量の記録（500MB 超や急増で警告を出します）
+- ログファイルは 5MB を超えると 3 世代でローテーションします
+
+## 常駐運用（systemd の例）
+
+```ini
+[Unit]
+Description=2ndbot
+After=network-online.target
+
+[Service]
+User=tachikawa
+WorkingDirectory=/opt/2ndbot
+ExecStart=/opt/2ndbot/2ndbot
+Restart=on-failure
+RestartSec=30
+MemoryMax=700M
+
+[Install]
+WantedBy=multi-user.target
+```
+
+意図しない切断やログイン失敗では異常終了するので systemd が再起動します。「立川君終了」のときだけ正常終了します。ログイン失敗が短時間に繰り返される場合は再起動ループを止めます。
+
+デプロイでフォルダを入れ替える場合は、`.settings.xml`・`log/`・`memory/`・`friends.json`・`patrol.json` を引き継いでください。
 
 ## バックアップ
 
-会話記憶（`memory/`）・`friends.json`・`patrol.json`・`log/` はVM上にしかないため、
-運用者側から定期的に取得します。`.settings.xml`（認証情報）は含めません（ホワイトリスト方式）。
+会話記憶（`memory/`）・`friends.json`・`patrol.json`・`log/` は実行先にしかないため、運用者側から定期的に取得します。`.settings.xml`（認証情報）は含めません（ホワイトリスト方式）。
 
-```
-$ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
+```bash
+BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 ```
 
-保存先は権限700、ファイルは600、直近14世代を保持します。
-取得後にsha256で整合性を確認し、失敗した場合は異常終了して古い世代を消しません。
+保存先は権限 700、ファイルは 600、直近 14 世代を保持します。取得後に sha256 で整合性を確認し、失敗した場合は異常終了して古い世代を消しません。

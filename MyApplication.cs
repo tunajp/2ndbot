@@ -38,6 +38,10 @@ namespace SecondBot.Client {
         // 相手から話しかけられた最後の時刻 (自分のランダム発言では更新しない)。巡回・うろうろの会話中判定用。
         static public DateTime lastIncomingChatDateTime = DateTime.MinValue;
         private List<Primitive>? MovementTargetPrims;
+        // 自律行動: 次に行動を選び直す時刻と今の行動
+        private DateTime nextBehaviorAt = DateTime.MinValue;
+        private string currentBehavior = "";
+        private readonly Random behaviorRandom = new Random();
 
         string? activeGroup;
         // 「立川君終了」による意図的なログアウトかどうか
@@ -1355,6 +1359,11 @@ namespace SecondBot.Client {
             } catch (Exception ex) {
                 Console.WriteLine("patrol: " + ex.Message);
             }
+            try {
+                this.AutonomousBehavior();
+            } catch (Exception ex) {
+                Console.WriteLine("behavior: " + ex.Message);
+            }
             if (this.randomChat) {
                 TimeSpan d = DateTime.Now - MyApplication.lastChatDateTime;
                 if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER) {
@@ -1444,6 +1453,47 @@ namespace SecondBot.Client {
                 Console.WriteLine(ex.Message);
             }
 
+        }
+
+        // 場所ごとの行動候補から、気分で選んで自律行動する。
+        // 会話中・ダンス中・追従中は切り替えない (姿勢を維持する)。
+        private void AutonomousBehavior() {
+            if (!this.mclient.Network.Connected) return;
+            if (DateTime.UtcNow < this.nextBehaviorAt) return;
+            bool inConversation = (DateTime.Now - MyApplication.lastIncomingChatDateTime).TotalMinutes < 5
+                || this.dancing || this.followTarget != null;
+            if (inConversation) {
+                this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
+                return;
+            }
+            var place = this.patrol.CurrentPlace();
+            var actions = place?.Actions;
+            if (actions == null || actions.Count == 0) {
+                this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
+                return;
+            }
+            // 同じ行動の連続もあり。3〜10分ごとに選び直す。
+            string next = actions[this.behaviorRandom.Next(actions.Count)];
+            this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(3 + this.behaviorRandom.Next(8));
+            if (next == this.currentBehavior && next != "loiter") return;
+            this.currentBehavior = next;
+            Console.WriteLine("behavior: " + next + " at " + place.Name);
+            switch (next) {
+                case "loiter":
+                    this.loiterCommand(UUID.Zero, "", "", 0);
+                    break;
+                case "sit_pad":
+                    this.loiter = false;
+                    this.sitDancePad();
+                    break;
+                case "stand":
+                    this.loiter = false;
+                    this.standCommand(UUID.Zero, "", "", 0);
+                    break;
+                case "idle":
+                    this.loiter = false;
+                    break;
+            }
         }
 
         private void findRandomObject() {

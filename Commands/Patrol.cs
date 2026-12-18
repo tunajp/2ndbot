@@ -26,6 +26,9 @@ namespace SecondBot.Client {
         // "HH:mm"。空なら時間帯なし (既定の場所として使う)
         public string From { get; set; } = "";
         public string To { get; set; } = "";
+        // この場所でできることの候補。自律行動が気分で選ぶ。
+        // loiter (うろうろ) / sit_pad (ダンスパッドに座る) / stand (立つ) / idle (ぼーっとする)
+        public List<string> Actions { get; set; } = new List<string>();
     }
 
     public class PatrolConfig {
@@ -54,6 +57,13 @@ namespace SecondBot.Client {
         }
 
         public bool Paused => this.paused;
+
+        // 今いるはずの巡回場所 (自律行動の候補取得用)。いなければ null。
+        public PatrolPlace CurrentPlace() {
+            if (!this.config.Enabled || this.paused) return null;
+            if (DateTime.UtcNow < this.suspendUntil) return null;
+            return this.config.Places.Find(p => p.Name == this.currentPlaceName);
+        }
         public void Pause() { this.paused = true; }
         public void Resume() { this.paused = false; this.currentPlaceName = ""; }
 
