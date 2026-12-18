@@ -203,10 +203,11 @@ namespace SecondBot.Client {
             this.builtAt.Add(DateTime.UtcNow);
             Console.WriteLine("build: creating " + template.Name + " at " + at
                 + " scale=" + scale + " temporary");
+            // 作られたプリムを見つけて名前・説明・スクリプトを付ける。
+            // 見張りはAddPrimの前に登録する (後だとObjectUpdateを取りこぼす)。
+            this.WatchForPrim(sim, at, template);
             this.mclient.Objects.AddPrim(sim, data, groupId, at, scale,
                 Quaternion.Identity, PrimFlags.Temporary);
-            // 作られたプリムを見つけて名前・説明・スクリプトを付ける
-            this.WatchForPrim(sim, at, template);
         }
 
         private void WatchForPrim(Simulator sim, Vector3 at, Template template) {
