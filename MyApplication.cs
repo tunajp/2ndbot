@@ -53,6 +53,8 @@ namespace SecondBot.Client {
         private bool quietMode = false;
         private readonly List<DateTime> recentChatTimes = new List<DateTime>();
         private readonly Dictionary<UUID, DateTime> recentSpeakers = new Dictionary<UUID, DateTime>();
+        // 直近の公開チャット (宛先判定の材料)。名前:本文 を最大8件。
+        private readonly List<string> recentChatLines = new List<string>();
 
         string? activeGroup;
         // 「立川君終了」による意図的なログアウトかどうか
@@ -539,6 +541,8 @@ namespace SecondBot.Client {
                     lock (this.recentChatTimes) {
                         this.recentChatTimes.Add(DateTime.UtcNow);
                         this.recentSpeakers[e.SourceID] = DateTime.UtcNow;
+                        this.recentChatLines.Add(e.FromName + ": " + message);
+                        if (this.recentChatLines.Count > 8) this.recentChatLines.RemoveAt(0);
                     }
                 }
 
@@ -591,7 +595,11 @@ namespace SecondBot.Client {
                             string prompt = openaiPrompt(e.SourceID, e.FromName, message, 0);
 
                             idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, prompt);
+                            // 全レスモードでも、自分宛てでない会話には黙っていい
+                            lock (this.recentChatTimes) { idletalkcommand.RecentChatLines = new List<string>(this.recentChatLines); }
+                            idletalkcommand.MaySkipReply = true;
                             idletalkcommand.Execute(e.SourceID, e.FromName, message, 0);
+                            idletalkcommand.MaySkipReply = false;
                         } catch(Exception ex) {
                             Console.WriteLine(ex.Message);
                         }

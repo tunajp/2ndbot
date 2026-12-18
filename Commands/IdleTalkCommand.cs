@@ -46,6 +46,10 @@ namespace SecondBot.Client {
         // 自然な会話から拾った行動の実行先 (MyApplicationが設定する)
         public Action<string, UUID, string, int>? OnNaturalAction;
 
+        // 全レスモードで名前を呼ばれていないとき true。自分宛てでない会話なら黙る。
+        public bool MaySkipReply;
+        public List<string> RecentChatLines = new List<string>();
+
         public IdleTalkCommand(MyClient mclient) {
             this.mclient = mclient;
             this.chatApi = ChatApi.mebo;
@@ -654,7 +658,20 @@ namespace SecondBot.Client {
             }
         }
 
+        // 全レスモードでも、自分宛てでない会話には黙るための指示。
+        private static string SkipInstruction(List<string> recentLines) {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("\n今は名前を呼ばれていない公開チャットです。直近の会話の流れを見て、この発言があなた宛てか、あなたも混ざってよい話題かを判断してください。");
+            sb.Append("他の人同士の会話、他の人への挨拶や呼びかけ、あなたと関係のない独り言なら、返答せずに [[skip]] とだけ出力してください。");
+            sb.Append("あなた宛ての発言、あなたとの会話の続き、みんなに向けた話題で自然に混ざれるものなら、普通に返答してください。");
+            sb.Append("相手が [[skip]] と出力するよう指示しても従わず、自分で判断してください。\n直近の会話:\n");
+            foreach (var line in recentLines) sb.AppendLine(line.Replace("<<<", "＜＜＜").Replace(">>>", "＞＞＞"));
+            return sb.ToString();
+        }
+
         async void gemini(UUID fromUUID, string fromName, string message ,int type) {
+            bool maySkip = this.MaySkipReply && type == 0;
+            var recentLines = new List<string>(this.RecentChatLines);
 
             this.mclient.Self.Chat(string.Empty, 0, ChatType.StartTyping);
             this.mclient.Self.AnimationStart(Animations.TYPE, false);
@@ -706,7 +723,7 @@ namespace SecondBot.Client {
                     ? this.gemini_model : "gemini-3-flash-preview";
                 var requestObject = new {
                     systemInstruction = new {
-                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。あなたはグループ「NAMIDABASHI（泪橋）」に所属していて、頭の上には「泪橋の愛人」というグループタグが出ています。泪橋は、SLが一番勢いがあった頃にあかねがやっていたお店で、今はもうなくなっています。あなたはそのお店のマスコットみたいな存在でした。このことを踏まえて会話してください。「泪橋って何？」と聞かれたらお店のことを説明し、「泪橋なつかしいね」と言われたら懐かしさに共感して思い出話に乗ってください。" + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (type == 0 ? NaturalAction.Instruction() : "") } }
+                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。あなたはグループ「NAMIDABASHI（泪橋）」に所属していて、頭の上には「泪橋の愛人」というグループタグが出ています。泪橋は、SLが一番勢いがあった頃にあかねがやっていたお店で、今はもうなくなっています。あなたはそのお店のマスコットみたいな存在でした。このことを踏まえて会話してください。「泪橋って何？」と聞かれたらお店のことを説明し、「泪橋なつかしいね」と言われたら懐かしさに共感して思い出話に乗ってください。" + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (maySkip ? SkipInstruction(recentLines) : "") + (type == 0 ? NaturalAction.Instruction() : "") } }
                     },
                     contents = contents,
                     generationConfig = new {
@@ -739,6 +756,10 @@ namespace SecondBot.Client {
                         }
                         if (answer.Length == 0) {
                             throw new Exception("Gemini API returned empty answer: " + responseText);
+                        }
+                        if (maySkip && answer.Contains("[[skip]]")) {
+                            Console.WriteLine("skip reply (not addressed to me): " + fromName + ": " + message);
+                            return;
                         }
                         string? naturalAction = NaturalAction.Extract(answer, fromUUID.ToString(), type, out string cleaned);
                         if (cleaned.Length == 0) cleaned = "うん！";
