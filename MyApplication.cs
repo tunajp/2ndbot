@@ -47,6 +47,9 @@ namespace SecondBot.Client {
         private readonly Random behaviorRandom = new Random();
         // チャットモード自動切替: 手動切替の尊重期限と直近チャット履歴
         private DateTime chatModeManualUntil = DateTime.MinValue;
+        // おとなしくモード: イベント等で混雑しているときはランダム発言と
+        // 自律ダンス・うろうろを止める (指名モードと同じ判定で入る)。
+        private bool quietMode = false;
         private readonly List<DateTime> recentChatTimes = new List<DateTime>();
         private readonly Dictionary<UUID, DateTime> recentSpeakers = new Dictionary<UUID, DateTime>();
 
@@ -895,6 +898,14 @@ namespace SecondBot.Client {
             }
             bool crowded = count >= 8 || msgsPerMin >= 15 || speakers >= 6;
             bool quiet = count <= 4 && msgsPerMin < 5 && speakers <= 3;
+            if (crowded && !this.quietMode) {
+                this.quietMode = true;
+                Console.WriteLine("quiet mode: on (avatars=" + count
+                    + " msgs/min=" + msgsPerMin + " speakers=" + speakers + ")");
+            } else if (quiet && this.quietMode) {
+                this.quietMode = false;
+                Console.WriteLine("quiet mode: off");
+            }
             if (crowded && this.chatMode == ChatMode.All) {
                 this.chatMode = ChatMode.Nominate;
                 Console.WriteLine("chat mode: auto -> Nominate (avatars=" + count
@@ -1420,7 +1431,7 @@ namespace SecondBot.Client {
             } catch (Exception ex) {
                 Console.WriteLine("behavior: " + ex.Message);
             }
-            if (this.randomChat) {
+            if (this.randomChat && !this.quietMode) {
                 TimeSpan d = DateTime.Now - MyApplication.lastChatDateTime;
                 if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER) {
                     Console.WriteLine("ランダムな発言");
