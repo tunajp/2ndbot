@@ -57,14 +57,21 @@
       "X": 128,
       "Y": 128,
       "Z": 30,
-      "From": "",
-      "To": "",
+      "From": "11:00",
+      "To": "15:00",
       "Description": "物作りができるサンドボックス。権限を確認してから小さな物を作る",
       "Kind": "sandbox",
       "Actions": [
         "build",
         "loiter",
         "idle"
+      ],
+      "Days": [
+        "Mon",
+        "Tue",
+        "Wed",
+        "Thu",
+        "Fri"
       ]
     }
   ]

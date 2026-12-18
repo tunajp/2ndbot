@@ -26,6 +26,8 @@ namespace SecondBot.Client {
         // "HH:mm"。空なら時間帯なし (既定の場所として使う)
         public string From { get; set; } = "";
         public string To { get; set; } = "";
+        // 曜日指定 (Mon/Tue/Wed/Thu/Fri/Sat/Sun)。空なら毎日。
+        public List<string> Days { get; set; } = new List<string>();
         // どのような場所かの説明 (例: いつもの休憩場所、ダンスフロア、サンドボックス)。
         public string Description { get; set; } = "";
         // 場所の種別。sandbox のときだけオブジェクト作成 (build) ができる。
@@ -139,8 +141,13 @@ namespace SecondBot.Client {
         public PatrolPlace TargetPlace(DateTime utcNow) {
             DateTime jst = utcNow.AddHours(9);
             int nowMin = jst.Hour * 60 + jst.Minute;
+            string today = jst.DayOfWeek.ToString().Substring(0, 3); // Mon..Sun
             foreach (var place in this.config.Places) {
                 if (string.IsNullOrWhiteSpace(place.From)) continue;
+                if (place.Days != null && place.Days.Count > 0
+                        && !place.Days.Exists(d => string.Equals(d, today, StringComparison.OrdinalIgnoreCase))) {
+                    continue;
+                }
                 TryParseTime(place.From, out int from);
                 TryParseTime(place.To, out int to);
                 from += this.JitterFor(place, jst);
