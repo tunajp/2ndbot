@@ -316,6 +316,8 @@ namespace SecondBot.Client {
             this.mclient = new MyClient();
             this.mclient.Settings.USE_LLSD_LOGIN = true; // LLSD or XML-RPC(古い形式)
             this.mclient.Settings.USE_ASSET_CACHE = true;
+            // 周囲のプリム一覧を使うため (ゴミ片付け・椅子探し等)
+            this.mclient.Settings.OBJECT_TRACKING = true;
 
             this.mclient.Network.LoginProgress += Network_OnLogin;
             this.mclient.Network.SimConnected += Network_OnSimConnected;
