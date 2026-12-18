@@ -129,9 +129,12 @@ namespace SecondBot.Client {
             try {
                 var sim = this.mclient.Network.CurrentSim;
                 if (sim == null) return;
-                var prims = sim.ObjectsPrimitives.FindAll(prim =>
+                var all = sim.ObjectsPrimitives;
+                var prims = all.FindAll(prim =>
                     prim.ParentID == 0 && prim.Position != Vector3.Zero
                     && Vector3.Distance(prim.Position, pos) <= 10f);
+                Console.WriteLine("build: nearby prims total=" + all.Count
+                    + " within10m=" + prims.Count + " at " + pos);
                 if (prims.Count == 0) return;
                 Console.WriteLine("build: checking " + prims.Count
                     + " nearby prims for old creations");
