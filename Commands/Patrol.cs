@@ -183,10 +183,23 @@ namespace SecondBot.Client {
             this.ReloadConfig();
             if (!this.config.Enabled || this.paused) return null;
             if (utcNow < this.suspendUntil) return null;
-            if (inConversation) return null; // 会話が終わるまで延期
 
             var target = this.TargetPlace(utcNow);
             if (target == null) return null;
+            // 目的地のシムにすでにいるなら到着として記録する。
+            // ランディングポイントに飛ばされて座標が離れていても同じシムなら到着扱い
+            // (その後の移動は自律行動やbuild側が行う)。会話中でも記録はする。
+            if (!string.IsNullOrWhiteSpace(currentSim)
+                    && string.Equals(target.Sim, currentSim, StringComparison.OrdinalIgnoreCase)
+                    && target.Name != this.currentPlaceName) {
+                this.currentPlaceName = target.Name;
+                this.failedPlaceName = "";
+                this.failCount = 0;
+                Console.WriteLine("patrol: already in " + target.Name
+                    + " sim (" + currentSim + "), treating as arrived");
+                return null;
+            }
+            if (inConversation) return null; // 会話が終わるまで延期
             if (target.Name == this.currentPlaceName) {
                 // 見守り: 巡回地点にいるはずなのに離れすぎた・落ちた場合は戻る。
                 // うろうろで海底に落ちてそのまま暮らすのを防ぐ。
