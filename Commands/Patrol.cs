@@ -28,6 +28,9 @@ namespace SecondBot.Client {
         public string To { get; set; } = "";
         // 曜日指定 (Mon/Tue/Wed/Thu/Fri/Sat/Sun)。空なら毎日。
         public List<string> Days { get; set; } = new List<string>();
+        // ランダム発言を許可するか。サンドボックスでは既定でオフ
+        // (Kind が sandbox のときはこの値によらずオフ。作業の邪魔になるため)。
+        public bool AllowRandomChat { get; set; } = true;
         // どのような場所かの説明 (例: いつもの休憩場所、ダンスフロア、サンドボックス)。
         public string Description { get; set; } = "";
         // 場所の種別。sandbox のときだけオブジェクト作成 (build) ができる。
