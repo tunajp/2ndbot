@@ -123,6 +123,49 @@ namespace SecondBot.Client {
             }, null, 2000, Timeout.Infinite);
         }
 
+        // 周囲に残っている自分の作ったものを全部片付ける。
+        // 所有者はObjectPropertiesで確認し、自分のものだけゴミ箱へ送る。
+        private void CleanupOldCreations(Vector3 pos) {
+            try {
+                var sim = this.mclient.Network.CurrentSim;
+                if (sim == null) return;
+                var prims = sim.ObjectsPrimitives.FindAll(prim =>
+                    prim.ParentID == 0 && prim.Position != Vector3.Zero
+                    && Vector3.Distance(prim.Position, pos) <= 10f);
+                if (prims.Count == 0) return;
+                Console.WriteLine("build: checking " + prims.Count
+                    + " nearby prims for old creations");
+                var ids = new HashSet<UUID>(prims.ConvertAll(prim => prim.ID));
+                EventHandler<ObjectPropertiesEventArgs> handler = null;
+                handler = (sender, e) => {
+                    try {
+                        if (!ids.Contains(e.Properties.ObjectID)) return;
+                        Console.WriteLine("build: nearby prim " + e.Properties.ObjectID
+                            + " name=" + e.Properties.Name
+                            + " owner=" + e.Properties.OwnerID);
+                        if (e.Properties.OwnerID == this.mclient.Self.AgentID) {
+                            var prim = prims.Find(x => x.ID == e.Properties.ObjectID);
+                            if (prim != null) {
+                                this.mclient.Inventory.RequestDeRezToInventory(prim.LocalID,
+                                    DeRezDestination.TrashFolder, UUID.Zero, UUID.Random());
+                                Console.WriteLine("build: cleaned old creation localID=" + prim.LocalID);
+                            }
+                        }
+                    } catch (Exception ex) {
+                        Console.WriteLine("build: old creation check failed: " + ex.Message);
+                    }
+                };
+                this.mclient.Objects.ObjectProperties += handler;
+                this.mclient.Objects.SelectObjects(sim,
+                    prims.ConvertAll(prim => prim.LocalID).ToArray());
+                this.watchTimer = new Timer(_ => {
+                    this.mclient.Objects.ObjectProperties -= handler;
+                }, null, 15000, Timeout.Infinite);
+            } catch (Exception ex) {
+                Console.WriteLine("build: cleanup old creations failed: " + ex.Message);
+            }
+        }
+
         private void BuildInSandboxHere() {
             DateTime now = DateTime.UtcNow;
             this.builtAt.RemoveAll(t => (now - t).TotalMinutes > 30);
@@ -137,6 +180,7 @@ namespace SecondBot.Client {
             var sim = this.mclient.Network.CurrentSim;
             if (sim == null) return;
             Vector3 pos = this.mclient.Self.SimPosition;
+            this.CleanupOldCreations(pos);
 
             // 区画の作成権限を確認してから作る
             EventHandler<ParcelPropertiesEventArgs> handler = null;
@@ -226,8 +270,10 @@ namespace SecondBot.Client {
                             + " distance=" + dist.ToString("F1") + "m");
                     }
                     // ObjectUpdateではOwnerIDがゼロで来るため所有者では判定しない。
-                    // 置いた場所のすぐ近く (2m以内) に現れたプリムを作ったものとする。
-                    if (dist > 2f) return;
+                    // 置いた場所のすぐ近くに現れたプリムを作ったものとする。
+                    // 前に作ったものと取り違えないよう、判定は0.6m以内と厳しくする
+                    // (作ったプリムは指定位置から0.25m程度ずれて現れる)。
+                    if (dist > 0.6f) return;
                     this.mclient.Objects.ObjectUpdate -= handler;
                     Console.WriteLine("build: prim created localID=" + prim.LocalID
                         + " id=" + prim.ID);
@@ -294,13 +340,23 @@ namespace SecondBot.Client {
                             return;
                         }
                         Console.WriteLine("build: script item created " + item.UUID);
-                        this.mclient.Inventory.CopyScriptToTask(prim.LocalID, item, true);
-                        Console.WriteLine("build: script copied to task, uploading (running=true)");
-                        this.mclient.Inventory.RequestUpdateScriptTask(
-                            scriptData, item.UUID, prim.ID, true, true,
-                            (uploadSuccess, status, running, errors, itemID, assetID) => {
-                                Console.WriteLine("build: script upload success="
-                                    + uploadSuccess + " status=" + status);
+                        // まず自分のインベントリへスクリプト本文をアップロードし、
+                        // それからタスクへコピーする。
+                        this.mclient.Inventory.RequestUpdateScriptAgentInventory(
+                            scriptData, item.UUID, true,
+                            (agentSuccess, agentStatus, agentRunning, agentErrors, agentItemID, agentAssetID) => {
+                                Console.WriteLine("build: script agent upload success="
+                                    + agentSuccess + " status=" + agentStatus);
+                                UUID taskItemId = this.mclient.Inventory.CopyScriptToTask(
+                                    prim.LocalID, item, true);
+                                Console.WriteLine("build: script copied to task item=" + taskItemId);
+                                this.mclient.Inventory.RequestUpdateScriptTask(
+                                    scriptData, taskItemId, prim.ID, true, true,
+                                    (uploadSuccess, status, running, errors, itemID, assetID) => {
+                                        Console.WriteLine("build: script upload success="
+                                            + uploadSuccess + " status=" + status
+                                            + " running=" + running);
+                                    });
                             });
                     });
             } catch (Exception ex) {
