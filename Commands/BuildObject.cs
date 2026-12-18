@@ -176,8 +176,13 @@ namespace SecondBot.Client {
                 ClampSize(template.Scale.X),
                 ClampSize(template.Scale.Y),
                 ClampSize(template.Scale.Z));
-            // 自分の少し前に置く
-            Vector3 at = pos + new Vector3(2f, 0f, 0.5f);
+            // 自分の少し前に、毎回少しずらして置く
+            // (同じ場所だと前に作ったものと見分けがつかないため)
+            var rnd = new Random();
+            Vector3 at = pos + new Vector3(
+                1.5f + (float)rnd.NextDouble() * 2f,
+                -1.5f + (float)rnd.NextDouble() * 3f,
+                0.5f);
             var data = new Primitive.ConstructionData {
                 PCode = PCode.Prim,
                 Material = Material.Wood,
