@@ -66,21 +66,54 @@ namespace SecondBot.Client {
         // 巡回地点の座標まで移動してから作る。
         public void BuildInSandbox(Vector3 targetPos) {
             Vector3 pos0 = this.mclient.Self.SimPosition;
-            if (Vector3.Distance(pos0, targetPos) > 5f) {
-                Console.WriteLine("build: moving to sandbox area " + targetPos
-                    + " from " + pos0);
-                uint rx, ry;
-                Utils.LongToUInts(this.mclient.Network.CurrentSim.Handle, out rx, out ry);
-                this.mclient.Self.AutoPilot(targetPos.X + rx, targetPos.Y + ry, targetPos.Z);
-                this.moveTimer = new Timer(_ => {
-                    Vector3 now = this.mclient.Self.SimPosition;
-                    Console.WriteLine("build: arrived check pos=" + now
-                        + " distance=" + Vector3.Distance(now, targetPos).ToString("F1") + "m");
-                    this.BuildInSandboxHere();
-                }, null, 20000, Timeout.Infinite);
+            if (Vector3.Distance(pos0, targetPos) <= 5f) {
+                this.BuildInSandboxHere();
                 return;
             }
-            this.BuildInSandboxHere();
+            Console.WriteLine("build: moving to sandbox area " + targetPos
+                + " from " + pos0);
+            this.MoveToTarget(targetPos, DateTime.UtcNow, pos0, 0);
+        }
+
+        // 目的地まで移動する。2秒ごとに位置を見て、到着したら作成へ進む。
+        // 引っかかって進めないときはオートパイロットを出し直し、
+        // 90秒たっても着かなければあきらめる (固定の待ち時間にしない)。
+        private void MoveToTarget(Vector3 targetPos, DateTime startedAt,
+                Vector3 lastPos, int stuckCount) {
+            uint rx, ry;
+            Utils.LongToUInts(this.mclient.Network.CurrentSim.Handle, out rx, out ry);
+            this.mclient.Self.AutoPilot(targetPos.X + rx, targetPos.Y + ry, targetPos.Z);
+            this.moveTimer = new Timer(_ => {
+                try {
+                    Vector3 now = this.mclient.Self.SimPosition;
+                    float distance = Vector3.Distance(now, targetPos);
+                    Console.WriteLine("build: moving pos=" + now
+                        + " distance=" + distance.ToString("F1") + "m");
+                    if (distance <= 3f) {
+                        Console.WriteLine("build: arrived at sandbox area");
+                        this.BuildInSandboxHere();
+                        return;
+                    }
+                    if ((DateTime.UtcNow - startedAt).TotalSeconds > 90) {
+                        Console.WriteLine("build: move timeout, giving up");
+                        return;
+                    }
+                    float moved = Vector3.Distance(now, lastPos);
+                    if (moved < 0.5f) {
+                        stuckCount++;
+                        Console.WriteLine("build: stuck while moving (" + stuckCount + ")");
+                        if (stuckCount >= 3) {
+                            Console.WriteLine("build: stuck too long, giving up");
+                            return;
+                        }
+                    } else {
+                        stuckCount = 0;
+                    }
+                    this.MoveToTarget(targetPos, startedAt, now, stuckCount);
+                } catch (Exception ex) {
+                    Console.WriteLine("build: move check failed: " + ex.Message);
+                }
+            }, null, 2000, Timeout.Infinite);
         }
 
         private void BuildInSandboxHere() {
