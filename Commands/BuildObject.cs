@@ -24,6 +24,7 @@ namespace SecondBot.Client {
 
         private class Template {
             public string Name = "";
+            public string EnglishName = ""; // オブジェクト名用 (日本語は文字化けするため)
             public PrimType Type;
             public Vector3 Scale;
             public string Script = "";
@@ -32,6 +33,7 @@ namespace SecondBot.Client {
         private static readonly Template[] Templates = {
             new Template {
                 Name = "回転する椅子",
+                EnglishName = "rotating chair",
                 Type = PrimType.Cylinder,
                 Scale = new Vector3(0.8f, 0.8f, 0.5f),
                 Script = "default{state_entry(){llSitTarget(<0,0,0.6>,ZERO_ROTATION);"
@@ -40,12 +42,14 @@ namespace SecondBot.Client {
             },
             new Template {
                 Name = "箱",
+                EnglishName = "box",
                 Type = PrimType.Box,
                 Scale = new Vector3(0.6f, 0.6f, 0.6f),
                 Script = "default{state_entry(){llSetTimerEvent(1800);}timer(){llDie();}}",
             },
             new Template {
                 Name = "ボール",
+                EnglishName = "ball",
                 Type = PrimType.Sphere,
                 Scale = new Vector3(0.5f, 0.5f, 0.5f),
                 Script = "default{state_entry(){llTargetOmega(<1,0,0>,1.0,1.0);"
@@ -207,7 +211,16 @@ namespace SecondBot.Client {
                     Console.WriteLine("build: prim created localID=" + prim.LocalID
                         + " id=" + prim.ID);
                     this.mclient.Objects.SetName(sim, prim.LocalID,
-                        "立川君の" + template.Name + " (temporary)");
+                        "Tachikawa-kun " + template.EnglishName + " (temporary)");
+                    // 誰でも取ったり編集したりできるようにする
+                    var ids = new List<uint> { prim.LocalID };
+                    var mask = PermissionMask.Modify | PermissionMask.Copy
+                        | PermissionMask.Transfer | PermissionMask.Move;
+                    this.mclient.Objects.SetPermissions(sim, ids,
+                        PermissionWho.NextOwner, mask, true);
+                    this.mclient.Objects.SetPermissions(sim, ids,
+                        PermissionWho.Everyone, mask, true);
+                    Console.WriteLine("build: permissions set (next owner/everyone modify copy transfer move)");
                     this.mclient.Objects.SetDescription(sim, prim.LocalID,
                         "Made by Tachikawa-kun in a sandbox. Will disappear within 30 minutes.");
                     this.EmbedScript(prim, template);
@@ -226,7 +239,7 @@ namespace SecondBot.Client {
                 byte[] scriptData = Encoding.UTF8.GetBytes(template.Script);
                 this.mclient.Inventory.RequestCreateItem(
                     this.mclient.Inventory.FindFolderForType(AssetType.LSLText),
-                    "tachikawa-" + template.Name, "temporary script",
+                    "tachikawa-" + template.EnglishName, "temporary script",
                     AssetType.LSLText, UUID.Random(), InventoryType.LSL,
                     PermissionMask.All,
                     (createSuccess, item) => {
@@ -236,8 +249,9 @@ namespace SecondBot.Client {
                         }
                         Console.WriteLine("build: script item created " + item.UUID);
                         this.mclient.Inventory.CopyScriptToTask(prim.LocalID, item, true);
+                        Console.WriteLine("build: script copied to task, uploading (running=true)");
                         this.mclient.Inventory.RequestUpdateScriptTask(
-                            scriptData, item.UUID, prim.ID, true, false,
+                            scriptData, item.UUID, prim.ID, true, true,
                             (uploadSuccess, status, running, errors, itemID, assetID) => {
                                 Console.WriteLine("build: script upload success="
                                     + uploadSuccess + " status=" + status);
