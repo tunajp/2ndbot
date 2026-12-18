@@ -57,6 +57,7 @@ namespace SecondBot.Client {
         private int failCount = 0;
         private DateTime nextRetry = DateTime.MinValue;
         private DateTime lastCheck = DateTime.MinValue;
+        private DateTime lastWatchdogReturn = DateTime.MinValue; // 見守り帰還のクールダウン
 
         public Patrol() {
             this.configPath = Path.Combine(AppContext.BaseDirectory, "patrol.json");
@@ -171,7 +172,28 @@ namespace SecondBot.Client {
 
             var target = this.TargetPlace(utcNow);
             if (target == null) return null;
-            if (target.Name == this.currentPlaceName) return null;
+            if (target.Name == this.currentPlaceName) {
+                // 見守り: 巡回地点にいるはずなのに離れすぎた・落ちた場合は戻る。
+                // うろうろで海底に落ちてそのまま暮らすのを防ぐ。
+                if (!string.IsNullOrWhiteSpace(currentSim)
+                        && string.Equals(target.Sim, currentSim, StringComparison.OrdinalIgnoreCase)
+                        && (utcNow - this.lastWatchdogReturn).TotalMinutes >= 10) {
+                    double dx = target.X - currentX;
+                    double dy = target.Y - currentY;
+                    double horizontal = Math.Sqrt(dx * dx + dy * dy);
+                    bool fallen = currentZ < target.Z - 10;
+                    if (horizontal > 60 || fallen) {
+                        Console.WriteLine("patrol watchdog: too far from " + target.Name
+                            + " (horizontal=" + horizontal.ToString("F1") + "m"
+                            + ", z=" + currentZ.ToString("F1") + " destZ=" + target.Z.ToString("F1")
+                            + "), returning");
+                        this.lastWatchdogReturn = utcNow;
+                        this.currentPlaceName = "";
+                        return target;
+                    }
+                }
+                return null;
+            }
             // ログイン直後などで今いるシムがまだ分からない間は試さない。
             // ここで失敗すると failCount が増え、到着判定まで巻き込んでしまう。
             if (string.IsNullOrWhiteSpace(currentSim)) {
