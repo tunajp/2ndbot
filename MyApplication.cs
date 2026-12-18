@@ -340,7 +340,8 @@ namespace SecondBot.Client {
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, type) => {
                 // 自然な会話から拾った行動。ホワイトリスト検証はNaturalAction側で済んでいる。
                 switch (action) {
-                    case "dance": this.danceCommand(fromUUID, fromName, "", type); break;
+                    case "dance_solo": this.danceCommand(fromUUID, fromName, "", type); break;
+                    case "sit_pad": this.sitDancePad(); break;
                     case "stand": this.standCommand(fromUUID, fromName, "", type); break;
                     case "loiter": this.loiterCommand(fromUUID, fromName, "", type); break;
                     case "stop": this.stopCommand(fromUUID, fromName, "", type); break;
@@ -1005,6 +1006,33 @@ namespace SecondBot.Client {
             //string danceanim = "DANCE" + next.ToString();
             //animationcommand.play(danceanim);
             this.randomDance();
+        }
+        // ダンスパッドに座ってみんなと踊る (一人で踊る danceCommand とは別)。
+        // 近くのオブジェクトから名前でパッドを探して座る。見つからない場合は
+        // 周囲のオブジェクト名をログに残す (実データで正式名称を確定するため)。
+        void sitDancePad() {
+            Vector3 location = this.mclient.Self.SimPosition;
+            var prims = this.mclient.Network.CurrentSim.ObjectsPrimitives.FindAll(
+                prim => prim.ParentID == 0 && prim.Position != Vector3.Zero
+                        && Vector3.Distance(prim.Position, location) < 15);
+            this.RequestObjectProperties(prims, 100);
+            Primitive? pad = null;
+            float best = float.MaxValue;
+            foreach (var prim in prims) {
+                string name = prim.Properties?.Name ?? "";
+                float dist = Vector3.Distance(prim.Position, location);
+                Console.WriteLine("nearby object: " + name + " dist=" + dist.ToString("0.0"));
+                if (name.IndexOf("Dance", StringComparison.OrdinalIgnoreCase) >= 0 && dist < best) {
+                    pad = prim; best = dist;
+                }
+            }
+            if (pad != null) {
+                Console.WriteLine("sit dance pad: " + pad.Properties.Name + " dist=" + best.ToString("0.0"));
+                this.mclient.Self.RequestSit(pad.ID, Vector3.Zero);
+                this.mclient.Self.Sit();
+            } else {
+                Console.WriteLine("sit dance pad: pad not found nearby");
+            }
         }
         async void secondLifeCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.mclient.Say(fromUUID, await SecondLifeFeedCommand.feed(), 0, type);
