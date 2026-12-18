@@ -21,6 +21,8 @@ namespace SecondBot.Client {
         private readonly List<DateTime> builtAt = new List<DateTime>();
         private Timer moveTimer; // GCされないよう保持する
         private Timer watchTimer;
+        private readonly List<uint> createdLocalIds = new List<uint>();
+        private Timer cleanupTimer;
 
         private class Template {
             public string Name = "";
@@ -191,6 +193,7 @@ namespace SecondBot.Client {
             if (template.Type == PrimType.Box) {
                 data.ProfileCurve = ProfileCurve.Square;
             }
+            this.CleanupCreated();
             this.lastBuild = DateTime.UtcNow;
             this.builtAt.Add(DateTime.UtcNow);
             Console.WriteLine("build: creating " + template.Name + " at " + at
@@ -216,11 +219,14 @@ namespace SecondBot.Client {
                             + " pos=" + prim.Position
                             + " distance=" + dist.ToString("F1") + "m");
                     }
-                    if (prim.OwnerID != this.mclient.Self.AgentID) return;
-                    if (dist > 5f) return;
+                    // ObjectUpdateではOwnerIDがゼロで来るため所有者では判定しない。
+                    // 置いた場所のすぐ近く (2m以内) に現れたプリムを作ったものとする。
+                    if (dist > 2f) return;
                     this.mclient.Objects.ObjectUpdate -= handler;
                     Console.WriteLine("build: prim created localID=" + prim.LocalID
                         + " id=" + prim.ID);
+                    lock (this.createdLocalIds) { this.createdLocalIds.Add(prim.LocalID); }
+                    this.ScheduleCleanup();
                     this.mclient.Objects.SetName(sim, prim.LocalID,
                         "Tachikawa-kun " + template.EnglishName + " (temporary)");
                     // 誰でも取ったり編集したりできるようにする
@@ -243,6 +249,29 @@ namespace SecondBot.Client {
             // 30秒で見張りをやめる
             this.watchTimer = new Timer(_ => { this.mclient.Objects.ObjectUpdate -= handler; },
                 null, 30000, Timeout.Infinite);
+        }
+
+        // 作ったものは30分後に自分で片付ける (スクリプトのllDie任せにしない)。
+        private void ScheduleCleanup() {
+            this.cleanupTimer = new Timer(_ => this.CleanupCreated(),
+                null, TimeSpan.FromMinutes(30), Timeout.InfiniteTimeSpan);
+        }
+
+        public void CleanupCreated() {
+            List<uint> ids;
+            lock (this.createdLocalIds) {
+                ids = new List<uint>(this.createdLocalIds);
+                this.createdLocalIds.Clear();
+            }
+            foreach (uint id in ids) {
+                try {
+                    this.mclient.Inventory.RequestDeRezToInventory(id,
+                        DeRezDestination.TrashFolder, UUID.Zero, UUID.Random());
+                    Console.WriteLine("build: cleaned up prim localID=" + id);
+                } catch (Exception ex) {
+                    Console.WriteLine("build: cleanup failed: " + ex.Message);
+                }
+            }
         }
 
         private void EmbedScript(Primitive prim, Template template) {
