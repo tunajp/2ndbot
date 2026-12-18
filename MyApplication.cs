@@ -1745,16 +1745,17 @@ namespace SecondBot.Client {
         }
 
         void Self_ScriptDialog(object? sender, ScriptDialogEventArgs e) {
-            this.mclient.Self.Chat("チャンネル:" + e.Channel.ToString() + ",オブジェクトID:" + e.ObjectID, 0, ChatType.Normal);
+            // 家具メニューのデバッグ情報は近くのチャットで喋らず、ログにだけ残す。
+            // ボタンクリックコマンドに必要な情報はジャーナルで確認できる。
             string mes = "インデックス:ボタン名: ";
             int i=0;
             foreach(var label in e.ButtonLabels) {
                 mes += i.ToString() + ":" + label + ",";
                 i++;
             }
-            this.mclient.Self.Chat(mes, 0, ChatType.Normal);
-            //this.mclient.Self.Chat("チャンネルチャット チャンネル番号 ボタン名称", 0, ChatType.Normal);
-            this.mclient.Self.Chat("ボタンクリック チャンネル番号 インデックス ボタン名 オブジェクトID", 0, ChatType.Normal);
+            Console.WriteLine("script dialog: チャンネル:" + e.Channel.ToString()
+                + ",オブジェクトID:" + e.ObjectID + " " + mes
+                + " (ボタンクリック チャンネル番号 インデックス ボタン名 オブジェクトID)");
         }
 
         void Inventory_InventoryObjectOfferd(object? sender, InventoryObjectOfferedEventArgs e) {
