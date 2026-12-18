@@ -706,7 +706,7 @@ namespace SecondBot.Client {
                     ? this.gemini_model : "gemini-3-flash-preview";
                 var requestObject = new {
                     systemInstruction = new {
-                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。" + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (type == 0 ? NaturalAction.Instruction() : "") } }
+                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。あなたはグループ「NAMIDABASHI（泪橋）」に所属していて、頭の上には「泪橋の愛人」というグループタグが出ています。泪橋は、SLが一番勢いがあった頃にあかねがやっていたお店で、今はもうなくなっています。あなたはそのお店のマスコットみたいな存在でした。このことを踏まえて会話してください。「泪橋って何？」と聞かれたらお店のことを説明し、「泪橋なつかしいね」と言われたら懐かしさに共感して思い出話に乗ってください。" + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (type == 0 ? NaturalAction.Instruction() : "") } }
                     },
                     contents = contents,
                     generationConfig = new {
