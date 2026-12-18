@@ -30,6 +30,7 @@ namespace SecondBot.Client {
 
         private bool loiter;
         private Patrol patrol = new Patrol();
+        private MemoryWatch memoryWatch = new MemoryWatch();
         private bool dancing;
         private DateTime lastLoiterDateTime;
         private Vector3 loiterStartRegionPos;
@@ -1285,6 +1286,17 @@ namespace SecondBot.Client {
             //foreach (Command c in Commands.Values)
             //    if (c.Active)
             //        c.Think();
+            try {
+                // 内部で10分間隔に間引かれる。警告はジャーナルと
+                // ログファイルの両方に残して朝夜の報告で気づけるようにする。
+                string? memoryWarning = this.memoryWatch.Check(DateTime.UtcNow);
+                if (memoryWarning != null) {
+                    Console.WriteLine("memory warning: " + memoryWarning);
+                    this.logger.Warn("memory: " + memoryWarning);
+                }
+            } catch (Exception ex) {
+                Console.WriteLine("memory watch: " + ex.Message);
+            }
             this.follow();
             try {
                 bool inConversation = (DateTime.Now - MyApplication.lastIncomingChatDateTime).TotalMinutes < 5
