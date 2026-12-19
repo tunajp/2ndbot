@@ -162,7 +162,6 @@ namespace SecondBot.Client {
             commandDic.Add("gotoHomeCommand", new List<string>(){"帰", "戻", "goto home", "retrun home"});
             //commandDic.Add("setHomeCommand", new List<string>(){"set home"});
             commandDic.Add("chatModeCommand", new List<string>(){"チャットモード", "chatmode", "chat mode"});
-            commandDic.Add("chatApiCommand", new List<string>(){"チャットAPI", "chatapi", "chat api"});
             commandDic.Add("whereCommand", new List<string>(){"どこ", "where"});
             commandDic.Add("channelChatCommand", new List<string>(){"チャンネルチャット", "channnel chat"});
             commandDic.Add("buttonClickCommand", new List<string>(){"ボタンクリック", "button click"});
@@ -765,17 +764,6 @@ namespace SecondBot.Client {
             } else if (message.Contains("全レス")) {
                 this.chatMode = ChatMode.All;
                 mes = "チャットモードを全レスモードに変更しました。うるさい場合は指名モードにしてください。";
-            }
-            this.mclient.Say(fromUUID, mes, 0, type);
-        }
-        void chatApiCommand(UUID fromUUID, string fromName, string message ,int type) {
-            string mes = "";
-            if (message.Contains("chatgpt") || message.Contains("openai")) {
-                this.chatApi = ChatApi.chatgpt;
-                mes = "チャットAPIをChatGPTに変更しました。無謀な会話をお楽しみください。";
-            } else if (message.Contains("gemini") || message.Contains("ジェミニ")) {
-                this.chatApi = ChatApi.gemini;
-                mes = "チャットAPIをGeminiに変更しました。双子座の会話をお楽しみください。";
             }
             this.mclient.Say(fromUUID, mes, 0, type);
         }

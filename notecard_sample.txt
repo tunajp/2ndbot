@@ -59,18 +59,6 @@
 {name}チャットモード 全レス
 {name} chatmode 全レス
     すべてのチャットにレスポンスを返します。
-{name}チャットAPI gemini
-{name} chatapi gemini
-    使用するチャットAPIをgeminiにします（chatgptも選べます）。
-{name}チャットAPI openai
-{name} chatapi openai
-    使用するチャットAPIをopenaiにします。
-{name}チャットAPI chatgpt
-{name} chatapi chatgpt
-    使用するチャットAPIをchatgptにします。
-{name}チャットAPI gemini
-{name} chatapi gemini
-    使用するチャットAPIをgeminiにします。
 {name}どこ
 {name} where
     現在地を返します。
