@@ -16,7 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="notecard.txt">
+    <None Update="notecard_sample.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Update="dances_sample.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>

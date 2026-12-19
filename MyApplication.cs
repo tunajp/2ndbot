@@ -252,7 +252,7 @@ namespace SecondBot.Client {
             this.teleportcommand = new TeleportCommand(this.mclient);
             this.movecommand = new MoveCommand(this.mclient);
             this.animationcommand = new AnimationCommand(this.mclient);
-            this.createnotecardcommand = new CreateNotecardCommand(this.mclient);
+            this.createnotecardcommand = new CreateNotecardCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : this.firstname);
             this.inventorylistcommand = new InventoryListCommand(this.mclient);
             this.openaiImagecommand = new OpenAIImageCommand(this.mclient);
 

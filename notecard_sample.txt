@@ -1,113 +1,113 @@
-立川君(2ndbot)の取扱説明書
+{name}(2ndbot)の取扱説明書
 
 ■概要
-立川君はBOTシステムです。
+{name}はBOTシステムです。
 基本的にチャットまたはIMで指示を与えることができます。
 
 ■コマンドと詳細
-立川君コマンド
-tachikawa commands
+{name}コマンド
+{name} commands
     コマンド一覧を返します。
-立川君マニュアル
-tachikawa manual
+{name}マニュアル
+{name} manual
     このノートカードを渡します。
-立川君ギャル文字変換 変換したい文言...
-tachikawa galmojiconv message...
+{name}ギャル文字変換 変換したい文言...
+{name} galmojiconv message...
     ギャル文字に変換します。
-立川君ギャル文字 ON
-tachikawa galmoji ON
-    立川くんの発言がギャル文字になります。
-立川君ギャル文字 OFF
-tachikawa galmoji OFF
-    立川くんの発言をギャル文字にしません。
-立川君座って uuid...
-tachikawa sit uuid...
+{name}ギャル文字 ON
+{name} galmoji ON
+    {name}の発言がギャル文字になります。
+{name}ギャル文字 OFF
+{name} galmoji OFF
+    {name}の発言をギャル文字にしません。
+{name}座って uuid...
+{name} sit uuid...
     指定したuuidのオブジェクトに座ります。
-立川君休憩
-tachikawa rest
+{name}休憩
+{name} rest
     予め指定された場所に座ります。
-立川君立って
-tachikawa stand
+{name}立って
+{name} stand
     座ってる状態から立ち上がります。
-立川君おいで
-tachikawa follow me
-    あなたを追いかけます。追いかけるのをやめて欲しくなったら「立川君止まれ」。
-立川君止まれ
-tachikawa stop
+{name}おいで
+{name} follow me
+    あなたを追いかけます。追いかけるのをやめて欲しくなったら「{name}止まれ」。
+{name}止まれ
+{name} stop
     追いかけるのを止めます。
-立川君前へ,後ろへ,右へ,左へ
-tachikawa to forward,to back,to right,to left
+{name}前へ,後ろへ,右へ,左へ
+{name} to forward,to back,to right,to left
     一歩移動させます。
-立川君テレポ シム名/x/y/z
-tachikawa teleport sim/x/y/z
+{name}テレポ シム名/x/y/z
+{name} teleport sim/x/y/z
     指定した場所にテレポートさせます。
-立川君うろうろ
-tachikawa loiter
+{name}うろうろ
+{name} loiter
     現在地から半径10mの範囲をうろうろさせます。
-立川君終了
-tachikawa exit
+{name}終了
+{name} exit
     終了してログアウトさせます。
-立川君グループ グループ名
-tachikawa group groupname...
-    立川君のアクティブなグループを変更します。
-立川君帰って
-tachikawa goto home
+{name}グループ グループ名
+{name} group groupname...
+    {name}のアクティブなグループを変更します。
+{name}帰って
+{name} goto home
     予め指定された場所にテレポートさせます。
-立川君チャットモード 指名
-tachikawa chatmode 指名
-    「立川君」で始まるチャットにレスポンスを返します。
-立川君チャットモード 全レス
-tachikawa chatmode 全レス
+{name}チャットモード 指名
+{name} chatmode 指名
+    「{name}」で始まるチャットにレスポンスを返します。
+{name}チャットモード 全レス
+{name} chatmode 全レス
     すべてのチャットにレスポンスを返します。
-立川君チャットAPI mebo
-tachikawa chatapi mebo
+{name}チャットAPI mebo
+{name} chatapi mebo
     使用するチャットAPIをmeboにします。
-立川君チャットAPI openai
-tachikawa chatapi openai
+{name}チャットAPI openai
+{name} chatapi openai
     使用するチャットAPIをopenaiにします。
-立川君チャットAPI chatgpt
-tachikawa chatapi chatgpt
+{name}チャットAPI chatgpt
+{name} chatapi chatgpt
     使用するチャットAPIをchatgptにします。
-立川君チャットAPI gemini
-tachikawa chatapi gemini
+{name}チャットAPI gemini
+{name} chatapi gemini
     使用するチャットAPIをgeminiにします。
-立川君どこ
-tachikawa where
+{name}どこ
+{name} where
     現在地を返します。
-立川君タッチ uuid
-tachikawa touch
+{name}タッチ uuid
+{name} touch
     指定したuuidのオブジェクトにタッチします。
-立川君ランダム発言 ON
-tachikawa random message ON
-    最後に立川君が発言してから180秒後に定期的にランダムな発言を行います。
-立川君ランダム発言 OFF
-tachikawa random message OFF
+{name}ランダム発言 ON
+{name} random message ON
+    最後に{name}が発言してから180秒後に定期的にランダムな発言を行います。
+{name}ランダム発言 OFF
+{name} random message OFF
     ランダムな発言を行わないようにします。
-立川君アニメリスト
-tachikawa anim list
+{name}アニメリスト
+{name} anim list
     組み込みアニメーションリストを返します。
-立川君アニメ アニメ名
-tachikawa anim animationname...
+{name}アニメ アニメ名
+{name} anim animationname...
     指定されたアニメーションを再生します。
-立川君踊って
-tachikawa dance
+{name}踊って
+{name} dance
     踊ります。
-立川くんボタンクリック チャンネル番号 インデックス ボタン名 オブジェクトID
-tachikawa button click チャンネル番号 インデックス ボタン名 オブジェクトID
+{name}ボタンクリック チャンネル番号 インデックス ボタン名 オブジェクトID
+{name} button click チャンネル番号 インデックス ボタン名 オブジェクトID
     オブジェクトに座ったとき等に表示されるスクリプトダイアログのボタンをクリックします。
 
-立川くん〇〇画像ください
-立川くん〇〇画像をください
+{name}〇〇画像ください
+{name}〇〇画像をください
     お題に沿った画像を渡します。〇〇の部分は英語で入力します。
     参考資料
     https://dallery.gallery/the-dalle-2-prompt-book/
     https://blog.ch3cooh.jp/entry/2022/08/06/124100
 
 ■会話の記憶と伝言・共有メモ
-立川君は相手ごとに会話を覚えていて、再起動しても忘れません。
+{name}は相手ごとに会話を覚えていて、再起動しても忘れません。
 「関係を解消」と話しかけると、あなたとの記憶は消えます。
 
-以下は、立川君の仲いい人リストに入っている人だけが使えます。
+以下は、{name}の仲いい人リストに入っている人だけが使えます。
 リスト外の人には共有情報が一切渡りません。
 個人の会話の内容が他の人に共有されることはありません。
 共有されるのは、明示的に預けられた伝言と共有メモだけです。
@@ -115,10 +115,10 @@ tachikawa button click チャンネル番号 インデックス ボタン名 オ
 ○○に伝えて：本文
 ○○によろしく言っといて
     ○○への伝言を預かります。本文は書いたままの文です。
-    宛先が次に立川君と話したときに、IMで渡します。
+    宛先が次に{name}と話したときに、IMで渡します。
     渡したら、あなたにもIMで知らせます。
 みんなに教えておいて：本文
-    共有メモに書きます。仲いい人が立川君に聞いたときに答えます。
+    共有メモに書きます。仲いい人が{name}に聞いたときに答えます。
     近況や予定など、みんなに知らせたいことを書いてください。
 共有メモを消して
     あなたの共有メモを全部消します。
@@ -133,5 +133,5 @@ tachikawa button click チャンネル番号 インデックス ボタン名 オ
 In world:tunakan Manga
 GitHub:https://github.com/tunajp/2ndbot
 
-立川君巡回止めて / 立川君巡回再開 (オーナーのみ)
+{name}巡回止めて / {name}巡回再開 (オーナーのみ)
     お気に入りの場所への定期巡回を一時停止・再開します。
