@@ -47,7 +47,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 2. `./2ndbot --setup` を実行し、質問に答えます（`.settings.xml` が自動で作られます）。手で書く場合は `settings_sample.xml` をコピーして編集します。
 3. 会話には Gemini API キーがあると簡単です（Google AI Studio で無料発行）。`.settings.xml` の `<gemini_apikey>` に入れます。無くても起動はしますが、雑談の返事はできません。
 4. `./2ndbot`（Windowsは `2ndbot.exe`、ソースからなら `dotnet run`）で起動し、コンソールに `Login success` と出れば成功です。SL内でBOTに話しかけてみてください。
-5. 巡回・友達リスト・ダンス等は任意です。後からBOTフォルダ（`bots/<firstname>_<lastname>/`）へファイルを足せます。
+5. 巡回・友達リスト・ダンス等は任意です。--setup がBOTフォルダ（`bots/<firstname>_<lastname>/`）を作ってサンプル一式を置くので、使いたいものだけ中を編集してください。
 
 ## 設定
 
@@ -78,13 +78,13 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 
 ### friends.json（仲いい人リスト）
 
-`friends_sample.json` を参考に作成します。ファイルが無い場合は空リストです（伝言等は使えません）。編集は再起動なしで反映されます（壊れた JSON では前の設定を保持します）。
+ルートにある `friends_sample.json` を、BOTフォルダ（`bots/<firstname>_<lastname>/`）へ `friends.json` としてコピーして編集します。ファイルが無い場合は空リストです（伝言等は使えません）。編集は再起動なしで反映されます（壊れた JSON では前の設定を保持します）。
 
 仲いい人だけが伝言・共有メモ・ブラックリストを使えます。リスト外の人には共有情報が一切渡りません。仲いい人には「さん」付けせず呼び捨てで話します。
 
 ### patrol.json（定期巡回と自律行動）
 
-`patrol_sample.json` を参考に作成します。編集は再起動なしで反映されます。時刻は日本時間（JST）で判定します。
+ルートにある `patrol_sample.json` を、BOTフォルダへ `patrol.json` としてコピーして編集します。編集は再起動なしで反映されます。時刻は日本時間（JST）で判定します。
 
 ```json
 {
@@ -182,6 +182,10 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 (システムプロンプト、`{name}` 置換可、`prompt_sample.txt` 参照)、
 `notecard.txt` (取扱説明書)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
 ファイルが無い項目は汎用の既定動作になります。
+サンプル類（`*_sample.*`）はルートに置いてあります。手動セットアップでは、
+使いたいものをBOTフォルダへコピーし、`_sample` を外した名前
+（`prompt.txt` / `examples.txt` / `dances.json` / `friends.json` / `patrol.json`）
+にして編集してください。ルートに置いたままでは読み込まれません。
 
 旧配置 (実行ファイル直下にデータがある構成) から移行する場合、旧ログ
 `log/<firstname>_<lastname>/` があるBOTだけ、起動時に旧データを新しい

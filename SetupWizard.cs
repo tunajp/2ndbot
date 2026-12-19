@@ -37,8 +37,22 @@ namespace SecondBot.Client {
                 File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             } catch { }
             Console.WriteLine();
+            string botDir = Path.Combine("bots", firstname + "_" + lastname);
+            Directory.CreateDirectory(botDir);
+            var samples = new Dictionary<string, string> {
+                { "friends_sample.json", "friends.json" },
+                { "patrol_sample.json", "patrol.json" },
+                { "dances_sample.json", "dances.json" },
+                { "prompt_sample.txt", "prompt.txt" },
+                { "examples_sample.txt", "examples.txt" },
+            };
+            foreach (var pair in samples) {
+                string dest = Path.Combine(botDir, pair.Value);
+                if (File.Exists(pair.Key) && !File.Exists(dest)) File.Copy(pair.Key, dest);
+            }
             Console.WriteLine(".settings.xml を作りました。次はそのまま ./2ndbot で起動できます。");
-            Console.WriteLine("巡回や友達リストは bots/" + firstname + "_" + lastname + "/ に後から足せます。");
+            Console.WriteLine("BOTフォルダ " + botDir + "/ を作り、サンプル一式を置きました。");
+            Console.WriteLine("巡回 (patrol.json) や友達リスト (friends.json) はその中を編集してください。");
         }
 
         private static string Ask(string question, string defaultValue) {
