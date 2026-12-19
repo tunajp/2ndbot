@@ -8,6 +8,12 @@ namespace SecondBot.Client {
         public static List<MyApplication> apps = new List<MyApplication>();
 
         static void Main(string[] args) {
+            if (args.Contains("--setup")) { SetupWizard.Run(); return; }
+            if (args.Contains("--version")) { Console.WriteLine("2ndbot " + AppVersion.Version); return; }
+            if (!File.Exists(Constants.SETTING_XML_FILENAME)) {
+                Console.WriteLine(".settings.xml がありません。./2ndbot --setup で作れます。");
+                return;
+            }
             Console.WriteLine("2ndBot Start");
 
             Console.CancelKeyPress += Console_CancelKeyPress;

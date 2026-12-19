@@ -1,0 +1,68 @@
+using System.Xml.Linq;
+
+namespace SecondBot.Client {
+    // 初回セットアップ: 質問に答えるだけで .settings.xml を作る。
+    // 使い方: ./2ndbot --setup
+    public static class SetupWizard {
+        public static void Run() {
+            Console.WriteLine("2ndbot セットアップ");
+            Console.WriteLine("質問に答えると .settings.xml を作ります。空欄でEnterすると既定値になります。");
+            Console.WriteLine();
+            string firstname = Ask("BOTのfirstname (Second Lifeのアカウント名)", "");
+            string lastname = Ask("BOTのlastname", "Resident");
+            string password = AskPassword("BOTのパスワード");
+            string nickname = Ask("呼び名 nickname (話しかけるときの名前)", firstname.ToLower());
+            string owner = Ask("あなたの名前 (オーナー。強い操作ができる人)", "");
+            string firstPerson = Ask("一人称", "ボク");
+            Console.WriteLine("Gemini APIキーは Google AI Studio (https://aistudio.google.com/apikey) で無料発行できます。");
+            string geminiKey = Ask("Gemini APIキー (無ければ空欄)", "");
+
+            var bot = new XElement("bot",
+                new XElement("firstname", firstname),
+                new XElement("lastname", lastname),
+                new XElement("password", password),
+                new XElement("nickname", nickname),
+                new XElement("owner", owner),
+                new XElement("first_person", firstPerson));
+            if (geminiKey.Length > 0) bot.Add(new XElement("gemini_apikey", geminiKey));
+            var doc = new XDocument(new XElement("settings", bot));
+            string path = Constants.SETTING_XML_FILENAME;
+            if (File.Exists(path)) {
+                string backup = path + ".bak";
+                File.Copy(path, backup, true);
+                Console.WriteLine("既存の設定を " + backup + " に退避しました。");
+            }
+            doc.Save(path);
+            try {
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            } catch { }
+            Console.WriteLine();
+            Console.WriteLine(".settings.xml を作りました。次はそのまま ./2ndbot で起動できます。");
+            Console.WriteLine("巡回や友達リストは bots/" + firstname + "_" + lastname + "/ に後から足せます。");
+        }
+
+        private static string Ask(string question, string defaultValue) {
+            Console.Write(question + (defaultValue.Length > 0 ? " [" + defaultValue + "]" : "") + ": ");
+            string? line = Console.ReadLine();
+            if (line == null || line.Trim().Length == 0) return defaultValue;
+            return line.Trim();
+        }
+
+        private static string AskPassword(string question) {
+            if (Console.IsInputRedirected) {
+                Console.Write(question + ": ");
+                return (Console.ReadLine() ?? "").Trim();
+            }
+            Console.Write(question + " (入力は表示されません): ");
+            var chars = new List<char>();
+            while (true) {
+                var key = Console.ReadKey(true);
+                if (key.Key == ConsoleKey.Enter) break;
+                if (key.Key == ConsoleKey.Backspace && chars.Count > 0) chars.RemoveAt(chars.Count - 1);
+                else if (!char.IsControl(key.KeyChar)) chars.Add(key.KeyChar);
+            }
+            Console.WriteLine();
+            return new string(chars.ToArray());
+        }
+    }
+}

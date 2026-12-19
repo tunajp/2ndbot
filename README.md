@@ -21,6 +21,9 @@ Second Life の住人として暮らす BOT です。[LibreMetaverse](https://gi
 
 ## インストール
 
+ビルド済みバイナリ（Linux / Windows）が GitHub Releases にあります。ダウンロードして展開し、`./2ndbot --setup` から始めるのが一番簡単です。自分でビルドする場合は以下。
+
+
 ```bash
 git clone https://github.com/tunajp/2ndbot.git
 cd 2ndbot
@@ -41,7 +44,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 ## まず動かす（最小構成）
 
 1. Second Life のBOT用アカウントを用意します（普段のアカウントとは別がおすすめです）。
-2. `settings_sample.xml` を `.settings.xml` にコピーし、firstname / lastname / password / nickname / owner を書き換えます。
+2. `./2ndbot --setup` を実行し、質問に答えます（`.settings.xml` が自動で作られます）。手で書く場合は `settings_sample.xml` をコピーして編集します。
 3. 会話には Gemini API キーがあると簡単です（Google AI Studio で無料発行）。`.settings.xml` の `<gemini_apikey>` に入れます。無くても起動はしますが、雑談の返事はできません。
 4. `dotnet run` で起動し、コンソールに `Login success` と出れば成功です。SL内でBOTに話しかけてみてください。
 5. 巡回・友達リスト・ダンス等は任意です。後からBOTフォルダ（`bots/<firstname>_<lastname>/`）へファイルを足せます。
