@@ -34,6 +34,13 @@ namespace SecondBot.Client {
         // 失敗したらそこで止め、次回起動時に続きから再試行する。
         private void Migrate(string baseDir) {
             int current = this.ReadDataVersion();
+            if (current > AppVersion.DataVersion) {
+                // データの方が新しい (古いアプリで起動した) 場合は触らない
+                Console.WriteLine("bot data: data version " + current
+                    + " is newer than app data version " + AppVersion.DataVersion
+                    + " for " + this.BotName + ", skipping migration");
+                return;
+            }
             var steps = new (int From, int To, Action<string> Run)[] {
                 (0, 1, this.MigrateLegacy),
                 // 次の大型アップデートではここに (1, 2, ...) を追加する
