@@ -159,7 +159,7 @@ namespace SecondBot.Client {
             commandDic.Add("touchCommand", new List<string>(){"タッチ", "touch"});
             commandDic.Add("restCommand", new List<string>(){"休", "rest"});
             commandDic.Add("standCommand", new List<string>(){"立ち", "立って", "stand"});
-            commandDic.Add("followCommand", new List<string>(){"おいで", "来", "follow me"});
+            commandDic.Add("followCommand", new List<string>(){"おいで", "follow me"});
             commandDic.Add("stopCommand", new List<string>(){"止", "stop"});
             commandDic.Add("teleportCommand", new List<string>(){"テレポ", "teleport"});
             commandDic.Add("exitCommand", new List<string>(){"終了", "exit"});
@@ -381,8 +381,8 @@ namespace SecondBot.Client {
             Console.WriteLine("発言者:" + e.SourceID + " ," + this.nicknames[0] + ":" + this.mclient.Self.AgentID);
             if (e.Message.Length > 0 && e.SourceID != this.mclient.Self.AgentID) {
                 bool isJapanese = idletalkcommand.IsJapanese(e.Message);
-                if (!isJapanese && e.SourceType != ChatSourceType.Agent) {
-                    Console.WriteLine("Ignore this as it is not a chat from agent.");
+                if (e.SourceType != ChatSourceType.Agent) {
+                    Console.WriteLine("Ignore this as it is not a chat from agent: " + e.FromName);
                     return;
                 }
                 if (e.FromName.Contains("LPB")) {
