@@ -45,6 +45,7 @@ namespace SecondBot.Client {
                 { "dances_sample.json", "dances.json" },
                 { "prompt_sample.txt", "prompt.txt" },
                 { "examples_sample.txt", "examples.txt" },
+                { "gestures_sample.json", "gestures.json" },
             };
             foreach (var pair in samples) {
                 string dest = Path.Combine(botDir, pair.Value);
