@@ -24,6 +24,10 @@
     <None Update="examples_sample.txt"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="prompt_sample.txt"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="settings_sample.xml"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Update="friends_sample.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Update="patrol_sample.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Update="README.md"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Update="LICENSE"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="scripts\default.py">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
