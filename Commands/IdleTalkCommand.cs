@@ -337,7 +337,7 @@ namespace SecondBot.Client {
                 sb.AppendLine("800字以内で、箇条書きではなく短い文章で書いてください。要約本文だけを出力してください。");
 
                 string model = (this.gemini_model != null && this.gemini_model.Length > 0)
-                    ? this.gemini_model : "gemini-3-flash-preview";
+                    ? this.gemini_model : "gemini-flash-lite-latest";
                 var requestObject = new {
                     contents = new[] {
                         new {
@@ -357,6 +357,16 @@ namespace SecondBot.Client {
                     request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
                     var response = await client.SendAsync(request);
                     string responseText = await response.Content.ReadAsStringAsync();
+                    if ((int)response.StatusCode == 429 && model != "gemini-flash-lite-latest") {
+                        // 無料枠の上限に当たったら軽いモデルで一度だけ試す
+                        Console.WriteLine("Gemini 429 on " + model + ", retrying with gemini-flash-lite-latest");
+                        var retry = new HttpRequestMessage(HttpMethod.Post,
+                            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent");
+                        retry.Headers.Add("x-goog-api-key", this.gemini_apikey);
+                        retry.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+                        response = await client.SendAsync(retry);
+                        responseText = await response.Content.ReadAsStringAsync();
+                    }
                     if (!response.IsSuccessStatusCode) {
                         throw new Exception("Gemini API error " + (int)response.StatusCode + ": " + responseText);
                     }
@@ -712,7 +722,7 @@ namespace SecondBot.Client {
                 AddTurn("user", message);
 
                 string model = (this.gemini_model != null && this.gemini_model.Length > 0)
-                    ? this.gemini_model : "gemini-3-flash-preview";
+                    ? this.gemini_model : "gemini-flash-lite-latest";
                 var requestObject = new {
                     systemInstruction = new {
                         parts = new[] { new { text = this.botData.LoadPrompt(this.displayName, this.firstPerson) + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (maySkip ? SkipInstruction(recentLines) : "") + (type == 0 ? NaturalAction.Instruction() : "") } }
@@ -731,6 +741,16 @@ namespace SecondBot.Client {
                     request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
                     var response = await client.SendAsync(request);
                     string responseText = await response.Content.ReadAsStringAsync();
+                    if ((int)response.StatusCode == 429 && model != "gemini-flash-lite-latest") {
+                        // 無料枠の上限に当たったら軽いモデルで一度だけ試す
+                        Console.WriteLine("Gemini 429 on " + model + ", retrying with gemini-flash-lite-latest");
+                        var retry = new HttpRequestMessage(HttpMethod.Post,
+                            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent");
+                        retry.Headers.Add("x-goog-api-key", this.gemini_apikey);
+                        retry.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+                        response = await client.SendAsync(retry);
+                        responseText = await response.Content.ReadAsStringAsync();
+                    }
                     if (!response.IsSuccessStatusCode) {
                         throw new Exception("Gemini API error " + (int)response.StatusCode + ": " + responseText);
                     }
@@ -768,9 +788,8 @@ namespace SecondBot.Client {
 
             } catch (Exception e) {
                 Console.WriteLine(e.Message);
-                string mes = e.Message;
-                if (mes.Length > 500) mes = mes.Substring(0, 500);
-                this.mclient.Say(fromUUID, mes, 0, type);
+                // エラーの中身はログにだけ残し、チャットでは普通に返す
+                this.mclient.Say(fromUUID, "ごめん、今ちょっと考えがまとまらないや。もう一回言ってくれる？", 0, type);
             } finally {
                 this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
                 this.mclient.Self.AnimationStop(Animations.TYPE, false);
