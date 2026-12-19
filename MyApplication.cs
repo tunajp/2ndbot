@@ -536,13 +536,16 @@ namespace SecondBot.Client {
                     idleTalkExecute = scommand(fromUUID, fromName, message, type);
                 } catch(Exception e) {
                     Console.WriteLine(e.Message);
+                    // スクリプトが壊れていても雑談は止めない
+                    idleTalkExecute = true;
                 }
             }
             if(idleTalkExecute) {
                 try {
                     this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
                     dynamic openaiPrompt = this.scriptScope.GetVariable(@"openaiPrompt");
-                    string prompt = openaiPrompt(fromUUID, fromName, message, type);
+                    string prompt = "";
+                    try { prompt = openaiPrompt(fromUUID, fromName, message, type); } catch { }
 
                     idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, prompt);
                     idletalkcommand.Execute(fromUUID, fromName, message, type);

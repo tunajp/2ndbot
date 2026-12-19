@@ -13,9 +13,9 @@ from System.Xml import *
 
 clr.AddReference("LibreMetaverse")
 clr.AddReference("LibreMetaverse.Types")
-from OpenMetaverse import *
-from OpenMetaverse import UUID
-from OpenMetaverse import Vector3
+from LibreMetaverse import *
+from LibreMetaverse import UUID
+from LibreMetaverse import Vector3
 
 def scriptInfo():
     return "default.py"
