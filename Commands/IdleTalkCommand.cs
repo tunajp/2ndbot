@@ -667,6 +667,19 @@ namespace SecondBot.Client {
             }
         }
 
+        // 日本時間の時間帯を伝えて、挨拶や話題を合わせられるようにする。
+        private static string TimeInstruction() {
+            var jst = DateTime.UtcNow.AddHours(9);
+            string period = jst.Hour switch {
+                >= 5 and < 10 => "朝",
+                >= 10 and < 12 => "午前",
+                >= 12 and < 17 => "昼〜夕方",
+                >= 17 and < 22 => "夜",
+                _ => "深夜",
+            };
+            return "\n今は日本時間で" + jst.ToString("M月d日 HH:mm") + "、" + period + "です。挨拶は時間帯に合わせてください（朝はおはよう、昼はこんにちは、夜はこんばんは、深夜は静かに）。時刻を聞かれたらこの時刻を答えてください。";
+        }
+
         // 全レスモードでも、自分宛てでない会話には黙るための指示。
         private static string SkipInstruction(List<string> recentLines) {
             var sb = new System.Text.StringBuilder();
@@ -725,7 +738,7 @@ namespace SecondBot.Client {
                     ? this.gemini_model : "gemini-flash-lite-latest";
                 var requestObject = new {
                     systemInstruction = new {
-                        parts = new[] { new { text = this.botData.LoadPrompt(this.displayName, this.firstPerson) + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (maySkip ? SkipInstruction(recentLines) : "") + (type == 0 ? NaturalAction.Instruction() : "") } }
+                        parts = new[] { new { text = this.botData.LoadPrompt(this.displayName, this.firstPerson) + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + TimeInstruction() + (maySkip ? SkipInstruction(recentLines) : "") + (type == 0 ? NaturalAction.Instruction() : "") } }
                     },
                     contents = contents,
                     generationConfig = new {
