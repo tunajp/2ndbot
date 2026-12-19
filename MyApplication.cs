@@ -105,8 +105,7 @@ namespace SecondBot.Client {
         private InventoryListCommand inventorylistcommand;
         private OpenAIImageCommand openaiImagecommand;
 
-        private Microsoft.Scripting.Hosting.ScriptEngine scriptEngine;
-        private Microsoft.Scripting.Hosting.ScriptScope scriptScope;
+        private Gestures gestures;
 
         public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null) {
 
@@ -116,6 +115,7 @@ namespace SecondBot.Client {
             if (!string.IsNullOrWhiteSpace(first_person)) this.firstPerson = first_person;
             this.botData = new BotData(firstname, lastname, data_dir);
             this.patrol = new Patrol(this.botData.PatrolPath);
+            this.gestures = new Gestures(this.botData.GesturesPath);
             this.memoryWatch = new MemoryWatch(
                 System.IO.Path.Combine(this.botData.LogDirectory, "memory.json"),
                 () => { using var pr = System.Diagnostics.Process.GetCurrentProcess(); return pr.WorkingSet64; },
@@ -256,24 +256,6 @@ namespace SecondBot.Client {
             this.inventorylistcommand = new InventoryListCommand(this.mclient);
             this.openaiImagecommand = new OpenAIImageCommand(this.mclient);
 
-            this.scriptEngine = IronPython.Hosting.Python.CreateEngine();
-            this.scriptScope = scriptEngine.CreateScope();
-            this.scriptScope.SetVariable("application", this);
-            this.scriptScope.SetVariable("mclient", this.mclient);
-            this.scriptScope.SetVariable("idletalkcommand", this.idletalkcommand);
-            this.scriptScope.SetVariable("standupcommand", this.standupcommand);
-            this.scriptScope.SetVariable("teleportcommand", this.teleportcommand);
-            this.scriptScope.SetVariable("movecommand", this.movecommand);
-            this.scriptScope.SetVariable("animationcommand", this.animationcommand);
-            this.scriptScope.SetVariable("createnotecardcommand", this.createnotecardcommand);
-            try {
-               this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
-                dynamic scriptInfo = this.scriptScope.GetVariable(@"scriptInfo");
-                var info = scriptInfo();
-                Console.WriteLine(info);
-            } catch(Exception e) {
-               Console.WriteLine(e.Message);
-            }
         }
 
         public void exitApp() {
@@ -355,14 +337,6 @@ namespace SecondBot.Client {
                 }
                 this.loiterStartRegionPos = this.mclient.Self.SimPosition;
                 this.mclient.Self.Chat(mes, 0, ChatType.Normal);
-                try {
-                    this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
-                    dynamic Network_OnLogin = this.scriptScope.GetVariable(@"Network_OnLogin");
-                    var info = Network_OnLogin();
-                    Console.WriteLine(info);
-                } catch(Exception ex) {
-                    Console.WriteLine(ex.Message);
-                }
             }
             else if (e.Status == LoginStatus.Failed) {
                 Console.WriteLine("Login Failed: " + e.Message);
@@ -428,15 +402,7 @@ namespace SecondBot.Client {
 
                 Console.WriteLine(message);
 
-                bool continueCommand = true;
-                try {
-                    this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
-                    dynamic chatBeforHook = this.scriptScope.GetVariable(@"chatBeforHook");
-                    continueCommand = chatBeforHook(e.SourceID, e.FromName, message, 0);
-                } catch(Exception ex) {
-                    Console.WriteLine(ex.Message);
-                }
-                if (!continueCommand) {
+                if (this.gestures.TryReact(this.mclient, message)) {
                     return;
                 }
 
@@ -470,11 +436,7 @@ namespace SecondBot.Client {
                     if (this.chatMode == ChatMode.All) {
                         Console.WriteLine(this.mclient.Self.AgentID + " " + e.SourceID);
                         try {
-                            this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
-                            dynamic openaiPrompt = this.scriptScope.GetVariable(@"openaiPrompt");
-                            string prompt = openaiPrompt(e.SourceID, e.FromName, message, 0);
-
-                            idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, prompt);
+                            idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, "");
                             // 全レスモードでも、自分宛てでない会話には黙っていい
                             lock (this.recentChatTimes) { idletalkcommand.RecentChatLines = new List<string>(this.recentChatLines); }
                             idletalkcommand.MaySkipReply = true;
@@ -530,24 +492,11 @@ namespace SecondBot.Client {
             commandFound = commandSearch(fromUUID, fromName, message, type);
 
             if (!commandFound) {
-                try {
-                    this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
-                    dynamic scommand = this.scriptScope.GetVariable(@"command");
-                    idleTalkExecute = scommand(fromUUID, fromName, message, type);
-                } catch(Exception e) {
-                    Console.WriteLine(e.Message);
-                    // スクリプトが壊れていても雑談は止めない
-                    idleTalkExecute = true;
-                }
+                idleTalkExecute = true;
             }
             if(idleTalkExecute) {
                 try {
-                    this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
-                    dynamic openaiPrompt = this.scriptScope.GetVariable(@"openaiPrompt");
-                    string prompt = "";
-                    try { prompt = openaiPrompt(fromUUID, fromName, message, type); } catch { }
-
-                    idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, prompt);
+                    idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, "");
                     idletalkcommand.Execute(fromUUID, fromName, message, type);
                 } catch(Exception e) {
                     Console.WriteLine(e.Message);
@@ -1370,14 +1319,8 @@ namespace SecondBot.Client {
                     int nextAction = r.Next(0, max);
                     if (nextAction == 0) {
                         int ramdomGestureNum = r.Next(0, 10); // 0-9
-                        try {
-                            this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
-                            dynamic randomGesture = this.scriptScope.GetVariable(@"randomGesture");
-                            randomGesture(ramdomGestureNum);
-                            this.lastChatDateTime = DateTime.Now;
-                        } catch(Exception ex) {
-                            Console.WriteLine(ex.Message);
-                        }
+                        this.gestures.PlayRandom(this.mclient, ramdomGestureNum);
+                        this.lastChatDateTime = DateTime.Now;
                     } else if (nextAction == 1) {
                         idletalkcommand.rondomMessage();
                     }
@@ -1469,14 +1412,6 @@ namespace SecondBot.Client {
                 }
 
 
-            }
-            try {
-                this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
-                dynamic updateTimer_Elapsed = this.scriptScope.GetVariable(@"updateTimer_Elapsed");
-                var info = updateTimer_Elapsed();
-                //Console.WriteLine(info);
-            } catch(Exception ex) {
-                Console.WriteLine(ex.Message);
             }
 
         }

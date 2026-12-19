@@ -17,7 +17,7 @@ Second Life の住人として暮らす BOT です。[LibreMetaverse](https://gi
 - Linux（Ubuntu 24.04 で動作確認）。Second Life への UDP 接続ができるネットワークが必要です
   （クラウド VM で動かす場合は、送信 UDP が制限されていない環境を選んでください）
 
-主な依存パッケージ: LibreMetaverse / Betalgo.Ranul.OpenAI / IronPython / LibNMeCab.IpaDicBin / GalMoji
+主な依存パッケージ: LibreMetaverse / Betalgo.Ranul.OpenAI / LibNMeCab.IpaDicBin / GalMoji
 
 ## インストール
 
@@ -39,7 +39,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 # publish/ の中身を実行先へ配置し、.settings.xml 等を同じ場所に置く
 ```
 
-注意: 単一ファイル発行（PublishSingleFile）は IronPython の参照解決で失敗するため使えません。フォルダ発行にしてください。
+単一ファイル発行（PublishSingleFile）も使えます。
 
 ## まず動かす（最小構成）
 
@@ -70,7 +70,6 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 | `openai_apikey` | OpenAI / ChatGPT を使う場合 |
 | `active_group` | ログイン時に自動でアクティブにするグループ名（未指定・空・`none` なら設定しません） |
 | `owner` | オーナーの名前（終了・巡回停止などの強い操作はオーナーのみ） |
-| `script` | IronPython スクリプト（既定 `scripts/default.py`） |
 | `data_dir` | BOTデータフォルダ（既定 `bots/<firstname>_<lastname>/`） |
 | `first_person` | 一人称（既定「ボク」） |
 
@@ -180,7 +179,7 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 フォルダ内には `friends.json` (仲いい人)、`patrol.json` (巡回)、
 `dances.json` (ダンス一覧、`dances_sample.json` 参照)、`prompt.txt`
 (システムプロンプト、`{name}` 置換可、`prompt_sample.txt` 参照)、
-`notecard.txt` (取扱説明書)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
+`notecard.txt` (取扱説明書)、`gestures.json` (キーワード反応・ランダムジェスチャー、`gestures_sample.json` 参照)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
 ファイルが無い項目は汎用の既定動作になります。
 サンプル類（`*_sample.*`）はルートに置いてあります。手動セットアップでは、
 使いたいものをBOTフォルダへコピーし、`_sample` を外した名前
