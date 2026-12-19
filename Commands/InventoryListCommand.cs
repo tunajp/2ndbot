@@ -1,4 +1,4 @@
-using OpenMetaverse;
+using LibreMetaverse;
 using System.Text;
 
 namespace SecondBot.Client {
@@ -55,7 +55,7 @@ namespace SecondBot.Client {
         private void getItem(UUID folderUUID) {
             //InventoryFolder folder = (InventoryFolder)this.mclient.Inventory.Store[new UUID(e.Node.Name)];
             InventoryFolder folder = (InventoryFolder)this.mclient.Inventory.Store[folderUUID];
-            this.mclient.Inventory.RequestFolderContents(folder.UUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByDate | InventorySortOrder.FoldersByName);
+            _ = this.mclient.Inventory.RequestFolderContentsAsync(folder.UUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByDate | InventorySortOrder.FoldersByName);
         }
 
         public void UpdateFolder(UUID folderID) {

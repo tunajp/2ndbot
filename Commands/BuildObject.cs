@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Threading;
-using OpenMetaverse;
+using LibreMetaverse;
 
 namespace SecondBot.Client {
 
@@ -130,9 +130,9 @@ namespace SecondBot.Client {
                 var sim = this.mclient.Network.CurrentSim;
                 if (sim == null) return;
                 var all = sim.ObjectsPrimitives;
-                var prims = all.FindAll(prim =>
+                var prims = all.Values.Where(prim =>
                     prim.ParentID == 0 && prim.Position != Vector3.Zero
-                    && Vector3.Distance(prim.Position, pos) <= 10f);
+                    && Vector3.Distance(prim.Position, pos) <= 10f).ToList();
                 Console.WriteLine("build: nearby prims total=" + all.Count
                     + " within10m=" + prims.Count + " at " + pos);
                 if (prims.Count == 0) return;
@@ -329,39 +329,33 @@ namespace SecondBot.Client {
             }
         }
 
-        private void EmbedScript(Primitive prim, Template template) {
+        private async void EmbedScript(Primitive prim, Template template) {
             try {
                 byte[] scriptData = Encoding.UTF8.GetBytes(template.Script);
-                this.mclient.Inventory.RequestCreateItem(
+                InventoryItem item = await this.mclient.Inventory.CreateItemAsync(
                     this.mclient.Inventory.FindFolderForType(AssetType.LSLText),
                     "tachikawa-" + template.EnglishName, "temporary script",
                     AssetType.LSLText, UUID.Random(), InventoryType.LSL,
-                    PermissionMask.All,
-                    (createSuccess, item) => {
-                        if (!createSuccess || item == null) {
-                            Console.WriteLine("build: script item creation failed");
-                            return;
-                        }
-                        Console.WriteLine("build: script item created " + item.UUID);
-                        // まず自分のインベントリへスクリプト本文をアップロードし、
-                        // それからタスクへコピーする。
-                        this.mclient.Inventory.RequestUpdateScriptAgentInventory(
-                            scriptData, item.UUID, true,
-                            (agentSuccess, agentStatus, agentRunning, agentErrors, agentItemID, agentAssetID) => {
-                                Console.WriteLine("build: script agent upload success="
-                                    + agentSuccess + " status=" + agentStatus);
-                                UUID taskItemId = this.mclient.Inventory.CopyScriptToTask(
-                                    prim.LocalID, item, true);
-                                Console.WriteLine("build: script copied to task item=" + taskItemId);
-                                this.mclient.Inventory.RequestUpdateScriptTask(
-                                    scriptData, taskItemId, prim.ID, true, true,
-                                    (uploadSuccess, status, running, errors, itemID, assetID) => {
-                                        Console.WriteLine("build: script upload success="
-                                            + uploadSuccess + " status=" + status
-                                            + " running=" + running);
-                                    });
-                            });
-                    });
+                    PermissionMask.All);
+                if (item == null) {
+                    Console.WriteLine("build: script item creation failed");
+                    return;
+                }
+                Console.WriteLine("build: script item created " + item.UUID);
+                // まず自分のインベントリへスクリプト本文をアップロードし、
+                // それからタスクへコピーする。
+                var agent = await this.mclient.Inventory.RequestUpdateScriptAgentInventoryAsync(
+                    scriptData, item.UUID, true);
+                Console.WriteLine("build: script agent upload success="
+                    + agent.Item1 + " status=" + agent.Item2);
+                UUID taskItemId = this.mclient.Inventory.CopyScriptToTask(
+                    prim.LocalID, item, true);
+                Console.WriteLine("build: script copied to task item=" + taskItemId);
+                var upload = await this.mclient.Inventory.RequestUpdateScriptTaskAsync(
+                    scriptData, taskItemId, prim.ID, true, true);
+                Console.WriteLine("build: script upload success="
+                    + upload.Item1 + " status=" + upload.Item2
+                    + " running=" + upload.Item3);
             } catch (Exception ex) {
                 Console.WriteLine("build: embed script failed: " + ex.Message);
             }

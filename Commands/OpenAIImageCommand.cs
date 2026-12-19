@@ -1,8 +1,8 @@
-using OpenMetaverse;
+using LibreMetaverse;
 using System.Text.RegularExpressions;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using OpenMetaverse.Imaging;
+using LibreMetaverse.Imaging;
 
 namespace SecondBot.Client {
 
@@ -64,17 +64,17 @@ namespace SecondBot.Client {
                 ApiKey = this.openai_apikey
             });
             var imageResult = await openAiService.CreateImage(
-                new Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ImageCreateRequest() {
+                new Betalgo.Ranul.OpenAI.Contracts.Requests.Image.CreateImageRequest() {
                     Prompt = prompt,
                     N =2, // 画像の枚数
-                    Size = Betalgo.Ranul.OpenAI.ObjectModels.StaticValues.ImageStatics.Size.Size1024,
-                    ResponseFormat = Betalgo.Ranul.OpenAI.ObjectModels.StaticValues.ImageStatics.ResponseFormat.Url,
+                    Size = Betalgo.Ranul.OpenAI.Contracts.Enums.Image.ImageSize.Size1024,
+                    ResponseFormat = Betalgo.Ranul.OpenAI.Contracts.Enums.Image.ImageResponseFormat.Url,
                     User = fromName // 任意
                 });
             if (imageResult.Successful) {
                 // URL は 1 時間後に期限切れになります
                 //Console.WriteLine(string.Join("\n",imageResult.Results.Select(r => r.Url)));
-                var urls = imageResult.Results.Select(r => r.Url);
+                var urls = imageResult.Data.Select(r => r.Url);
                 this.mkdir(Constants.OPENAIIMAGEDIR);
                 int count = 1;
                 foreach(string url in urls) {

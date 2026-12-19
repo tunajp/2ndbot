@@ -1,4 +1,4 @@
-using OpenMetaverse;
+using LibreMetaverse;
 
 namespace SecondBot.Client {
     public class MoveCommand : Command {
@@ -39,10 +39,7 @@ namespace SecondBot.Client {
         }
 
         public void TurnTo(double x, double y, double z) {
-            Vector3 newDirection;
-            newDirection.X = (float)x;
-            newDirection.Y = (float)y;
-            newDirection.Z = (float)z;
+            Vector3 newDirection = new Vector3((float)x, (float)y, (float)z);
             this.mclient.Self.Movement.TurnToward(newDirection);
             this.mclient.Self.Movement.SendUpdate(false);
         }

@@ -1,5 +1,5 @@
-using OpenMetaverse;
-using OpenMetaverse.Assets;
+using LibreMetaverse;
+using LibreMetaverse.Assets;
 
 namespace SecondBot.Client {
     public class CreateNotecardCommand : Command {
@@ -8,7 +8,7 @@ namespace SecondBot.Client {
             this.mclient = mclient;
         }
 
-        public override void Execute(UUID fromUUID, string fromName, string message, int type)
+        public override async void Execute(UUID fromUUID, string fromName, string message, int type)
         {
             if (!File.Exists(Constants.NOTECARD_TEXT_FILENAME)) {
                     string mes = "Notecardのファイルが見つかりません。";
@@ -29,59 +29,37 @@ namespace SecondBot.Client {
             };
             notecard.Encode();
 
-            AutoResetEvent notecardEvent = new AutoResetEvent(false);
             bool finalUploadSuccess = false;
             string notecard_message = "";
             UUID notecardItemID = UUID.Zero, notecardAssetID = UUID.Zero;
-
-            this.mclient.Inventory.RequestCreateItem(this.mclient.Inventory.FindFolderForType(AssetType.Notecard),
-                "2ndbotManual", "created by 2ndbot " + DateTime.Now, AssetType.Notecard,
-                UUID.Random(), InventoryType.Notecard, PermissionMask.All,
-                delegate(bool createSuccess, InventoryItem item) {
-
-                    if (createSuccess) {
-                        AutoResetEvent emptyNoteEvent = new AutoResetEvent(false);
-                        AssetNotecard empty = new AssetNotecard{
-                            BodyText = "\n"
-                        };
-                        empty.Encode();
-
-                        bool success = false;
-
-                        this.mclient.Inventory.RequestUploadNotecardAsset(empty.AssetData, item.UUID,
-                            delegate(bool uploadSuccess, string status, UUID itemID, UUID assetID)
-                            {
-                                notecardItemID =itemID;
-                                notecardAssetID = assetID;
-                                success = uploadSuccess;
-                                notecard_message = status ?? "Unknown error uploading notecard asset";
-                                emptyNoteEvent.Set();
-                            }
-                        );
-                        emptyNoteEvent.WaitOne(Constants.NOTECARD_CREATE_TIMEOUT, false);
-
-                        if (success) {
-
-                            this.mclient.Inventory.RequestUploadNotecardAsset(notecard.AssetData, item.UUID,
-                                delegate(bool uploadSuccess, string status, UUID itemID, UUID assetID)
-                                {
-                                    notecardItemID = itemID;
-                                    notecardAssetID = assetID;
-                                    finalUploadSuccess = uploadSuccess;
-                                    notecard_message = status ?? "Unknown error uploading notecard asset";
-                                    notecardEvent.Set();
-                                });
-                        } else {
-                            notecardEvent.Set();
-                        }
-                    } else {
-                        notecard_message = "Notecard item creation failed";
-                        notecardEvent.Set();
+            try {
+                using var cts = new System.Threading.CancellationTokenSource(Constants.NOTECARD_CREATE_TIMEOUT * 3);
+                InventoryItem item = await this.mclient.Inventory.CreateItemAsync(
+                    this.mclient.Inventory.FindFolderForType(AssetType.Notecard),
+                    "2ndbotManual", "created by 2ndbot " + DateTime.Now, AssetType.Notecard,
+                    UUID.Random(), InventoryType.Notecard, PermissionMask.All, cts.Token);
+                if (item == null) {
+                    notecard_message = "Notecard item creation failed";
+                } else {
+                    AssetNotecard empty = new AssetNotecard { BodyText = "\n" };
+                    empty.Encode();
+                    var first = await this.mclient.Inventory.RequestUploadNotecardAssetAsync(
+                        empty.AssetData, item.UUID, cts.Token);
+                    notecardItemID = first.Item3;
+                    notecardAssetID = first.Item4;
+                    notecard_message = first.Item2 ?? "Unknown error uploading notecard asset";
+                    if (first.Item1) {
+                        var second = await this.mclient.Inventory.RequestUploadNotecardAssetAsync(
+                            notecard.AssetData, item.UUID, cts.Token);
+                        notecardItemID = second.Item3;
+                        notecardAssetID = second.Item4;
+                        finalUploadSuccess = second.Item1;
+                        notecard_message = second.Item2 ?? "Unknown error uploading notecard asset";
                     }
                 }
-            );
-
-            notecardEvent.WaitOne(Constants.NOTECARD_CREATE_TIMEOUT, false);
+            } catch (Exception ex) {
+                notecard_message = ex.Message;
+            }
 
             if (finalUploadSuccess) {
                 string mes = notecardItemID.ToString();

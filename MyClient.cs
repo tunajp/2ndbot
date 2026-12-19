@@ -1,4 +1,4 @@
-using OpenMetaverse;
+using LibreMetaverse;
 
 namespace SecondBot.Client {
     public class MyClient : GridClient {

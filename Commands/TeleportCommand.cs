@@ -1,4 +1,4 @@
-using OpenMetaverse;
+using LibreMetaverse;
 
 namespace SecondBot.Client {
     public class TeleportCommand : Command {
@@ -25,7 +25,7 @@ namespace SecondBot.Client {
 
                     return;
                 }
-                if (this.mclient.Self.Teleport(sim, new Vector3(x, y, z))) {
+                if (this.mclient.Self.TeleportAsync(sim, new Vector3(x, y, z), new System.Threading.CancellationTokenSource(System.TimeSpan.FromSeconds(60)).Token).GetAwaiter().GetResult()) {
                 } else {
                     string mes = "Teleport failed: " + this.mclient.Self.TeleportMessage;
                     this.mclient.Say(fromUUID, mes, 0, type);
