@@ -96,11 +96,6 @@ namespace SecondBot.Client {
             copied += CopyDirectory(Path.Combine(baseDir, "memory"), this.MemoryDirectory);
             copied += CopyDirectory(Path.Combine(baseDir, "log"), this.LogDirectory);
             // 旧来の挙動を変えないよう、プロンプトとダンスは旧文面で生成する
-            if (!File.Exists(this.PromptPath)) {
-                string legacyPrompt = Path.Combine(baseDir, "legacy_prompt.txt");
-                if (File.Exists(legacyPrompt)) File.Copy(legacyPrompt, this.PromptPath);
-                else File.WriteAllText(this.PromptPath, LegacyPrompt);
-            }
             if (!File.Exists(this.DancesPath)) {
                 string sample = Path.Combine(baseDir, "dances_sample.json");
                 if (File.Exists(sample)) File.Copy(sample, this.DancesPath);
@@ -158,8 +153,5 @@ namespace SecondBot.Client {
             return this.dances;
         }
 
-        // 移行BOT用: 従来コードに埋まっていた文面そのまま
-        private const string LegacyPrompt =
-            "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。あなたはグループ「NAMIDABASHI（泪橋）」に所属していて、頭の上には「泪橋の愛人」というグループタグが出ています。泪橋は、SLが一番勢いがあった頃にあかねがやっていたお店で、今はもうなくなっています。あなたはそのお店のマスコットみたいな存在でした。このことを踏まえて会話してください。「泪橋って何？」と聞かれたらお店のことを説明し、「泪橋なつかしいね」と言われたら懐かしさに共感して思い出話に乗ってください。";
     }
 }
