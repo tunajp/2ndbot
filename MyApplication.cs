@@ -72,6 +72,7 @@ namespace SecondBot.Client {
         string? openai_apikey;
         string? gemini_apikey;
         string? gemini_model;
+        string? openai_model;
         string? script;
         string? activeGroupName;
         string owner;
@@ -102,7 +103,7 @@ namespace SecondBot.Client {
 
         private Gestures gestures;
 
-        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null) {
+        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null) {
 
             AssemblyLoadContext.Default.Unloading += MethodInvokedOnSigTerm;
 
@@ -138,6 +139,7 @@ namespace SecondBot.Client {
             this.openai_apikey = openai_apikey;
             this.gemini_apikey = gemini_apikey;
             this.gemini_model = gemini_model;
+            this.openai_model = openai_model;
             this.script = script;
             this.activeGroupName = active_group;
             this.owner = owner;
@@ -427,7 +429,7 @@ namespace SecondBot.Client {
                     if (this.chatMode == ChatMode.All) {
                         Console.WriteLine(this.mclient.Self.AgentID + " " + e.SourceID);
                         try {
-                            idletalkcommand.setKeys(this.chatApi, this.openai_apikey, this.gemini_apikey, this.gemini_model);
+                            idletalkcommand.setKeys(this.chatApi, this.openai_apikey, this.gemini_apikey, this.gemini_model, this.openai_model);
                             // 全レスモードでも、自分宛てでない会話には黙っていい
                             lock (this.recentChatTimes) { idletalkcommand.RecentChatLines = new List<string>(this.recentChatLines); }
                             idletalkcommand.MaySkipReply = true;
@@ -487,7 +489,7 @@ namespace SecondBot.Client {
             }
             if(idleTalkExecute) {
                 try {
-                    idletalkcommand.setKeys(this.chatApi, this.openai_apikey, this.gemini_apikey, this.gemini_model);
+                    idletalkcommand.setKeys(this.chatApi, this.openai_apikey, this.gemini_apikey, this.gemini_model, this.openai_model);
                     idletalkcommand.Execute(fromUUID, fromName, message, type);
                 } catch(Exception e) {
                     Console.WriteLine(e.Message);

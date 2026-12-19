@@ -14,6 +14,7 @@ namespace SecondBot.Client {
         ChatApi chatApi; // chatgpt / gemini
 
         private string? openai_apikey;
+        private string? openai_model;
 
         private string? gemini_apikey;
         private string? gemini_model;
@@ -44,12 +45,13 @@ namespace SecondBot.Client {
             this.shared = new SharedMemoryStore(botData.DirectoryPath);
             this.chatApi = ChatApi.gemini;
         }
-        public void setKeys(ChatApi chatApi, string? openai_apikey, string? gemini_apikey, string? gemini_model) {
+        public void setKeys(ChatApi chatApi, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model = null) {
             this.chatApi = chatApi;
             this.openai_apikey = openai_apikey;
             this.gemini_apikey = gemini_apikey;
             this.gemini_model = gemini_model;
             this.geminiClient = new GeminiClient(gemini_apikey, gemini_model);
+            this.openai_model = openai_model;
         }
 
         // 「関係を解消」で記憶を消したら true
@@ -408,10 +410,15 @@ namespace SecondBot.Client {
             List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage> messages, int maxTokens) {
             var service = new Betalgo.Ranul.OpenAI.Managers.OpenAIService(
                 new Betalgo.Ranul.OpenAI.OpenAIOptions() { ApiKey = this.openai_apikey });
-            string[] models = {
+            var modelList = new List<string>();
+            if (!string.IsNullOrEmpty(this.openai_model)) modelList.Add(this.openai_model);
+            foreach (string m in new[] {
                 Betalgo.Ranul.OpenAI.ObjectModels.Models.Gpt_4o_mini,
                 Betalgo.Ranul.OpenAI.ObjectModels.Models.Gpt_4o,
-            };
+            }) {
+                if (!modelList.Contains(m)) modelList.Add(m);
+            }
+            string[] models = modelList.ToArray();
             string lastError = "Unknown Error";
             for (int i = 0; i < models.Length; i++) {
                 var result = await service.ChatCompletion.CreateCompletion(
