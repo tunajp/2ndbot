@@ -7,34 +7,13 @@ using NMeCab.Specialized;
 namespace SecondBot.Client {
 
 
-    public class MeboRequest {
-        public string? api_key {get; set;}
-        public string? agent_id {get; set;}
-        public string? utterance {get; set;}
-        public string? uid {get; set;}
-    }
-
-    public class MeboResponse {
-        public string? utterance {get; set;}
-        public MeboBestResponse? bestResponse {get; set;}
-    }
-    public class MeboBestResponse {
-        public string? utterance {get; set;}
-        public string[]? options { get; set; }
-        public string? topic {get; set;}
-        public bool? isAutoResponse {get; set;}
-
-    }
 
 
     public class IdleTalkCommand : Command {
 
-        ChatApi chatApi; // 0:mebo(free plan:1000/month), 1:OpenAI, 2:ChatGPT, 3:Gemini
-        private string? mebo_apikey;
-        private string? mebo_agent_id;
+        ChatApi chatApi; // chatgpt / gemini
 
         private string? openai_apikey;
-        private string openai_prompt;
 
         private string? gemini_apikey;
         private string? gemini_model;
@@ -63,17 +42,14 @@ namespace SecondBot.Client {
             this.firstPerson = firstPerson;
             this.memory = new ChatMemoryStore(botData.MemoryDirectory);
             this.shared = new SharedMemoryStore(botData.DirectoryPath);
-            this.chatApi = ChatApi.mebo;
+            this.chatApi = ChatApi.gemini;
         }
-        public void setKeys(ChatApi chatApi,string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string openai_prompt) {
+        public void setKeys(ChatApi chatApi, string? openai_apikey, string? gemini_apikey, string? gemini_model) {
             this.chatApi = chatApi;
-            this.mebo_apikey = mebo_apikey;
-            this.mebo_agent_id = mebo_agent_id;
             this.openai_apikey = openai_apikey;
             this.gemini_apikey = gemini_apikey;
             this.gemini_model = gemini_model;
             this.geminiClient = new GeminiClient(gemini_apikey, gemini_model);
-            this.openai_prompt = openai_prompt;
         }
 
         // 「関係を解消」で記憶を消したら true
@@ -316,8 +292,11 @@ namespace SecondBot.Client {
             if (begin == null) return;
             var (oldSummary, foldTurns, foldCount) = begin.Value;
             try {
-                if (this.gemini_apikey == null || this.gemini_apikey.Length == 0) {
-                    // 要約に使うGeminiキーがなければ、会話を残したまま次回に回す
+                bool useGemini = this.chatApi == ChatApi.gemini
+                    ? !string.IsNullOrEmpty(this.gemini_apikey)
+                    : string.IsNullOrEmpty(this.openai_apikey) && !string.IsNullOrEmpty(this.gemini_apikey);
+                if (!useGemini && string.IsNullOrEmpty(this.openai_apikey)) {
+                    // 要約に使うキーがなければ、会話を残したまま次回に回す
                     this.memory.CancelCompaction(fromUUID);
                     return;
                 }
@@ -338,21 +317,22 @@ namespace SecondBot.Client {
                 sb.AppendLine("捨てるもの: その場限りの挨拶や相づち、エラー文、同じ内容の繰り返し。伝言や共有メモの内容そのものも要約に残さないでください。");
                 sb.AppendLine("800字以内で、箇条書きではなく短い文章で書いてください。要約本文だけを出力してください。");
 
-                var requestObject = new {
-                    contents = new[] {
-                        new {
-                            role = "user",
-                            parts = new[] { new { text = sb.ToString() } }
+                string summary;
+                if (useGemini) {
+                    var requestObject = new {
+                        contents = new[] {
+                            new {
+                                role = "user",
+                                parts = new[] { new { text = sb.ToString() } }
+                            }
+                        },
+                        generationConfig = new {
+                            maxOutputTokens = 2048
                         }
-                    },
-                    generationConfig = new {
-                        maxOutputTokens = 2048
-                    }
-                };
-                string json = System.Text.Json.JsonSerializer.Serialize(requestObject);
-                {
+                    };
+                    string json = System.Text.Json.JsonSerializer.Serialize(requestObject);
                     string responseText = await this.geminiClient!.GenerateContentAsync(json);
-                    string summary = "";
+                    summary = "";
                     using (var document = System.Text.Json.JsonDocument.Parse(responseText)) {
                         var candidates = document.RootElement.GetProperty("candidates");
                         if (candidates.GetArrayLength() > 0
@@ -365,11 +345,16 @@ namespace SecondBot.Client {
                             }
                         }
                     }
-                    if (summary.Trim().Length == 0) {
-                        throw new Exception("Gemini API returned empty summary");
-                    }
-                    this.memory.CompleteCompaction(fromUUID, foldCount, summary);
+                } else {
+                    var messages = new List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage> {
+                        Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(sb.ToString())
+                    };
+                    summary = await this.ChatGptCompleteAsync(messages, 2048);
                 }
+                if (summary.Trim().Length == 0) {
+                    throw new Exception("summary API returned empty summary");
+                }
+                this.memory.CompleteCompaction(fromUUID, foldCount, summary);
             } catch (Exception e) {
                 // 要約に失敗しても会話は消さない。次の機会にまた試す。
                 Console.WriteLine("ChatMemory compaction error: " + e.Message);
@@ -394,14 +379,6 @@ namespace SecondBot.Client {
             if (message.Contains("User not online")) {
                 return;
             }
-            if (this.chatApi == ChatApi.mebo) {
-                if (!this.IsJapanese(message) && message.Distinct().Count() != 1) { // wwは英語と判定させない
-                    string mes = @"Hello, my name is " + this.displayName + ", and I'm a BOT. I am currently unable to understand English. But I am sure that my dream of speaking in English will come true in the near future. I would appreciate it if you could wait for me until then.";
-                    this.mclient.Say(fromUUID, mes, 0, type);
-                    return;
-                }
-            }
-
             Vector3? targetPos = MyApplication.getTargetPos(this.mclient, fromName);
             if (targetPos != null) {
                 Vector3 newDirection = targetPos.Value;
@@ -420,159 +397,50 @@ namespace SecondBot.Client {
             this.DeliverPendingMessages(fromUUID);
             this.MaybeOfferManual(fromUUID);
 
-            if (this.chatApi == ChatApi.mebo) this.mebo(fromUUID, fromName, message, type);
-            if (this.chatApi == ChatApi.openai) this.openai(fromUUID, fromName, message, type);
             if (this.chatApi == ChatApi.chatgpt) this.chatgpt(fromUUID, fromName, message, type);
             if (this.chatApi == ChatApi.gemini) this.gemini(fromUUID, fromName, message, type);
             this.LastChatAt = DateTime.Now;
         }
 
 
-        async void mebo(UUID fromUUID, string fromName, string message ,int type) {
-            this.mclient.Self.Chat(string.Empty, 0, ChatType.StartTyping);
-            this.mclient.Self.AnimationStart(Animations.TYPE, false);
-
-            // https://mebo.work/
-            if (this.mebo_apikey == null || this.mebo_apikey.Length == 0) {
-                this.mclient.Say(fromUUID, "mebo_apikey null", 0, type);
-                return;
-            }
-            if (this.mebo_agent_id == null || this.mebo_agent_id.Length == 0) {
-                this.mclient.Say(fromUUID, "mebo_agent_id null", 0, type);
-                return;
-            }
-
-            string URL = "https://api-mebo.dev/api";
-            var jsonObject = new MeboRequest
-            {
-                api_key = this.mebo_apikey,
-                agent_id = this.mebo_agent_id,
-                utterance = message,
-                uid = fromName
+        // ChatGPTで補完する。安いモデルから順に試し、枠切れ・使えない・混雑のときだけ次へ進む。
+        private async Task<string> ChatGptCompleteAsync(
+            List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage> messages, int maxTokens) {
+            var service = new Betalgo.Ranul.OpenAI.Managers.OpenAIService(
+                new Betalgo.Ranul.OpenAI.OpenAIOptions() { ApiKey = this.openai_apikey });
+            string[] models = {
+                Betalgo.Ranul.OpenAI.ObjectModels.Models.Gpt_4o_mini,
+                Betalgo.Ranul.OpenAI.ObjectModels.Models.Gpt_4o,
             };
-            var options = new JsonSerializerOptions { WriteIndented = true };
-            string json = System.Text.Json.JsonSerializer.Serialize(jsonObject, options);
-            try {
-                using (var client = new HttpClient()) {
-                    var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-                    var response = await client.PostAsync(URL, content);
-                    if(response.IsSuccessStatusCode) {
-                        var _response = await response.Content.ReadAsStringAsync();
-
-                        MeboResponse? meboResponse = System.Text.Json.JsonSerializer.Deserialize<MeboResponse>(_response);
-                        this.mclient.Say(fromUUID, meboResponse?.bestResponse?.utterance, 0, type);
-                    } else {
-                        Console.WriteLine("error");
-                        this.mclient.Say(fromUUID, "error", 0, type);
-                    }
+            string lastError = "Unknown Error";
+            for (int i = 0; i < models.Length; i++) {
+                var result = await service.ChatCompletion.CreateCompletion(
+                    new Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatCompletionCreateRequest() {
+                        Messages = messages,
+                        MaxTokens = maxTokens,
+                        Model = models[i]
+                    });
+                if (result.Successful) {
+                    Console.WriteLine("ChatGPT model: " + models[i]);
+                    return result.Choices.First().Message.Content;
                 }
-            } catch (Exception e) {
-                Console.WriteLine(e.Message);
-                this.mclient.Say(fromUUID, e.Message, 0, type);
-            } finally {
-                this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
-                this.mclient.Self.AnimationStop(Animations.TYPE, false);
+                lastError = result.Error == null ? "Unknown Error"
+                    : $"{result.Error.Code}: {result.Error.Message}";
+                Console.WriteLine("ChatGPT error on " + models[i] + ": " + lastError);
+                string code = result.Error?.Code ?? "";
+                bool fallback = code.Contains("rate_limit") || code.Contains("model_not_found")
+                    || code.Contains("insufficient_quota") || code.Contains("server_error");
+                if (!fallback) break;
+                if (i + 1 < models.Length) {
+                    Console.WriteLine("ChatGPT fallback: " + models[i] + " -> " + models[i + 1]);
+                }
             }
-
-        }
-        async void openai(UUID fromUUID, string fromName, string message ,int type) {
-            this.mclient.Self.Chat(string.Empty, 0, ChatType.StartTyping);
-            this.mclient.Self.AnimationStart(Animations.TYPE, false);
-
-            if (this.openai_apikey == null || this.openai_apikey.Length == 0) {
-                this.mclient.Say(fromUUID, "openai_apikey null", 0, type);
-
-                this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
-                this.mclient.Self.AnimationStop(Animations.TYPE, false);
-                return;
-            }
-
-            try {
-                if (this.ClearMemoryIfRequested(fromUUID, message)) {
-                    throw new Exception("記憶を消しました");
-                }
-                var openAiService = new Betalgo.Ranul.OpenAI.Managers.OpenAIService(new Betalgo.Ranul.OpenAI.OpenAIOptions(){
-                    ApiKey = this.openai_apikey
-                });
-
-                string prompt = this.openai_prompt;
-                string summaryInstruction = this.SummaryInstruction(fromUUID);
-                if (summaryInstruction.Length > 0) prompt += summaryInstruction;
-                prompt += this.shared.SharedInstruction(fromUUID, type == 0);
-                prompt += this.CommandGuideInstruction();
-                {
-                    {
-                        foreach(var item in this.memory.GetTurns(fromUUID)) {
-                            var item2 = new List<string>() { item.User, item.Assistant };
-                            // 同じ回答があった場合は、その回答に集約されてしまうため飛ばす
-                            if (prompt.Contains(item2[1])) {
-                                Console.WriteLine("skipped:"+item2[0]);
-                                Console.WriteLine("skipped:"+item2[1]);
-                                continue;
-                            }
-
-                            // ボクは、ボクは・・・みたいに同じ単語を繰り返してる場合は、さらに繰り返しが増えてしまうため飛ばす
-                            MeCabIpaDicTagger tagger;
-                            tagger = MeCabIpaDicTagger.Create();
-                            var nodes = tagger.Parse(item2[1]);
-                            List<string> string_nodes = new List<string>();
-                            foreach (var node in nodes) {
-                                if (node.PartsOfSpeech == "助詞") continue;
-                                if (node.Surface == "、" || node.Surface == "。") continue;
-                                string_nodes.Add(node.Surface);
-                            }
-                            //Console.WriteLine("nodes:" + String.Join(", ", string_nodes));
-                            var duplicates = string_nodes.GroupBy(x => x)
-                                .Where(g => g.Count() > 1)
-                                .Select(y => y.Key)
-                                .ToList();
-                            //Console.WriteLine("duplicates:" + String.Join(", ", duplicates));
-                            if (duplicates.Count > 0) {
-                                Console.WriteLine("skipped:"+item2[0]);
-                                Console.WriteLine("skipped:"+item2[1]);
-                                continue;
-                            }
-
-                            prompt += "私:"+item2[0] + "\n";
-                            prompt += "AI:"+item2[1] + "\n";
-                        }
-                    }
-                }
-
-                prompt += "私:" + message + "\n";
-                prompt += "AI:";
-                Console.WriteLine(prompt);
-
-                var completionResult = await openAiService.Completions.CreateCompletion(new Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.CompletionCreateRequest() {
-                    Prompt = prompt,
-                    MaxTokens = 120,
-                    Echo = false,
-                    Temperature = 0.7f,
-                    Stop = "\n",
-                }, Betalgo.Ranul.OpenAI.ObjectModels.Models.Gpt_4o_mini);
-                if (completionResult.Successful) {
-                    Console.WriteLine();
-                    string answer = completionResult.Choices.FirstOrDefault().Text;
-                    this.mclient.Say(fromUUID, answer, 0, type);
-
-                    this.RecordTurn(fromUUID, fromName, message, answer);
-
-                } else {
-                    if (completionResult.Error == null) {
-                        throw new Exception("Unknown Error");
-                    }
-                    throw new Exception($"{completionResult.Error.Code}: {completionResult.Error.Message}");
-                }
-            } catch (Exception e) {
-                Console.WriteLine(e.Message);
-                this.mclient.Say(fromUUID, e.Message, 0, type);
-            } finally {
-                this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
-                this.mclient.Self.AnimationStop(Animations.TYPE, false);
-            }
+            throw new Exception(lastError);
         }
 
         async void chatgpt(UUID fromUUID, string fromName, string message ,int type) {
+            bool maySkip = this.MaySkipReply && type == 0;
+            var recentLines = new List<string>(this.RecentChatLines);
 
             this.mclient.Self.Chat(string.Empty, 0, ChatType.StartTyping);
             this.mclient.Self.AnimationStart(Animations.TYPE, false);
@@ -589,10 +457,6 @@ namespace SecondBot.Client {
                 if (this.ClearMemoryIfRequested(fromUUID, message)) {
                     throw new Exception("記憶を消しました");
                 }
-                var chatGptService = new Betalgo.Ranul.OpenAI.Managers.OpenAIService(new Betalgo.Ranul.OpenAI.OpenAIOptions(){
-                    ApiKey = this.openai_apikey
-                });
-
                 // 名前を覚えている相手は仲いい人として「さん」付けしない
                 bool isClose = this.shared.IsFriend(fromUUID);
                 string name = this.shared.FriendName(fromUUID) ?? fromName;
@@ -604,12 +468,14 @@ namespace SecondBot.Client {
                         : Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant(ex.Text));
                 }
 
-                string summaryInstruction = this.SummaryInstruction(fromUUID);
-                string sharedInstruction = this.shared.SharedInstruction(fromUUID, type == 0);
-                string commandGuide = this.CommandGuideInstruction();
-                if (summaryInstruction.Length + sharedInstruction.Length + commandGuide.Length > 0) {
-                    messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromSystem(summaryInstruction + sharedInstruction + commandGuide));
-                }
+                string systemInstruction = this.botData.LoadPrompt(this.displayName, this.firstPerson)
+                    + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。")
+                    + this.SummaryInstruction(fromUUID)
+                    + this.shared.SharedInstruction(fromUUID, type == 0)
+                    + this.CommandGuideInstruction() + TimeInstruction()
+                    + (maySkip ? SkipInstruction(recentLines) : "")
+                    + (type == 0 ? NaturalAction.Instruction() : "");
+                messages.Insert(0, Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromSystem(systemInstruction));
                 foreach (var item in this.memory.GetTurns(fromUUID)) {
                     messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(item.User));
                     messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant(item.Assistant));
@@ -619,30 +485,25 @@ namespace SecondBot.Client {
 
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(message));
 
-                var result = await chatGptService.ChatCompletion.CreateCompletion(
-                    new Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatCompletionCreateRequest() {
-                        Messages = messages,
-                        MaxTokens = 500,
-                        Model = Betalgo.Ranul.OpenAI.ObjectModels.Models.Gpt_4o_mini
-                        //Model = OpenAI.ObjectModels.Models.Gpt4 // 現状遅くて高いので・・・
-                    });
-                if (result.Successful) {
-                    Console.WriteLine(result.Choices.First().Message.Content);
-                    string answer = result.Choices.First().Message.Content;
-                    this.mclient.Say(fromUUID, answer, 0, type);
-
-                    this.RecordTurn(fromUUID, fromName, message, answer);
-
-                } else {
-                    if (result.Error == null) {
-                        throw new Exception("Unknown Error");
-                    }
-                    throw new Exception($"{result.Error.Code}: {result.Error.Message}");
+                string answer = await this.ChatGptCompleteAsync(messages, 500);
+                if (answer.Length == 0) throw new Exception("ChatGPT returned empty answer");
+                if (maySkip && answer.Contains("[[skip]]")) {
+                    Console.WriteLine("skip reply (not addressed to me): " + fromName + ": " + message);
+                    return;
+                }
+                string? naturalAction = NaturalAction.Extract(answer, fromUUID.ToString(), type, out string cleaned);
+                if (cleaned.Length == 0) cleaned = "うん！";
+                Console.WriteLine(cleaned);
+                this.mclient.Say(fromUUID, cleaned, 0, type);
+                this.RecordTurn(fromUUID, fromName, message, cleaned);
+                if (naturalAction != null) {
+                    Console.WriteLine("natural action: " + naturalAction + " (invited by " + fromName + ")");
+                    this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
                 }
 
             } catch (Exception e) {
                 Console.WriteLine(e.Message);
-                this.mclient.Say(fromUUID, e.Message, 0, type);
+                this.mclient.Say(fromUUID, "ごめん、今ちょっと考えがまとまらないや。もう一回言ってくれる？", 0, type);
             } finally {
                 this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
                 this.mclient.Self.AnimationStop(Animations.TYPE, false);

@@ -13,9 +13,7 @@ namespace SecondBot.Client {
         All,
     }
     public enum ChatApi {
-        mebo = 0,
-        openai,
-        chatgpt,
+        chatgpt = 0,
         gemini,
     }
     public class MyApplication {
@@ -71,8 +69,6 @@ namespace SecondBot.Client {
         List<string> nicknames;
         string? home;
         string? bed;
-        string? mebo_apikey;
-        string? mebo_agent_id;
         string? openai_apikey;
         string? gemini_apikey;
         string? gemini_model;
@@ -86,7 +82,7 @@ namespace SecondBot.Client {
         private Dictionary<string, List<string>> danceDic = new Dictionary<string, List<string>>();
 
         ChatMode chatMode; // 0:指名モード 1:全レス
-        ChatApi chatApi; // 0:mebo(free plan:1000/month) 1:openai 2:chatgpt 3:gemini
+        ChatApi chatApi; // chatgpt / gemini
         private ManualResetEvent GroupsEvent = new ManualResetEvent(false);
 
         private ManualResetEvent ItemEvent = new ManualResetEvent(false);
@@ -103,11 +99,10 @@ namespace SecondBot.Client {
         private AnimationCommand animationcommand;
         private CreateNotecardCommand createnotecardcommand;
         private InventoryListCommand inventorylistcommand;
-        private OpenAIImageCommand openaiImagecommand;
 
         private Gestures gestures;
 
-        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null) {
+        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null) {
 
             AssemblyLoadContext.Default.Unloading += MethodInvokedOnSigTerm;
 
@@ -128,7 +123,7 @@ namespace SecondBot.Client {
 
             this.chatMode = ChatMode.All; // 既定は全レスモード (指名モードへは「立川君チャットモード指名」で切替)
             // gemini_apikeyが設定されていたら最初からGeminiで会話する
-            this.chatApi = (gemini_apikey != null && gemini_apikey.Length > 0) ? ChatApi.gemini : ChatApi.mebo;
+            this.chatApi = (gemini_apikey != null && gemini_apikey.Length > 0) ? ChatApi.gemini : ChatApi.chatgpt;
             this.currentAnims = new List<UUID>();
             this.followTarget = null;
             this.randomChat = true;
@@ -140,8 +135,6 @@ namespace SecondBot.Client {
             this.nicknames = nicknames;
             this.home = home;
             this.bed = bed;
-            this.mebo_apikey = mebo_apikey;
-            this.mebo_agent_id = mebo_agent_id;
             this.openai_apikey = openai_apikey;
             this.gemini_apikey = gemini_apikey;
             this.gemini_model = gemini_model;
@@ -189,7 +182,6 @@ namespace SecondBot.Client {
             commandDic.Add("inventoryCommand", new List<string>(){"インベントリ表示", "inventory"});
             commandDic.Add("appearanceCommand", new List<string>(){"appearance"});
             commandDic.Add("shootCommand", new List<string>(){"shoot"});
-            commandDic.Add("imageCommand", new List<string>(){"画像ください", "画像をください"});
             commandDic.Add("debugCommand", new List<string>(){"デバッグ", "debug"});
             commandDic.Add("versionCommand", new List<string>(){"バージョン", "version"});
 
@@ -254,7 +246,6 @@ namespace SecondBot.Client {
             this.animationcommand = new AnimationCommand(this.mclient);
             this.createnotecardcommand = new CreateNotecardCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : this.firstname);
             this.inventorylistcommand = new InventoryListCommand(this.mclient);
-            this.openaiImagecommand = new OpenAIImageCommand(this.mclient);
 
         }
 
@@ -436,7 +427,7 @@ namespace SecondBot.Client {
                     if (this.chatMode == ChatMode.All) {
                         Console.WriteLine(this.mclient.Self.AgentID + " " + e.SourceID);
                         try {
-                            idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, "");
+                            idletalkcommand.setKeys(this.chatApi, this.openai_apikey, this.gemini_apikey, this.gemini_model);
                             // 全レスモードでも、自分宛てでない会話には黙っていい
                             lock (this.recentChatTimes) { idletalkcommand.RecentChatLines = new List<string>(this.recentChatLines); }
                             idletalkcommand.MaySkipReply = true;
@@ -496,7 +487,7 @@ namespace SecondBot.Client {
             }
             if(idleTalkExecute) {
                 try {
-                    idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, "");
+                    idletalkcommand.setKeys(this.chatApi, this.openai_apikey, this.gemini_apikey, this.gemini_model);
                     idletalkcommand.Execute(fromUUID, fromName, message, type);
                 } catch(Exception e) {
                     Console.WriteLine(e.Message);
@@ -777,13 +768,7 @@ namespace SecondBot.Client {
         }
         void chatApiCommand(UUID fromUUID, string fromName, string message ,int type) {
             string mes = "";
-            if (message.Contains("mebo")) {
-                this.chatApi = ChatApi.mebo;
-                mes = "チャットAPIをmeboに変更しました。会話のラリーをお楽しみください。";
-            } else if (message.Contains("openai")) {
-                this.chatApi = ChatApi.openai;
-                mes = "チャットAPIをOpenAIに変更しました。イーロン・マスクをお楽しみください。";
-            } else if (message.Contains("chatgpt")) {
+            if (message.Contains("chatgpt") || message.Contains("openai")) {
                 this.chatApi = ChatApi.chatgpt;
                 mes = "チャットAPIをChatGPTに変更しました。無謀な会話をお楽しみください。";
             } else if (message.Contains("gemini") || message.Contains("ジェミニ")) {
@@ -1162,10 +1147,6 @@ namespace SecondBot.Client {
             this.mclient.Self.Movement.MLButtonUp = false;
             this.mclient.Self.Movement.FinishAnim = false;
             this.mclient.Self.Movement.SendUpdate();
-        }
-        void imageCommand(UUID fromUUID, string fromName, string message, int type) {
-            openaiImagecommand.setKeys(this.openai_apikey);
-            openaiImagecommand.Execute(fromUUID, fromName, message, type);
         }
         void versionCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.mclient.Say(fromUUID,

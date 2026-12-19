@@ -59,9 +59,9 @@
 {name}チャットモード 全レス
 {name} chatmode 全レス
     すべてのチャットにレスポンスを返します。
-{name}チャットAPI mebo
-{name} chatapi mebo
-    使用するチャットAPIをmeboにします。
+{name}チャットAPI gemini
+{name} chatapi gemini
+    使用するチャットAPIをgeminiにします（chatgptも選べます）。
 {name}チャットAPI openai
 {name} chatapi openai
     使用するチャットAPIをopenaiにします。
@@ -96,8 +96,6 @@
 {name} button click チャンネル番号 インデックス ボタン名 オブジェクトID
     オブジェクトに座ったとき等に表示されるスクリプトダイアログのボタンをクリックします。
 
-{name}〇〇画像ください
-{name}〇〇画像をください
     お題に沿った画像を渡します。〇〇の部分は英語で入力します。
     参考資料
     https://dallery.gallery/the-dalle-2-prompt-book/
