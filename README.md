@@ -123,6 +123,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 - `log/tuna_Tachikawa/<相手>.txt`: IM の受信分（返信はジャーナル／コンソールに出ます）
 - `log/stats.json`: ログイン・切断の回数と最終時刻
 - `log/memory.json`: メモリ使用量の記録（500MB 超や急増で警告を出します）
+- `log/disk.json`: ディスク使用量の記録（1時間ごとに総容量・空き容量と `log/`・`memory/` のサイズを記録し、空きが10%未満または1GB未満で警告を出します）
 - ログファイルは 5MB を超えると 3 世代でローテーションします
 
 ## 常駐運用（systemd の例）
