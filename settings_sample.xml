@@ -11,6 +11,7 @@
     <nickname>example</nickname>
     <owner>owner-uuid-or-name</owner>
     <!-- 任意: <data_dir>bots/Example_Resident</data_dir> -->
+    <!-- 任意: <first_person>ボク</first_person> -->
     <!-- 任意: <active_group>GroupName</active_group> -->
     <!-- 任意: <gemini_apikey></gemini_apikey> -->
   </bot>

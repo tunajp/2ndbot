@@ -22,6 +22,7 @@ namespace SecondBot.Client {
         MyClient mclient;
         private BotData botData;
         private string firstname;
+        private string firstPerson = "ボク";
         LoginParams ClientLogin;
 
         List<UUID> currentAnims;
@@ -107,11 +108,12 @@ namespace SecondBot.Client {
         private Microsoft.Scripting.Hosting.ScriptEngine scriptEngine;
         private Microsoft.Scripting.Hosting.ScriptScope scriptScope;
 
-        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string? active_group, string owner, string? data_dir = null) {
+        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null) {
 
             AssemblyLoadContext.Default.Unloading += MethodInvokedOnSigTerm;
 
             this.firstname = firstname;
+            if (!string.IsNullOrWhiteSpace(first_person)) this.firstPerson = first_person;
             this.botData = new BotData(firstname, lastname, data_dir);
             this.patrol = new Patrol(this.botData.PatrolPath);
             this.memoryWatch = new MemoryWatch(
@@ -233,7 +235,7 @@ namespace SecondBot.Client {
             updateTimer.Elapsed += new System.Timers.ElapsedEventHandler(updateTimer_Elapsed);
             updateTimer.Start();
 
-            this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname);
+            this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson);
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, type) => {
                 // 自然な会話から拾った行動。ホワイトリスト検証はNaturalAction側で済んでいる。
                 switch (action) {
@@ -1211,7 +1213,7 @@ namespace SecondBot.Client {
         }
         void versionCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.mclient.Say(fromUUID,
-                "ボクは2ndbot バージョン" + AppVersion.Version + "だよ。データの版は"
+                this.firstPerson + "は2ndbot バージョン" + AppVersion.Version + "だよ。データの版は"
                 + this.botData.CurrentDataVersion + "だよ。", 0, type);
         }
         void debugCommand(UUID fromUUID, string fromName, string message ,int type) {

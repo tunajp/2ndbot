@@ -38,6 +38,7 @@ namespace SecondBot.Client {
                     String? active_group = bot.Element("active_group")?.Value;
                     String? owner = bot.Element("owner")?.Value;
                     String? data_dir = bot.Element("data_dir")?.Value;
+                    String? first_person = bot.Element("first_person")?.Value;
                     if (fistname == null || fistname.Length == 0
                         || lastname == null || lastname.Length == 0
                         || password == null || password.Length == 0
@@ -51,7 +52,7 @@ namespace SecondBot.Client {
                     if (start == null) start = "last";
 
                     Console.WriteLine(fistname + " " + lastname + " " + nicknames[0] +" ...starting");
-                    apps.Add(new MyApplication(fistname, lastname, password, start, nicknames, home, bed, mebo_apikey, mebo_agent_id, openai_apikey, gemini_apikey, gemini_model, script, active_group, owner, data_dir));
+                    apps.Add(new MyApplication(fistname, lastname, password, start, nicknames, home, bed, mebo_apikey, mebo_agent_id, openai_apikey, gemini_apikey, gemini_model, script, active_group, owner, data_dir, first_person));
                     // アプリケーション数が0になったら終了する
                     myAppCount += 1;
                 }

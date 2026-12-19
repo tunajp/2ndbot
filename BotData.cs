@@ -96,7 +96,11 @@ namespace SecondBot.Client {
             copied += CopyDirectory(Path.Combine(baseDir, "memory"), this.MemoryDirectory);
             copied += CopyDirectory(Path.Combine(baseDir, "log"), this.LogDirectory);
             // 旧来の挙動を変えないよう、プロンプトとダンスは旧文面で生成する
-            if (!File.Exists(this.PromptPath)) File.WriteAllText(this.PromptPath, LegacyPrompt);
+            if (!File.Exists(this.PromptPath)) {
+                string legacyPrompt = Path.Combine(baseDir, "legacy_prompt.txt");
+                if (File.Exists(legacyPrompt)) File.Copy(legacyPrompt, this.PromptPath);
+                else File.WriteAllText(this.PromptPath, LegacyPrompt);
+            }
             if (!File.Exists(this.DancesPath)) {
                 string sample = Path.Combine(baseDir, "dances_sample.json");
                 if (File.Exists(sample)) File.Copy(sample, this.DancesPath);
@@ -122,17 +126,17 @@ namespace SecondBot.Client {
         }
 
         // prompt.txt があればそれ、無ければ汎用プロンプト
-        public string LoadPrompt(string displayName) {
+        public string LoadPrompt(string displayName, string firstPerson = "ボク") {
             try {
                 if (File.Exists(this.PromptPath)) {
                     string text = File.ReadAllText(this.PromptPath).Trim();
-                    if (text.Length > 0) return text.Replace("{name}", displayName);
+                    if (text.Length > 0) return text.Replace("{name}", displayName).Replace("{first_person}", firstPerson);
                 }
             } catch (Exception ex) {
                 Console.WriteLine("prompt load failed: " + ex.Message);
             }
             return "あなたの名前は" + displayName + "です。あなたはSecond Lifeの住人です。"
-                + "元気で可愛い口調で短く答えてください。";
+                + "一人称は" + firstPerson + "で、元気で可愛い口調で短く答えてください。";
         }
 
         private DateTime dancesMtime = DateTime.MinValue;

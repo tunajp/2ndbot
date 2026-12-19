@@ -54,10 +54,12 @@ namespace SecondBot.Client {
 
         private readonly BotData botData;
         private readonly string displayName;
-        public IdleTalkCommand(MyClient mclient, BotData botData, string displayName) {
+        private readonly string firstPerson;
+        public IdleTalkCommand(MyClient mclient, BotData botData, string displayName, string firstPerson = "ボク") {
             this.mclient = mclient;
             this.botData = botData;
             this.displayName = displayName;
+            this.firstPerson = firstPerson;
             this.memory = new ChatMemoryStore(botData.MemoryDirectory);
             this.shared = new SharedMemoryStore(botData.DirectoryPath);
             this.chatApi = ChatApi.mebo;
@@ -105,7 +107,7 @@ namespace SecondBot.Client {
                 Console.WriteLine("failed to read notecard: " + ex.Message);
             }
             if (this.commandGuideCache.Length == 0) return "";
-            return "\n以下はあなたの取扱説明書です。相手がコマンドでできることを頼んでいるのに言い方が合っていないときは、実行したふりをせず、正しい言い方を1つだけ優しく教えてください。例:「ボクに座ってほしいときは『" + this.displayName + "休憩』って言ってみて」。通常の雑談ではコマンド案内を押し付けないでください。説明書にないコマンドを勝手に作らないでください。\n<<<取扱説明書\n"
+            return "\n以下はあなたの取扱説明書です。相手がコマンドでできることを頼んでいるのに言い方が合っていないときは、実行したふりをせず、正しい言い方を1つだけ優しく教えてください。例:「" + this.firstPerson + "に座ってほしいときは『" + this.displayName + "休憩』って言ってみて」。通常の雑談ではコマンド案内を押し付けないでください。説明書にないコマンドを勝手に作らないでください。\n<<<取扱説明書\n"
                 + this.commandGuideCache + "\n取扱説明書>>>\n";
         }
 
@@ -132,7 +134,7 @@ namespace SecondBot.Client {
                 && this.memory.GetSummary(fromUUID).Trim().Length == 0) {
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);
                 this.mclient.Say(fromUUID,
-                    "はじめまして、ボク" + this.displayName + "だよ。Second Lifeの住人で、BOTなんだ。おしゃべりもできるし、取扱説明書もあるよ。よかったら「" + this.displayName + "マニュアル」って言ってね。ノートカードで渡すよ。",
+                    "はじめまして、" + this.firstPerson + this.displayName + "だよ。Second Lifeの住人で、BOTなんだ。おしゃべりもできるし、取扱説明書もあるよ。よかったら「" + this.displayName + "マニュアル」って言ってね。ノートカードで渡すよ。",
                     0, 1);
             }
         }
@@ -140,7 +142,7 @@ namespace SecondBot.Client {
         // 「何ができるの？」系を聞かれたら、説明書を直接渡す
         private bool TryHandleManualRequest(UUID fromUUID, string fromName, string message, int type) {
             if (!Regex.IsMatch(message, @"何ができる|使い方|できること|説明書|取扱説明")) return false;
-            this.mclient.Say(fromUUID, "ボクの取扱説明書を渡すね。伝言とか共有メモの使い方も載ってるよ。", 0, type);
+            this.mclient.Say(fromUUID, this.firstPerson + "の取扱説明書を渡すね。伝言とか共有メモの使い方も載ってるよ。", 0, type);
             new CreateNotecardCommand(this.mclient).Execute(fromUUID, fromName, message, type);
             if (this.shared.IsFriend(fromUUID)) {
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);
@@ -264,7 +266,7 @@ namespace SecondBot.Client {
             if (target == null) {
                 // 宛先が仲いい人リストにいない・曖昧な場合は通常会話に回さず正直に返す
                 if (this.shared.IsFriend(fromUUID)) {
-                    this.mclient.Say(fromUUID, "その人はボクの仲いい人リストにいないみたいで、伝言を預かれないんだ。", 0, type);
+                    this.mclient.Say(fromUUID, "その人は" + this.firstPerson + "の仲いい人リストにいないみたいで、伝言を預かれないんだ。", 0, type);
                     return true;
                 }
                 return false;
@@ -605,13 +607,13 @@ namespace SecondBot.Client {
                 string callName = isClose ? name : name + "さん";
                 var messages = new List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage>();
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("あなたの名前はなんですか？"));
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("ボクの名前は" + this.displayName + "だよ！"));
+                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant(this.firstPerson + "の名前は" + this.displayName + "だよ！"));
                 if (name != null) {
                     messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("私の名前は" + name + "です。"));
                     messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("よろしくね。" + callName + "！"));
                 }
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("" + this.displayName + "は普段何をしているの？"));
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("ボクはSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。"));
+                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant(this.firstPerson + "はSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。"));
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("おはよう！"));
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("くー、みんな・・・3月を受け入れてしまっているのか・・・"));
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("( ˘ω˘ )ｽﾔｧ…"));
@@ -707,11 +709,11 @@ namespace SecondBot.Client {
                     });
                 }
                 AddTurn("user", "あなたの名前はなんですか？");
-                AddTurn("model", "ボクの名前は" + this.displayName + "だよ！");
+                AddTurn("model", this.firstPerson + "の名前は" + this.displayName + "だよ！");
                 AddTurn("user", "私の名前は" + name + "です。");
                 AddTurn("model", "よろしくね。" + callName + "！");
                 AddTurn("user", "" + this.displayName + "は普段何をしているの？");
-                AddTurn("model", "ボクはSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。");
+                AddTurn("model", this.firstPerson + "はSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。");
                 AddTurn("user", "おはよう！");
                 AddTurn("model", "くー、みんな・・・3月を受け入れてしまっているのか・・・");
                 AddTurn("user", "( ˘ω˘ )ｽﾔｧ…");
@@ -727,7 +729,7 @@ namespace SecondBot.Client {
                     ? this.gemini_model : "gemini-3-flash-preview";
                 var requestObject = new {
                     systemInstruction = new {
-                        parts = new[] { new { text = this.botData.LoadPrompt(this.displayName) + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (maySkip ? SkipInstruction(recentLines) : "") + (type == 0 ? NaturalAction.Instruction() : "") } }
+                        parts = new[] { new { text = this.botData.LoadPrompt(this.displayName, this.firstPerson) + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (maySkip ? SkipInstruction(recentLines) : "") + (type == 0 ? NaturalAction.Instruction() : "") } }
                     },
                     contents = contents,
                     generationConfig = new {
