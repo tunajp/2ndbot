@@ -606,18 +606,11 @@ namespace SecondBot.Client {
                 string name = this.shared.FriendName(fromUUID) ?? fromName;
                 string callName = isClose ? name : name + "さん";
                 var messages = new List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage>();
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("あなたの名前はなんですか？"));
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant(this.firstPerson + "の名前は" + this.displayName + "だよ！"));
-                if (name != null) {
-                    messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("私の名前は" + name + "です。"));
-                    messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("よろしくね。" + callName + "！"));
+                foreach (var ex in this.botData.LoadExamples(this.displayName, this.firstPerson, callName, name ?? "")) {
+                    messages.Add(ex.Role == "user"
+                        ? Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(ex.Text)
+                        : Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant(ex.Text));
                 }
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("" + this.displayName + "は普段何をしているの？"));
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant(this.firstPerson + "はSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。"));
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("おはよう！"));
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("くー、みんな・・・3月を受け入れてしまっているのか・・・"));
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("( ˘ω˘ )ｽﾔｧ…"));
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("おやすー"));
 
                 string summaryInstruction = this.SummaryInstruction(fromUUID);
                 string sharedInstruction = this.shared.SharedInstruction(fromUUID, type == 0);
@@ -708,16 +701,9 @@ namespace SecondBot.Client {
                         parts = new[] { new { text = text } }
                     });
                 }
-                AddTurn("user", "あなたの名前はなんですか？");
-                AddTurn("model", this.firstPerson + "の名前は" + this.displayName + "だよ！");
-                AddTurn("user", "私の名前は" + name + "です。");
-                AddTurn("model", "よろしくね。" + callName + "！");
-                AddTurn("user", "" + this.displayName + "は普段何をしているの？");
-                AddTurn("model", this.firstPerson + "はSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。");
-                AddTurn("user", "おはよう！");
-                AddTurn("model", "くー、みんな・・・3月を受け入れてしまっているのか・・・");
-                AddTurn("user", "( ˘ω˘ )ｽﾔｧ…");
-                AddTurn("model", "おやすー");
+                foreach (var ex in this.botData.LoadExamples(this.displayName, this.firstPerson, callName, name ?? "")) {
+                    AddTurn(ex.Role == "user" ? "user" : "model", ex.Text);
+                }
 
                 foreach (var item in this.memory.GetTurns(fromUUID)) {
                     AddTurn("user", item.User);

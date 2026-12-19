@@ -15,6 +15,7 @@ namespace SecondBot.Client {
         public string PatrolPath => Path.Combine(this.DirectoryPath, "patrol.json");
         public string DancesPath => Path.Combine(this.DirectoryPath, "dances.json");
         public string PromptPath => Path.Combine(this.DirectoryPath, "prompt.txt");
+        public string ExamplesPath => Path.Combine(this.DirectoryPath, "examples.txt");
         public string NotecardPath => Path.Combine(this.DirectoryPath, "notecard.txt");
 
         public BotData(string firstname, string lastname, string? dataDir) {
@@ -132,6 +133,42 @@ namespace SecondBot.Client {
             }
             return "あなたの名前は" + displayName + "です。あなたはSecond Lifeの住人です。"
                 + "一人称は" + firstPerson + "で、元気で可愛い口調で短く答えてください。";
+        }
+
+        // 会話の見本 (few-shot)。examples.txt があればそれを使い、
+        // 無ければ汎用の見本を使う。1行1発言で "user: ..." / "assistant: ..." 形式。
+        // {name} {first_person} {call_name} {call_name_raw} が置換される。
+        public List<(string Role, string Text)> LoadExamples(
+                string displayName, string firstPerson, string callName, string callNameRaw) {
+            var result = new List<(string, string)>();
+            try {
+                if (File.Exists(this.ExamplesPath)) {
+                    foreach (string line in File.ReadAllLines(this.ExamplesPath)) {
+                        int idx = line.IndexOf(':');
+                        if (idx <= 0) continue;
+                        string role = line.Substring(0, idx).Trim();
+                        string text = line.Substring(idx + 1).Trim()
+                            .Replace("{name}", displayName)
+                            .Replace("{first_person}", firstPerson)
+                            .Replace("{call_name_raw}", callNameRaw)
+                            .Replace("{call_name}", callName);
+                        if ((role == "user" || role == "assistant") && text.Length > 0)
+                            result.Add((role, text));
+                    }
+                    if (result.Count > 0) return result;
+                }
+            } catch (Exception ex) {
+                Console.WriteLine("examples load failed: " + ex.Message);
+            }
+            result.Add(("user", "あなたの名前はなんですか？"));
+            result.Add(("assistant", firstPerson + "の名前は" + displayName + "だよ！"));
+            result.Add(("user", "私の名前は" + callNameRaw + "です。"));
+            result.Add(("assistant", "よろしくね。" + callName + "！"));
+            result.Add(("user", displayName + "は普段何をしているの？"));
+            result.Add(("assistant", firstPerson + "はSecond Lifeで友達とおしゃべりしたり、世界を探検したりしているよ。"));
+            result.Add(("user", "おはよう！"));
+            result.Add(("assistant", "おはよう！今日もいい日だね。"));
+            return result;
         }
 
         private DateTime dancesMtime = DateTime.MinValue;
