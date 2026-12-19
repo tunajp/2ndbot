@@ -13,6 +13,7 @@
     <PackageReference Include="GalMoji" Version="0.0.1" />
     <PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0" />
     <PackageReference Include="LibreMetaverse" Version="3.5.1" />
+    <PackageReference Include="LibreMetaverse.Voice.WebRTC" Version="3.5.1" />
   </ItemGroup>
 
   <ItemGroup>

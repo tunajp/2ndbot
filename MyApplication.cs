@@ -301,6 +301,7 @@ namespace SecondBot.Client {
             String mes = await SecondLifeFeedCommand.feed();
             if (e.Status == LoginStatus.Success) {
                 Console.WriteLine("Login success");
+                new _2ndbot.Commands.VoiceProbe(this.mclient).Start();
                 ConnectionStats.RecordLogin();
                 ClearLoginFailures();
                 // 起動直後はグループ表示が文字化けしたままになるので、

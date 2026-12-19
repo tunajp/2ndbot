@@ -1,0 +1,65 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using LibreMetaverse;
+using LibreMetaverse.Voice.WebRTC;
+
+namespace _2ndbot.Commands {
+    // WebRTCボイスに参加できるか、音声を受け取れるかを確認する（ボイス1）。
+    // 受信した音声は保存しない。ログには参加成否・人数・音声の有無だけを出す。
+    // マイクは常にミュートし、こちらからは音声を送らない。
+    public class VoiceProbe {
+        private readonly GridClient client;
+        private VoiceManager? voice;
+        private bool started = false;
+        private DateTime lastAudioLog = DateTime.MinValue;
+
+        public VoiceProbe(GridClient client) {
+            this.client = client;
+        }
+
+        public void Start() {
+            if (started) return;
+            started = true;
+            Task.Run(async () => {
+                // ログイン直後はリージョン情報が揃っていないことがあるので少し待つ。
+                await Task.Delay(15000);
+                try {
+                    voice = new VoiceManager(client);
+                    voice.PeerJoined += _ => LogPeers("peer joined");
+                    voice.PeerLeft += _ => LogPeers("peer left");
+                    voice.PeerAudioUpdated += (_, state) => {
+                        // 音声が来ていることだけを、間隔を空けてログに残す。
+                        if (DateTime.Now - lastAudioLog < TimeSpan.FromSeconds(30)) return;
+                        lastAudioLog = DateTime.Now;
+                        Console.WriteLine("voice: audio activity active=" + state.VoiceActive + " power=" + state.Power);
+                    };
+                    voice.OnRegionTransitionCompleted += () =>
+                        Console.WriteLine("voice: region transition completed, connected=" + voice.Connected);
+                    voice.OnRegionTransitionFailed += ex =>
+                        Console.WriteLine("voice: region transition failed: " + ex.Message);
+
+                    bool allowed = VoiceManager.IsVoiceAllowedAt(client);
+                    Console.WriteLine("voice: allowed here=" + allowed
+                        + " sim=" + (client.Network.CurrentSim?.Name ?? "?"));
+                    if (!allowed) return;
+
+                    bool joined = await voice.ConnectPrimaryRegionAsync();
+                    Console.WriteLine("voice: connect primary region joined=" + joined
+                        + " connected=" + voice.Connected
+                        + " peers=" + voice.GetKnownPeers().Count);
+                } catch (Exception ex) {
+                    Console.WriteLine("voice: probe failed: " + ex.GetType().Name + ": " + ex.Message);
+                }
+            });
+        }
+
+        private void LogPeers(string what) {
+            try {
+                Console.WriteLine("voice: " + what + ", peers=" + (voice?.GetKnownPeers().Count ?? 0));
+            } catch {
+                // ログのためだけなので失敗しても何もしない。
+            }
+        }
+    }
+}
