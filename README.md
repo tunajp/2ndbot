@@ -65,7 +65,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 | `home` | 帰宅先 `Sim名/X/Y/Z` |
 | `bed` | 「休憩」で座るオブジェクトの UUID |
 | `gemini_apikey` | 設定すると起動時から Gemini で会話します |
-| `gemini_model` | Gemini のモデル名（既定 `gemini-flash-lite-latest`。無料枠の広い軽量モデルです） |
+| `gemini_model` | Gemini のモデル名（任意。指定するとそのモデルを先に試します。未指定時は `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-flash-lite-latest` の順に試し、404・429・503 のときだけ次のモデルへ切り替えます） |
 | `mebo_apikey` / `mebo_agent_id` | mebo を使う場合 |
 | `openai_apikey` | OpenAI / ChatGPT を使う場合 |
 | `active_group` | ログイン時に自動でアクティブにするグループ名（未指定・空・`none` なら設定しません） |
