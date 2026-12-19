@@ -189,6 +189,7 @@ namespace SecondBot.Client {
             commandDic.Add("shootCommand", new List<string>(){"shoot"});
             commandDic.Add("imageCommand", new List<string>(){"画像ください", "画像をください"});
             commandDic.Add("debugCommand", new List<string>(){"デバッグ", "debug"});
+            commandDic.Add("versionCommand", new List<string>(){"バージョン", "version"});
 
             this.danceDic = this.botData.LoadDances();
 
@@ -1207,6 +1208,11 @@ namespace SecondBot.Client {
         void imageCommand(UUID fromUUID, string fromName, string message, int type) {
             openaiImagecommand.setKeys(this.openai_apikey);
             openaiImagecommand.Execute(fromUUID, fromName, message, type);
+        }
+        void versionCommand(UUID fromUUID, string fromName, string message ,int type) {
+            this.mclient.Say(fromUUID,
+                "ボクは2ndbot バージョン" + AppVersion.Version + "だよ。データの版は"
+                + this.botData.CurrentDataVersion + "だよ。", 0, type);
         }
         void debugCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.randomDance();

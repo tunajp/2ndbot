@@ -26,14 +26,56 @@ namespace SecondBot.Client {
             Directory.CreateDirectory(this.DirectoryPath);
             Directory.CreateDirectory(this.LogDirectory);
             Directory.CreateDirectory(this.MemoryDirectory);
-            this.MigrateLegacy(baseDir);
+            this.Migrate(baseDir);
         }
 
-        // 旧配置のデータをコピーする。旧ログ log/<BOT名>/ があるBOTだけが対象で、
-        // 別BOTが他人のデータを引き継がない。マーカーがあれば二度と上書きしない。
+        // データバージョンを見て、必要なマイグレーションを順に適用する。
+        // 各手順は冪等にし、終わるたびにバージョンを記録する。
+        // 失敗したらそこで止め、次回起動時に続きから再試行する。
+        private void Migrate(string baseDir) {
+            int current = this.ReadDataVersion();
+            var steps = new (int From, int To, Action<string> Run)[] {
+                (0, 1, this.MigrateLegacy),
+                // 次の大型アップデートではここに (1, 2, ...) を追加する
+            };
+            foreach (var step in steps) {
+                if (current != step.From) continue;
+                try {
+                    step.Run(baseDir);
+                    current = step.To;
+                    this.WriteDataVersion(current);
+                    Console.WriteLine("bot data: migrated " + this.BotName
+                        + " data version " + step.From + " -> " + step.To);
+                } catch (Exception ex) {
+                    Console.WriteLine("bot data: migration " + step.From + " -> " + step.To
+                        + " failed for " + this.BotName + ": " + ex.Message);
+                    return;
+                }
+            }
+            if (current < AppVersion.DataVersion) {
+                // 新規BOT (旧データなし) は現行版として開始する
+                this.WriteDataVersion(AppVersion.DataVersion);
+            }
+        }
+
+        private string DataVersionPath => Path.Combine(this.DirectoryPath, "data-version.txt");
+        private int ReadDataVersion() {
+            try {
+                if (File.Exists(this.DataVersionPath)
+                    && int.TryParse(File.ReadAllText(this.DataVersionPath).Trim(), out int v)) return v;
+                // 旧マーカーがある場合は移行済み (版1) として扱う
+                if (File.Exists(Path.Combine(this.DirectoryPath, ".migrated-legacy"))) return 1;
+            } catch { }
+            return 0;
+        }
+        private void WriteDataVersion(int version) {
+            File.WriteAllText(this.DataVersionPath, version.ToString());
+        }
+        public int CurrentDataVersion => this.ReadDataVersion();
+
+        // 版0→1: 旧配置のデータをコピーする。旧ログ log/<BOT名>/ があるBOTだけが対象で、
+        // 別BOTが他人のデータを引き継がない。元は削除しない。
         private void MigrateLegacy(string baseDir) {
-            string marker = Path.Combine(this.DirectoryPath, ".migrated-legacy");
-            if (File.Exists(marker)) return;
             string legacyLog = Path.Combine(baseDir, "log", this.BotName);
             if (!Directory.Exists(legacyLog)) return;
             if (string.Equals(Path.GetFullPath(this.DirectoryPath),
@@ -52,7 +94,7 @@ namespace SecondBot.Client {
                 string sample = Path.Combine(baseDir, "dances_sample.json");
                 if (File.Exists(sample)) File.Copy(sample, this.DancesPath);
             }
-            File.WriteAllText(marker, DateTime.UtcNow.ToString("o") + " copied=" + copied);
+            File.WriteAllText(Path.Combine(this.DirectoryPath, ".migrated-legacy"), DateTime.UtcNow.ToString("o") + " copied=" + copied);
             this.MigratedLegacy = true;
             Console.WriteLine("bot data: migrated legacy data for " + this.BotName
                 + " (copied " + copied + " files, originals kept)");
