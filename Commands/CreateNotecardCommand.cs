@@ -4,20 +4,26 @@ using LibreMetaverse.Assets;
 namespace SecondBot.Client {
     public class CreateNotecardCommand : Command {
 
-        public CreateNotecardCommand(MyClient mclient) {
+        private readonly BotData botData;
+        private readonly string displayName;
+
+        public CreateNotecardCommand(MyClient mclient, BotData botData, string displayName) {
             this.mclient = mclient;
+            this.botData = botData;
+            this.displayName = displayName;
         }
 
         public override async void Execute(UUID fromUUID, string fromName, string message, int type)
         {
-            if (!File.Exists(Constants.NOTECARD_TEXT_FILENAME)) {
+            string notecardPath = File.Exists(this.botData.NotecardPath) ? this.botData.NotecardPath : "notecard_sample.txt";
+            if (!File.Exists(notecardPath)) {
                     string mes = "Notecardのファイルが見つかりません。";
                     this.mclient.Say(fromUUID, mes, 0, type);
                     return;
             }
             string fileData;
             try {
-                fileData = File.ReadAllText(Constants.NOTECARD_TEXT_FILENAME);
+                fileData = File.ReadAllText(notecardPath).Replace("{name}", this.displayName);
             } catch (Exception ex) {
                     string mes = "Notecardのファイル読み込みに失敗しました。" + ex.Message;
                     this.mclient.Say(fromUUID, mes, 0, type);

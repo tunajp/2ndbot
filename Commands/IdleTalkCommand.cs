@@ -95,11 +95,11 @@ namespace SecondBot.Client {
         private string CommandGuideInstruction() {
             try {
                 string path = this.botData.NotecardPath;
-                if (!File.Exists(path)) path = Constants.NOTECARD_TEXT_FILENAME;
+                if (!File.Exists(path)) path = "notecard_sample.txt";
                 if (File.Exists(path)) {
                     DateTime mtime = File.GetLastWriteTimeUtc(path);
                     if (mtime != this.commandGuideMtime) {
-                        this.commandGuideCache = File.ReadAllText(path);
+                        this.commandGuideCache = File.ReadAllText(path).Replace("{name}", this.displayName);
                         this.commandGuideMtime = mtime;
                     }
                 }
@@ -143,7 +143,7 @@ namespace SecondBot.Client {
         private bool TryHandleManualRequest(UUID fromUUID, string fromName, string message, int type) {
             if (!Regex.IsMatch(message, @"何ができる|使い方|できること|説明書|取扱説明")) return false;
             this.mclient.Say(fromUUID, this.firstPerson + "の取扱説明書を渡すね。伝言とか共有メモの使い方も載ってるよ。", 0, type);
-            new CreateNotecardCommand(this.mclient).Execute(fromUUID, fromName, message, type);
+            new CreateNotecardCommand(this.mclient, this.botData, this.displayName).Execute(fromUUID, fromName, message, type);
             if (this.shared.IsFriend(fromUUID)) {
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);
             }
