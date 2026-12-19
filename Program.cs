@@ -35,11 +35,10 @@ namespace SecondBot.Client {
                     }
                     String? home = bot.Element("home")?.Value;
                     String? bed = bot.Element("bed")?.Value;
-                    String? mebo_apikey = bot.Element("mebo_apikey")?.Value;
-                    String? mebo_agent_id = bot.Element("mebo_agent_id")?.Value;
                     String? openai_apikey = bot.Element("openai_apikey")?.Value;
                     String? gemini_apikey = bot.Element("gemini_apikey")?.Value;
                     String? gemini_model = bot.Element("gemini_model")?.Value;
+                    String? openai_model = bot.Element("openai_model")?.Value;
                     String? script = bot.Element("script")?.Value;
                     String? active_group = bot.Element("active_group")?.Value;
                     String? owner = bot.Element("owner")?.Value;
@@ -58,7 +57,7 @@ namespace SecondBot.Client {
                     if (start == null) start = "last";
 
                     Console.WriteLine(fistname + " " + lastname + " " + nicknames[0] +" ...starting");
-                    apps.Add(new MyApplication(fistname, lastname, password, start, nicknames, home, bed, mebo_apikey, mebo_agent_id, openai_apikey, gemini_apikey, gemini_model, script, active_group, owner, data_dir, first_person));
+                    apps.Add(new MyApplication(fistname, lastname, password, start, nicknames, home, bed, openai_apikey, gemini_apikey, gemini_model, openai_model, script, active_group, owner, data_dir, first_person));
                     // アプリケーション数が0になったら終了する
                     myAppCount += 1;
                 }

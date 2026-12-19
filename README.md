@@ -66,14 +66,14 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 | `bed` | 「休憩」で座るオブジェクトの UUID |
 | `gemini_apikey` | 設定すると起動時から Gemini で会話します |
 | `gemini_model` | Gemini のモデル名（任意。指定するとそのモデルを先に試します。未指定時は `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-flash-lite-latest` の順に試し、404・429・503 のときだけ次のモデルへ切り替えます） |
-| `mebo_apikey` / `mebo_agent_id` | mebo を使う場合 |
 | `openai_apikey` | OpenAI / ChatGPT を使う場合 |
+| `openai_model` | ChatGPT のモデル名（任意。指定するとそのモデルを先に試します。未指定時は `gpt-4o-mini` → `gpt-4o` の順に試し、枠切れ・モデルなし・サーバーエラーのときだけ次のモデルへ切り替えます） |
 | `active_group` | ログイン時に自動でアクティブにするグループ名（未指定・空・`none` なら設定しません） |
 | `owner` | オーナーの名前（終了・巡回停止などの強い操作はオーナーのみ） |
 | `data_dir` | BOTデータフォルダ（既定 `bots/<firstname>_<lastname>/`） |
 | `first_person` | 一人称（既定「ボク」） |
 
-会話 API は「（nickname）チャットAPI gemini」のように、nickname を前につけてチャットで切り替えられます（mebo / openai / chatgpt / gemini）。
+会話 API は、Gemini のキーがあれば Gemini、なければ ChatGPT を使います。
 
 ### friends.json（仲いい人リスト）
 
@@ -116,7 +116,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 
 - 相手ごとの会話は `bots/<firstname>_<lastname>/memory/<UUID>.json` に保存されます。24 往復を超えると古い分は Gemini で要約して畳み込み、直近 10 往復を残します。「関係を解消」でその相手の記憶は消えます
 - 自然な会話からの行動: 公開チャットで誘われると、自分の意思で行動を選ぶことがあります（ダンスパッドに座る／一人で踊る／うろうろ／立つ／止まる／休む）。毎回即座に応じるわけではありません。IM では行動しません。テレポート・終了などの強い操作は自然文では実行されません
-- 定型コマンド（「（nickname）マニュアル」で説明書ノートカードを配布。コマンドは nickname を前につけて呼びかけます）: うろうろ、踊る、休憩、立って、止まって、おいで、テレポ、帰って、グループ、チャットAPI、ランダム発言 ON/OFF、巡回止めて／再開、終了（オーナーのみ）など
+- 定型コマンド（「（nickname）マニュアル」で説明書ノートカードを配布。コマンドは nickname を前につけて呼びかけます）: うろうろ、踊る、休憩、立って、止まって、おいで、テレポ、帰って、グループ、ランダム発言 ON/OFF、巡回止めて／再開、終了（オーナーのみ）など
 - あやふやな頼み方をされたら、実行したふりをせず正しい言い方を 1 つだけ優しく教えます
 
 伝言・共有メモ・ブラックリスト（仲いい人のみ）:

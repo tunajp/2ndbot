@@ -11,9 +11,8 @@
         <nickname>bot</nickname>
         <home>San Jocoso/232/118/23</home>
         <bed>d9cfb890-8292-a9e1-bf24-c4928b9f8db3</bed>
-        <mebo_apikey></mebo_apikey>
-        <mebo_agent_id></mebo_agent_id>
         <openai_apikey></openai_apikey>
+        <openai_model></openai_model>
         <gemini_apikey></gemini_apikey>
         <gemini_model>gemini-3-flash-preview</gemini_model>
         <script>scripts/default.py</script>
@@ -31,9 +30,8 @@
         <nickname>bot</nickname>
         <home>San Jocoso/232/118/23</home>
         <bed>d9cfb890-8292-a9e1-bf24-c4928b9f8db3</bed>
-        <mebo_apikey></mebo_apikey>
-        <mebo_agent_id></mebo_agent_id>
         <openai_apikey></openai_apikey>
+        <openai_model></openai_model>
         <gemini_apikey></gemini_apikey>
         <gemini_model>gemini-3-flash-preview</gemini_model>
         <script>scripts/default.py</script>
