@@ -50,6 +50,22 @@ namespace _2ndbot.Commands {
                         + " peers=" + voice.GetKnownPeers().Count);
                 } catch (Exception ex) {
                     Console.WriteLine("voice: probe failed: " + ex.GetType().Name + ": " + ex.Message);
+                    // 診断: SDPに含まれる候補の種類だけを出す（IPアドレス自体は出さない）。
+                    try {
+                        string sdp = voice?.SdpLocal ?? "";
+                        int host = 0, srflx = 0, relay = 0, other = 0;
+                        foreach (string line in sdp.Split('\n')) {
+                            if (!line.StartsWith("a=candidate:")) continue;
+                            if (line.Contains(" typ host")) host++;
+                            else if (line.Contains(" typ srflx")) srflx++;
+                            else if (line.Contains(" typ relay")) relay++;
+                            else other++;
+                        }
+                        Console.WriteLine("voice: sdp candidates host=" + host + " srflx=" + srflx
+                            + " relay=" + relay + " other=" + other + " sdpLength=" + sdp.Length);
+                    } catch (Exception dex) {
+                        Console.WriteLine("voice: sdp diagnostics failed: " + dex.Message);
+                    }
                 }
             });
         }
