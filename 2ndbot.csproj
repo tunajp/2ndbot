@@ -9,11 +9,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Betalgo.Ranul.OpenAI" Version="9.1.0" />
+    <PackageReference Include="Betalgo.Ranul.OpenAI" Version="9.2.6" />
     <PackageReference Include="GalMoji" Version="0.0.1" />
-    <PackageReference Include="IronPython" Version="3.4.0" />
+    <PackageReference Include="IronPython" Version="3.4.2" />
     <PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0" />
-    <PackageReference Include="LibreMetaverse" Version="2.0.10.575" />
+    <PackageReference Include="LibreMetaverse" Version="3.5.1" />
   </ItemGroup>
 
   <ItemGroup>

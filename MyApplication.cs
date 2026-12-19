@@ -4,8 +4,8 @@ using System.Reflection;
 using NMeCab.Specialized;
 using System.Linq;
 
-using OpenMetaverse;
-using OpenMetaverse.Packets;
+using LibreMetaverse;
+using LibreMetaverse.Packets;
 
 namespace SecondBot.Client {
     enum ChatMode {
@@ -321,10 +321,10 @@ namespace SecondBot.Client {
             //danceDic.Add("", new List<string>(){"LPB141 Love Mikujen'nu (bento) v7.2", "", ""});
 
             this.mclient = new MyClient();
-            this.mclient.Settings.USE_LLSD_LOGIN = true; // LLSD or XML-RPC(古い形式)
-            this.mclient.Settings.USE_ASSET_CACHE = true;
+            // LLSDログインは新ライブラリで既定 (USE_LLSD_LOGIN廃止)
+            this.mclient.Settings.AssetCache.Enabled = true;
             // 周囲のプリム一覧を使うため (ゴミ片付け・椅子探し等)
-            this.mclient.Settings.OBJECT_TRACKING = true;
+            this.mclient.Settings.World.TrackObjects = true;
 
             this.mclient.Network.LoginProgress += Network_OnLogin;
             this.mclient.Network.SimConnected += Network_OnSimConnected;
@@ -748,7 +748,7 @@ namespace SecondBot.Client {
             string target_uuid_string = arr1[arr1.Length-1];
             UUID target;
             if (UUID.TryParse(target_uuid_string, out target)) {
-                Primitive targetPrim = this.mclient.Network.CurrentSim.ObjectsPrimitives.Find(
+                Primitive targetPrim = this.mclient.Network.CurrentSim.ObjectsPrimitives.Values.FirstOrDefault(
                     prim => prim.ID == target
                 );
 
@@ -899,9 +899,9 @@ namespace SecondBot.Client {
             var sim = this.mclient.Network.CurrentSim;
             if (sim == null) return;
             Vector3 me = this.mclient.Self.SimPosition;
-            int count = sim.ObjectsAvatars.FindAll(av =>
+            int count = sim.ObjectsAvatars.Values.Count(av =>
                 av.ID != this.mclient.Self.AgentID
-                && Vector3.Distance(av.Position, me) <= 20).Count;
+                && Vector3.Distance(av.Position, me) <= 20);
             DateTime now = DateTime.UtcNow;
             int msgsPerMin, speakers;
             lock (this.recentChatTimes) {
@@ -1096,9 +1096,9 @@ namespace SecondBot.Client {
         void sitChair() { this.sitNearbyObject(new[] { "Chair", "Stool", "Bench", "Sofa" }, "chair"); }
         void sitNearbyObject(string[] keywords, string label) {
             Vector3 location = this.mclient.Self.SimPosition;
-            var prims = this.mclient.Network.CurrentSim.ObjectsPrimitives.FindAll(
+            var prims = this.mclient.Network.CurrentSim.ObjectsPrimitives.Values.Where(
                 prim => prim.ParentID == 0 && prim.Position != Vector3.Zero
-                        && Vector3.Distance(prim.Position, location) < 15);
+                        && Vector3.Distance(prim.Position, location) < 15).ToList();
             this.RequestObjectProperties(prims, 100);
             Primitive? pad = null;
             float best = float.MaxValue;
@@ -1140,11 +1140,8 @@ namespace SecondBot.Client {
             }
 
             InventoryFolder folder = (InventoryFolder)this.mclient.Inventory.Store[folderUUID];
-            this.mclient.Inventory.RequestFolderContents(folder.UUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByDate | InventorySortOrder.FoldersByName);
-
-            ItemEvent.WaitOne(30000, false);
             List<InventoryItem> items = new List<InventoryItem>();
-            contents =  this.mclient.Inventory.FolderContents(folderUUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByName, 20 * 1000);
+            contents =  this.FolderContentsSync(folderUUID);
             if (contents == null) {
                 Console.WriteLine("Failed to get contents of " + "Objects");
                 return;
@@ -1155,6 +1152,17 @@ namespace SecondBot.Client {
                 mes += item.Name + ",\n";
             }
             this.mclient.Say(fromUUID, mes, 0, type);
+        }
+        // フォルダ内容を同期取得する (旧 FolderContents の代替、20秒タイムアウト)
+        private List<InventoryBase> FolderContentsSync(UUID folderUUID) {
+            try {
+                using var cts = new System.Threading.CancellationTokenSource(System.TimeSpan.FromSeconds(20));
+                return this.mclient.Inventory.FolderContentsAsync(folderUUID, this.mclient.Self.AgentID,
+                    true, true, InventorySortOrder.ByName, cts.Token).GetAwaiter().GetResult();
+            } catch (Exception ex) {
+                Console.WriteLine("FolderContentsSync: " + ex.Message);
+                return null;
+            }
         }
         void attachCommand(UUID fromUUID, string fromName, string message ,int type) {
             if (fromName != this.owner) {
@@ -1190,9 +1198,6 @@ namespace SecondBot.Client {
 
             //UUID folderUUID = new UUID("d5131324-0362-4556-992e-65a912d515dd"); // Objects
             InventoryFolder folder = (InventoryFolder)this.mclient.Inventory.Store[folderUUID];
-            this.mclient.Inventory.RequestFolderContents(folder.UUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByDate | InventorySortOrder.FoldersByName);
-
-            ItemEvent.WaitOne(30000, false);
             //UUID itemUUid = new UUID("0ba3cfeb-7417-7be4-0df9-1288625d5470"); // Fairy Wings I SUPPORT UKRAINE v11
             ////FIX ME: item null
             //InventoryItem item = this.mclient.Inventory.FetchItem(itemUUid, this.mclient.Self.AgentID, 1000);
@@ -1201,7 +1206,7 @@ namespace SecondBot.Client {
             //    return;
             //}
             ////InventoryItem item = (InventoryItem)this.mclient.Inventory.Store[itemUUid];
-            /*List<InventoryBase> */contents =  this.mclient.Inventory.FolderContents(folderUUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByName, 20 * 1000);
+            /*List<InventoryBase> */contents =  this.FolderContentsSync(folderUUID);
             List<InventoryItem> items = new List<InventoryItem>();
             if (contents == null) {
                 Console.WriteLine("Failed to get contents of " + "Objects");
@@ -1247,9 +1252,6 @@ namespace SecondBot.Client {
             }
             //UUID folderUUID = new UUID("d5131324-0362-4556-992e-65a912d515dd"); // Objects
             InventoryFolder folder = (InventoryFolder)this.mclient.Inventory.Store[folderUUID];
-            this.mclient.Inventory.RequestFolderContents(folder.UUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByDate | InventorySortOrder.FoldersByName);
-
-            ItemEvent.WaitOne(30000, false);
             //UUID itemUUid = new UUID("0ba3cfeb-7417-7be4-0df9-1288625d5470"); // Fairy Wings I SUPPORT UKRAINE v11
             ////FIX ME: item null
             //InventoryItem item = this.mclient.Inventory.FetchItem(itemUUid, this.mclient.Self.AgentID, 1000);
@@ -1258,7 +1260,7 @@ namespace SecondBot.Client {
             //    Console.WriteLine("detach item is null");
             //    return;
             //}
-            /*List<InventoryBase> */contents =  this.mclient.Inventory.FolderContents(folderUUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByName, 20 * 1000);
+            /*List<InventoryBase> */contents =  this.FolderContentsSync(folderUUID);
             List<InventoryItem> items = new List<InventoryItem>();
             if (contents == null) {
                 Console.WriteLine("Failed to get contents of " + "Objects");
@@ -1298,10 +1300,7 @@ namespace SecondBot.Client {
             // nuko ef676e23-ea67-0abb-6e67-03e9d499e43a
             UUID folderUUID = new UUID("0b329337-02d8-0aad-4202-ece611bf500e");
             InventoryFolder folder = (InventoryFolder)this.mclient.Inventory.Store[folderUUID];
-            this.mclient.Inventory.RequestFolderContents(folder.UUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByDate | InventorySortOrder.FoldersByName);
-
-            ItemEvent.WaitOne(30000, false);
-            List<InventoryBase> contents =  this.mclient.Inventory.FolderContents(folderUUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByName, 20 * 1000);
+            List<InventoryBase> contents =  this.FolderContentsSync(folderUUID);
             List<InventoryItem> items = new List<InventoryItem>();
             if (contents == null) {
                 Console.WriteLine("Failed to get contents of " + "nuko");
@@ -1314,7 +1313,7 @@ namespace SecondBot.Client {
             }
             var lockSlim = new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
             lockSlim.EnterWriteLock();
-            this.mclient.Appearance.ReplaceOutfit(items, false);
+            this.mclient.Appearance.ReplaceOutfitAsync(items, false).GetAwaiter().GetResult();
             lockSlim.ExitWriteLock();
             this.mclient.Appearance.RequestSetAppearance(true);
         }
@@ -1399,10 +1398,9 @@ namespace SecondBot.Client {
 
             // get current Animations UUID
             this.currentAnims.Clear();
-            anims.ForEach(delegate(UUID anim){
-                //Console.WriteLine(anim);
+            foreach (UUID anim in anims.Keys) {
                 this.currentAnims.Add(anim);
-            });
+            }
         }
         private void updateTimer_Elapsed(object? sender, System.Timers.ElapsedEventArgs e) {
             //foreach (Command c in Commands.Values)
@@ -1444,8 +1442,8 @@ namespace SecondBot.Client {
                     this.loiter = false;
                     standupcommand.setCurrentAnims(this.currentAnims);
                     standupcommand.Execute(UUID.Zero, "", "", 0);
-                    bool ok = this.mclient.Self.Teleport(patrolTarget.Sim,
-                        new Vector3(patrolTarget.X, patrolTarget.Y, patrolTarget.Z));
+                    bool ok = this.mclient.Self.TeleportAsync(patrolTarget.Sim,
+                        new Vector3(patrolTarget.X, patrolTarget.Y, patrolTarget.Z), new System.Threading.CancellationTokenSource(System.TimeSpan.FromSeconds(60)).Token).GetAwaiter().GetResult();
                     if (!ok) Console.WriteLine("patrol: " + this.mclient.Self.TeleportMessage);
                     this.patrol.ReportResult(patrolTarget, ok);
                 }
@@ -1505,9 +1503,9 @@ namespace SecondBot.Client {
                                 + "m toTarget=" + toTarget.ToString("0.0") + "m, turning around");
                             this.mclient.Self.AutoPilotCancel();
                             Vector3 away = nowPos - this.loiterTargetPos.Value;
-                            away.Z = 0;
+                            away = new Vector3(away.X, away.Y, 0);
                             if (away.Length() < 0.1f) away = new Vector3(1, 0, 0);
-                            away.Normalize();
+                            away = Vector3.Normalize(away);
                             Vector3 escape = nowPos + away * 5f;
                             this.mclient.Self.Movement.TurnToward(escape);
                             this.mclient.Self.Movement.SendUpdate(false);
@@ -1533,10 +1531,10 @@ namespace SecondBot.Client {
 
                         Console.WriteLine("ターゲット位置:" + (this.loiterStartRegionPos.X + targetX) + "," + (this.loiterStartRegionPos.Y + targetY));
 
-                        Vector3 newDirection;
-                        newDirection.X = (float)this.loiterStartRegionPos.X + targetX;
-                        newDirection.Y = (float)this.loiterStartRegionPos.Y + targetY;
-                        newDirection.Z = (float)this.loiterStartRegionPos.Z;
+                        Vector3 newDirection = new Vector3(
+                            (float)this.loiterStartRegionPos.X + targetX,
+                            (float)this.loiterStartRegionPos.Y + targetY,
+                            (float)this.loiterStartRegionPos.Z);
                         this.mclient.Self.Movement.TurnToward(newDirection);
                         this.mclient.Self.Movement.SendUpdate(false);
 
@@ -1622,7 +1620,7 @@ namespace SecondBot.Client {
             this.mclient.Self.AutoPilotCancel();
             standupcommand.setCurrentAnims(this.currentAnims);
             standupcommand.Execute(UUID.Zero, "", "", 0);
-            bool ok = this.mclient.Self.Teleport(place.Sim, new Vector3(place.X, place.Y, place.Z));
+            bool ok = this.mclient.Self.TeleportAsync(place.Sim, new Vector3(place.X, place.Y, place.Z), new System.Threading.CancellationTokenSource(System.TimeSpan.FromSeconds(60)).Token).GetAwaiter().GetResult();
             if (!ok) Console.WriteLine("stuck watchdog: " + this.mclient.Self.TeleportMessage);
         }
 
@@ -1692,13 +1690,13 @@ namespace SecondBot.Client {
         private void findRandomObject() {
             float radius = 5;
             Vector3 location = this.mclient.Self.SimPosition;
-            List<Primitive> prims = this.mclient.Network.CurrentSim.ObjectsPrimitives.FindAll(
+            List<Primitive> prims = this.mclient.Network.CurrentSim.ObjectsPrimitives.Values.Where(
                 delegate(Primitive prim)
                 {
                     Vector3 pos = prim.Position;
                     return ((prim.ParentID == 0) && (pos != Vector3.Zero) && (Vector3.Distance(pos, location) < radius));
                 }
-            );
+            ).ToList();
 
             // *** request properties of these objects ***
             bool complete = RequestObjectProperties(prims, 250);
@@ -1748,7 +1746,7 @@ namespace SecondBot.Client {
             Console.WriteLine("OnCurrentSimChanged:" + e.ToString());
         }
         void Grid_CoarseLocationUpdate(object? sender, CoarseLocationUpdateEventArgs e) {
-            List<UUID> newEntries = e.NewEntries;
+            List<UUID> newEntries = new List<UUID>(e.NewEntries);
             foreach(UUID t in newEntries) {
                 Console.WriteLine("Grid_CoarseLocationUpdate:" + e.Simulator.Name + "," + t.ToString());
             }
@@ -1772,7 +1770,7 @@ namespace SecondBot.Client {
                 lock(client.Network.Simulators) {
                     //Console.WriteLine(followTarget);
                     foreach(var t in client.Network.Simulators) {
-                        Avatar targetAv = t.ObjectsAvatars.Find(avatar => avatar.Name == targetName);
+                        Avatar targetAv = t.ObjectsAvatars.Values.FirstOrDefault(avatar => avatar.Name == targetName);
                         if (targetAv != null) {
                             return targetAv.Position;
                         }
@@ -1789,7 +1787,7 @@ namespace SecondBot.Client {
                     //Console.WriteLine(followTarget);
                     foreach(var t in this.mclient.Network.Simulators) {
                         //Console.WriteLine(t.Name); // MEMO:Simulatorsは現在いるリージョンを含め十字に5個のリージョンが返ってくる
-                        Avatar targetAv = t.ObjectsAvatars.Find(avatar => avatar.Name == followTarget);
+                        Avatar targetAv = t.ObjectsAvatars.Values.FirstOrDefault(avatar => avatar.Name == followTarget);
 
                         //Avatar targetAv;
                         ////t.ObjectAvatarsはUUIDじゃないのか・・・
@@ -1865,7 +1863,7 @@ namespace SecondBot.Client {
         void Inventory_InventoryObjectOfferd(object? sender, InventoryObjectOfferedEventArgs e) {
             Console.WriteLine("Accepting InventoryOffer" + e.Offer.FromAgentName + " " + e.Offer.Message);
             e.Accept = true;
-            this.mclient.Self.PlayGesture(new UUID("68ca4eb0-4b4d-4dce-39fb-df6f5e08fee9"));
+            _ = this.mclient.Self.PlayGestureAsync(new UUID("68ca4eb0-4b4d-4dce-39fb-df6f5e08fee9"));
         }
 
         void Inventory_OnFolderUpdated(object? sender, FolderUpdatedEventArgs e) {
@@ -1923,10 +1921,7 @@ namespace SecondBot.Client {
 
         private void attach(UUID folderUUID, string itemName) {
             InventoryFolder folder = (InventoryFolder)this.mclient.Inventory.Store[folderUUID];
-            this.mclient.Inventory.RequestFolderContents(folder.UUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByDate | InventorySortOrder.FoldersByName);
-
-            ItemEvent.WaitOne(30000, false);
-            List<InventoryBase> contents =  this.mclient.Inventory.FolderContents(folderUUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByName, 20 * 1000);
+            List<InventoryBase> contents =  this.FolderContentsSync(folderUUID);
             List<InventoryItem> items = new List<InventoryItem>();
             if (contents == null) {
                 Console.WriteLine("Failed to get contents of " + "Objects");
@@ -1947,10 +1942,7 @@ namespace SecondBot.Client {
 
         private void detach(UUID folderUUID, string itemName) {
             InventoryFolder folder = (InventoryFolder)this.mclient.Inventory.Store[folderUUID];
-            this.mclient.Inventory.RequestFolderContents(folder.UUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByDate | InventorySortOrder.FoldersByName);
-
-            ItemEvent.WaitOne(30000, false);
-            List<InventoryBase> contents =  this.mclient.Inventory.FolderContents(folderUUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByName, 20 * 1000);
+            List<InventoryBase> contents =  this.FolderContentsSync(folderUUID);
             List<InventoryItem> items = new List<InventoryItem>();
             if (contents == null) {
                 Console.WriteLine("Failed to get contents of " + "Objects");
@@ -1971,10 +1963,7 @@ namespace SecondBot.Client {
 
         private void allDetach(UUID folderUUID) {
             InventoryFolder folder = (InventoryFolder)this.mclient.Inventory.Store[folderUUID];
-            this.mclient.Inventory.RequestFolderContents(folder.UUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByDate | InventorySortOrder.FoldersByName);
-
-            ItemEvent.WaitOne(30000, false);
-            List<InventoryBase> contents =  this.mclient.Inventory.FolderContents(folderUUID, this.mclient.Self.AgentID, true, true, InventorySortOrder.ByName, 20 * 1000);
+            List<InventoryBase> contents =  this.FolderContentsSync(folderUUID);
             List<InventoryItem> items = new List<InventoryItem>();
             if (contents == null) {
                 Console.WriteLine("Failed to get contents of " + "Objects");

@@ -1,4 +1,4 @@
-using OpenMetaverse;
+using LibreMetaverse;
 
 namespace SecondBot.Client {
     public class AnimationCommand : Command {
@@ -38,9 +38,9 @@ namespace SecondBot.Client {
 
         private void stopAnim() {
             List<UUID> currentAnims = new List<UUID>();
-            this.mclient.Self.SignaledAnimations.ForEach(delegate(KeyValuePair<UUID, int> kvp) {
+            foreach (KeyValuePair<UUID, int> kvp in this.mclient.Self.SignaledAnimations) {
                 currentAnims.Add(kvp.Key);
-            });
+            }
             foreach(UUID anim in currentAnims) {
                 this.mclient.Self.AnimationStop(anim, true);
             }
