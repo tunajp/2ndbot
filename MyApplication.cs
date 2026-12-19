@@ -536,13 +536,16 @@ namespace SecondBot.Client {
                     idleTalkExecute = scommand(fromUUID, fromName, message, type);
                 } catch(Exception e) {
                     Console.WriteLine(e.Message);
+                    // スクリプトが壊れていても雑談は止めない
+                    idleTalkExecute = true;
                 }
             }
             if(idleTalkExecute) {
                 try {
                     this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
                     dynamic openaiPrompt = this.scriptScope.GetVariable(@"openaiPrompt");
-                    string prompt = openaiPrompt(fromUUID, fromName, message, type);
+                    string prompt = "";
+                    try { prompt = openaiPrompt(fromUUID, fromName, message, type); } catch { }
 
                     idletalkcommand.setKeys(this.chatApi, this.mebo_apikey, this.mebo_agent_id, this.openai_apikey, this.gemini_apikey, this.gemini_model, prompt);
                     idletalkcommand.Execute(fromUUID, fromName, message, type);
@@ -844,6 +847,10 @@ namespace SecondBot.Client {
             string mes = "Sim: " + this.mclient.Network.CurrentSim.ToString() + "' Position: " + this.mclient.Self.SimPosition.ToString();
             Vector3 globalPos = this.getCurrentGlobalPosition();
             mes += "\n" + "グローバル座標:" + globalPos.X + "," + globalPos.Y + "." + globalPos.Z;
+            var pos = this.mclient.Self.SimPosition;
+            mes += "\nここに来てね: http://maps.secondlife.com/secondlife/"
+                + Uri.EscapeDataString(this.mclient.Network.CurrentSim.Name)
+                + "/" + (int)pos.X + "/" + (int)pos.Y + "/" + (int)pos.Z;
             this.mclient.Say(fromUUID, mes, 0, type);
         }
         void channelChatCommand(UUID fromUUID, string fromName, string message ,int type) {
