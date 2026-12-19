@@ -173,3 +173,15 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 旧配置 (実行ファイル直下にデータがある構成) から移行する場合、旧ログ
 `log/<firstname>_<lastname>/` があるBOTだけ、起動時に旧データを新しい
 フォルダへコピーします。元のデータは削除されません。
+
+### 置換できる書き方
+
+`prompt.txt` と `examples.txt` では、次の書き方が実際の値に置き換わります。
+
+- `{name}`: BOTの呼び名 (nicknameの先頭)
+- `{first_person}`: 一人称 (`.settings.xml` の `<first_person>`、未指定なら「ボク」)
+- `{call_name}`: 話し相手の呼び方 (仲いい人は呼び捨て、それ以外は「さん」付け)。`examples.txt` のみ
+- `{call_name_raw}`: 話し相手の名前そのまま。`examples.txt` のみ
+
+`examples.txt` は会話の見本で、1行1発言、`user: ...` / `assistant: ...`
+の形式です (`examples_sample.txt` 参照)。置かなければ汎用の見本が使われます。
