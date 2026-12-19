@@ -10,14 +10,15 @@ namespace SecondBot.Client {
         const int KEEP_GENERATIONS = 3;
         readonly object logLock = new object();
         string userDirectory;
-        public Logger(string username) {
+        public Logger(string username, string? logDirectory = null) {
             if (username.Contains("..")) {
                 Console.WriteLine("error...contains \"..\"");
                 Environment.Exit(0);
             }
             this.userDirectory = username;
-            this.mkdir(Constants.LOGDIR);
-            this.userDirectory = Constants.LOGDIR + Path.DirectorySeparatorChar + this.userDirectory + Path.DirectorySeparatorChar;
+            string logDir = logDirectory ?? Constants.LOGDIR;
+            this.mkdir(logDir);
+            this.userDirectory = logDir + Path.DirectorySeparatorChar + this.userDirectory + Path.DirectorySeparatorChar;
             this.mkdir(this.userDirectory);
         }
         void mkdir(string dir) {

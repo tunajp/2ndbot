@@ -158,3 +158,18 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 ```
 
 保存先は権限 700、ファイルは 600、直近 14 世代を保持します。取得後に sha256 で整合性を確認し、失敗した場合は異常終了して古い世代を消しません。
+
+## 複数BOT運用とデータフォルダ
+
+`.settings.xml` に `<bot>` を複数書くと、複数BOTを同時に運用できます
+(`settings_sample.xml` 参照)。BOTごとのデータは既定で
+`bots/<firstname>_<lastname>/` に分離され、`<data_dir>` で変更できます。
+フォルダ内には `friends.json` (仲いい人)、`patrol.json` (巡回)、
+`dances.json` (ダンス一覧、`dances_sample.json` 参照)、`prompt.txt`
+(システムプロンプト、`{name}` 置換可、`prompt_sample.txt` 参照)、
+`notecard.txt` (取扱説明書)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
+ファイルが無い項目は汎用の既定動作になります。
+
+旧配置 (実行ファイル直下にデータがある構成) から移行する場合、旧ログ
+`log/<firstname>_<lastname>/` があるBOTだけ、起動時に旧データを新しい
+フォルダへコピーします。元のデータは削除されません。

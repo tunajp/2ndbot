@@ -20,7 +20,7 @@ BACKUP_DIR="${BACKUP_DIR:-$HOME/tachikawa-backups}"
 KEEP="${KEEP:-14}"
 
 # ホワイトリスト: これ以外は取得しない（.settings.xml を含めないため）
-TARGETS="memory friends.json patrol.json log"
+TARGETS="bots memory friends.json patrol.json log"
 
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"

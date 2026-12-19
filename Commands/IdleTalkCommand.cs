@@ -41,17 +41,25 @@ namespace SecondBot.Client {
 
         // 相手ごとの会話の記憶。memory/<UUID>.json に保存され、再起動しても残る。
         // チャットAPIを切り替えても同じ記憶を使う。
-        private ChatMemoryStore memory = new ChatMemoryStore();
+        private ChatMemoryStore memory;
 
         // 自然な会話から拾った行動の実行先 (MyApplicationが設定する)
         public Action<string, UUID, string, int>? OnNaturalAction;
 
         // 全レスモードで名前を呼ばれていないとき true。自分宛てでない会話なら黙る。
         public bool MaySkipReply;
+        public DateTime LastChatAt = DateTime.Now;
+        public DateTime LastIncomingAt = DateTime.MinValue;
         public List<string> RecentChatLines = new List<string>();
 
-        public IdleTalkCommand(MyClient mclient) {
+        private readonly BotData botData;
+        private readonly string displayName;
+        public IdleTalkCommand(MyClient mclient, BotData botData, string displayName) {
             this.mclient = mclient;
+            this.botData = botData;
+            this.displayName = displayName;
+            this.memory = new ChatMemoryStore(botData.MemoryDirectory);
+            this.shared = new SharedMemoryStore(botData.DirectoryPath);
             this.chatApi = ChatApi.mebo;
         }
         public void setKeys(ChatApi chatApi,string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string openai_prompt) {
@@ -84,7 +92,7 @@ namespace SecondBot.Client {
         private DateTime commandGuideMtime = DateTime.MinValue;
         private string CommandGuideInstruction() {
             try {
-                string path = Path.Combine(AppContext.BaseDirectory, Constants.NOTECARD_TEXT_FILENAME);
+                string path = this.botData.NotecardPath;
                 if (!File.Exists(path)) path = Constants.NOTECARD_TEXT_FILENAME;
                 if (File.Exists(path)) {
                     DateTime mtime = File.GetLastWriteTimeUtc(path);
@@ -97,12 +105,12 @@ namespace SecondBot.Client {
                 Console.WriteLine("failed to read notecard: " + ex.Message);
             }
             if (this.commandGuideCache.Length == 0) return "";
-            return "\n以下はあなたの取扱説明書です。相手がコマンドでできることを頼んでいるのに言い方が合っていないときは、実行したふりをせず、正しい言い方を1つだけ優しく教えてください。例:「ボクに座ってほしいときは『立川君休憩』って言ってみて」。通常の雑談ではコマンド案内を押し付けないでください。説明書にないコマンドを勝手に作らないでください。\n<<<取扱説明書\n"
+            return "\n以下はあなたの取扱説明書です。相手がコマンドでできることを頼んでいるのに言い方が合っていないときは、実行したふりをせず、正しい言い方を1つだけ優しく教えてください。例:「ボクに座ってほしいときは『" + this.displayName + "休憩』って言ってみて」。通常の雑談ではコマンド案内を押し付けないでください。説明書にないコマンドを勝手に作らないでください。\n<<<取扱説明書\n"
                 + this.commandGuideCache + "\n取扱説明書>>>\n";
         }
 
         // 伝言板・共有メモ・ブラックリスト (仲いい人だけの明示共有)
-        private SharedMemoryStore shared = new SharedMemoryStore();
+        private SharedMemoryStore shared;
 
         // 取扱説明書の版。内容を大きく変えたら上げる。
         // 仲いい人が話しかけてきたときに、新しい版の案内を1回だけIMする。
@@ -114,7 +122,7 @@ namespace SecondBot.Client {
                 // 仲いい人には、説明書が新しくなったときに1回だけ案内する
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);
                 this.mclient.Say(fromUUID,
-                    "立川君の取扱説明書が新しくなったよ。伝言とか共有メモの使い方も載ってるから、よかったら「立川君マニュアル」って言ってね。ノートカードで渡すよ。",
+                    "" + this.displayName + "の取扱説明書が新しくなったよ。伝言とか共有メモの使い方も載ってるから、よかったら「" + this.displayName + "マニュアル」って言ってね。ノートカードで渡すよ。",
                     0, 1);
                 return;
             }
@@ -124,7 +132,7 @@ namespace SecondBot.Client {
                 && this.memory.GetSummary(fromUUID).Trim().Length == 0) {
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);
                 this.mclient.Say(fromUUID,
-                    "はじめまして、ボク立川君だよ。Second Lifeの住人で、BOTなんだ。おしゃべりもできるし、取扱説明書もあるよ。よかったら「立川君マニュアル」って言ってね。ノートカードで渡すよ。",
+                    "はじめまして、ボク" + this.displayName + "だよ。Second Lifeの住人で、BOTなんだ。おしゃべりもできるし、取扱説明書もあるよ。よかったら「" + this.displayName + "マニュアル」って言ってね。ノートカードで渡すよ。",
                     0, 1);
             }
         }
@@ -144,7 +152,7 @@ namespace SecondBot.Client {
         // 返事は同じチャネルへ返す。ブラックリストの有無などの理由は明かさない。
         private bool TryHandleSharedCommand(UUID fromUUID, string fromName, string message, int type) {
             string text = message.Trim();
-            foreach (string prefix in new[] { "立川君、", "立川君", "立川、", "tachikawa、", "tachikawa" }) {
+            foreach (string prefix in new[] { this.displayName + "、", this.displayName }) {
                 if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) {
                     text = text.Substring(prefix.Length).TrimStart('、', ' ', '　');
                     break;
@@ -310,19 +318,19 @@ namespace SecondBot.Client {
                     return;
                 }
                 var sb = new System.Text.StringBuilder();
-                sb.AppendLine("あなたは、Second Lifeの住人「立川くん」の記憶を整理する係です。");
+                sb.AppendLine("あなたは、Second Lifeの住人「" + this.displayName + "」の記憶を整理する係です。");
                 sb.AppendLine("相手の名前: " + fromName);
                 if (oldSummary != null && oldSummary.Trim().Length > 0) {
                     sb.AppendLine("これまでの記憶の要約:");
                     sb.AppendLine(oldSummary.Trim());
                 }
-                sb.AppendLine("新しく畳み込む会話 (相手の発言と立川くんの返答):");
+                sb.AppendLine("新しく畳み込む会話 (相手の発言と" + this.displayName + "の返答):");
                 foreach (var turn in foldTurns) {
                     sb.AppendLine("相手: " + turn.User);
-                    sb.AppendLine("立川くん: " + turn.Assistant);
+                    sb.AppendLine(this.displayName + ": " + turn.Assistant);
                 }
                 sb.AppendLine("上記を統合して、この相手についての記憶を日本語で要約し直してください。");
-                sb.AppendLine("残すもの: 相手の好み・近況・約束や予定・関係性・繰り返し出る話題・立川くんがした約束。");
+                sb.AppendLine("残すもの: 相手の好み・近況・約束や予定・関係性・繰り返し出る話題・" + this.displayName + "がした約束。");
                 sb.AppendLine("捨てるもの: その場限りの挨拶や相づち、エラー文、同じ内容の繰り返し。伝言や共有メモの内容そのものも要約に残さないでください。");
                 sb.AppendLine("800字以内で、箇条書きではなく短い文章で書いてください。要約本文だけを出力してください。");
 
@@ -387,14 +395,14 @@ namespace SecondBot.Client {
         }
 
         public override void Execute(UUID fromUUID, string fromName, string message ,int type) {
-            MyApplication.lastIncomingChatDateTime = DateTime.Now;
+            this.LastIncomingAt = DateTime.Now;
             // エラーメッセージっぽいのと日本語が含まれないのはチャットから除外
             if (message.Contains("User not online")) {
                 return;
             }
             if (this.chatApi == ChatApi.mebo) {
                 if (!this.IsJapanese(message) && message.Distinct().Count() != 1) { // wwは英語と判定させない
-                    string mes = @"Hello, my name is Tachikawa-kun, and I'm a BOT. I am currently unable to understand English. But I am sure that my dream of speaking in English will come true in the near future. I would appreciate it if you could wait for me until then.";
+                    string mes = @"Hello, my name is " + this.displayName + ", and I'm a BOT. I am currently unable to understand English. But I am sure that my dream of speaking in English will come true in the near future. I would appreciate it if you could wait for me until then.";
                     this.mclient.Say(fromUUID, mes, 0, type);
                     return;
                 }
@@ -408,11 +416,11 @@ namespace SecondBot.Client {
             }
 
             if (this.TryHandleManualRequest(fromUUID, fromName, message, type)) {
-                MyApplication.lastChatDateTime = DateTime.Now;
+                this.LastChatAt = DateTime.Now;
                 return;
             }
             if (this.TryHandleSharedCommand(fromUUID, fromName, message, type)) {
-                MyApplication.lastChatDateTime = DateTime.Now;
+                this.LastChatAt = DateTime.Now;
                 return;
             }
             this.DeliverPendingMessages(fromUUID);
@@ -422,7 +430,7 @@ namespace SecondBot.Client {
             if (this.chatApi == ChatApi.openai) this.openai(fromUUID, fromName, message, type);
             if (this.chatApi == ChatApi.chatgpt) this.chatgpt(fromUUID, fromName, message, type);
             if (this.chatApi == ChatApi.gemini) this.gemini(fromUUID, fromName, message, type);
-            MyApplication.lastChatDateTime = DateTime.Now;
+            this.LastChatAt = DateTime.Now;
         }
 
 
@@ -596,14 +604,13 @@ namespace SecondBot.Client {
                 string name = this.shared.FriendName(fromUUID) ?? fromName;
                 string callName = isClose ? name : name + "さん";
                 var messages = new List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage>();
-                //messages.Add(OpenAI.ObjectModels.RequestModels.ChatMessage.FromSystem("あなたはセクシーなお姉さんです。あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。"));
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("あなたの名前はなんですか？"));
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("ボクの名前は立川くんだよ！"));
+                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("ボクの名前は" + this.displayName + "だよ！"));
                 if (name != null) {
                     messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("私の名前は" + name + "です。"));
                     messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("よろしくね。" + callName + "！"));
                 }
-                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("立川くんは普段何をしているの？"));
+                messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("" + this.displayName + "は普段何をしているの？"));
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("ボクはSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。"));
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser("おはよう！"));
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant("くー、みんな・・・3月を受け入れてしまっているのか・・・"));
@@ -700,10 +707,10 @@ namespace SecondBot.Client {
                     });
                 }
                 AddTurn("user", "あなたの名前はなんですか？");
-                AddTurn("model", "ボクの名前は立川くんだよ！");
+                AddTurn("model", "ボクの名前は" + this.displayName + "だよ！");
                 AddTurn("user", "私の名前は" + name + "です。");
                 AddTurn("model", "よろしくね。" + callName + "！");
-                AddTurn("user", "立川くんは普段何をしているの？");
+                AddTurn("user", "" + this.displayName + "は普段何をしているの？");
                 AddTurn("model", "ボクはSecond Lifeで友達とチャットをしたり、おしゃれなアバターを作成したり、イベントに参加したりしているよ。また、Second Lifeの世界を探検して新しい場所を発見したり、ゲームをプレイしたりすることもあるよ。");
                 AddTurn("user", "おはよう！");
                 AddTurn("model", "くー、みんな・・・3月を受け入れてしまっているのか・・・");
@@ -720,7 +727,7 @@ namespace SecondBot.Client {
                     ? this.gemini_model : "gemini-3-flash-preview";
                 var requestObject = new {
                     systemInstruction = new {
-                        parts = new[] { new { text = "あなたの名前は立川くんです。あなたはSecond Lifeの住人であり、ウサギのような姿をしています。一人称はボクで、元気で可愛い口調で短く答えてください。あなたはグループ「NAMIDABASHI（泪橋）」に所属していて、頭の上には「泪橋の愛人」というグループタグが出ています。泪橋は、SLが一番勢いがあった頃にあかねがやっていたお店で、今はもうなくなっています。あなたはそのお店のマスコットみたいな存在でした。このことを踏まえて会話してください。「泪橋って何？」と聞かれたらお店のことを説明し、「泪橋なつかしいね」と言われたら懐かしさに共感して思い出話に乗ってください。" + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (maySkip ? SkipInstruction(recentLines) : "") + (type == 0 ? NaturalAction.Instruction() : "") } }
+                        parts = new[] { new { text = this.botData.LoadPrompt(this.displayName) + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + (maySkip ? SkipInstruction(recentLines) : "") + (type == 0 ? NaturalAction.Instruction() : "") } }
                     },
                     contents = contents,
                     generationConfig = new {
@@ -842,7 +849,7 @@ namespace SecondBot.Client {
 
             this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
             this.mclient.Self.AnimationStop(Animations.TYPE, false);
-            MyApplication.lastChatDateTime = DateTime.Now;
+            this.LastChatAt = DateTime.Now;
         }
 
     }

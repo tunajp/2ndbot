@@ -99,16 +99,8 @@ namespace SecondBot.Client {
             this.memoryDirectory = Path.Combine(baseDirectory, "memory");
         }
 
-        // friends.json が無いときの従来の組み込みリスト
-        private static List<FriendEntry> DefaultFriends() {
-            return new List<FriendEntry>() {
-                new FriendEntry() { Uuid = "bb5c796d-8bc5-4fdd-8a0b-849119570fc7", Name = "つなかん" },
-                new FriendEntry() { Uuid = "4b8ef6e1-d19e-429c-8734-c39d94499873", Name = "Mike" },
-                new FriendEntry() { Uuid = "329211d0-ed42-48ee-a850-f6ec16b9c146", Name = "あかね" },
-                new FriendEntry() { Uuid = "580e4586-f5da-4bbc-a24d-f971b0608a41", Name = "とら" },
-                new FriendEntry() { Uuid = "3af08b8d-1f61-4cf1-9391-bccabfa635ca", Name = "マルセリーヌ" },
-            };
-        }
+        // friends.json が無いときは空 (BOT固有の組み込みリストは持たない)
+        private static List<FriendEntry> DefaultFriends() => new List<FriendEntry>();
 
         private string FriendsPath => Path.Combine(this.baseDirectory, "friends.json");
         private string NotesPath => Path.Combine(this.memoryDirectory, "shared.json");

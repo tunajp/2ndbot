@@ -1,0 +1,212 @@
+{
+  "SPiCa": [
+    "LPB1 SPiCa (bento) v5.3",
+    "spica",
+    "240000"
+  ],
+  "私の時間": [
+    "LPB2 Watashi no Jikan (bento) v5.3",
+    "mytime",
+    "150000"
+  ],
+  "メランコリック": [
+    "LPB3 Melancholic (bento) v5.3",
+    "melan",
+    "250000"
+  ],
+  "だってだってだって": [
+    "LPB4 Datte Datte Datte (bento) v5.3",
+    "datte",
+    "250000"
+  ],
+  "PiNK CAT": [
+    "LPB5 Pink Cat (bento) v5.3m",
+    "pinkcat",
+    "270000"
+  ],
+  "好き！雪！本気マジック": [
+    "LPB6 Suki Yuki Honki Masic (bento) v5.3",
+    "sukiyuki",
+    "220000"
+  ],
+  "ドーナツホール": [
+    "LPB7 Donut Hole (bento) v5.3c",
+    "donut",
+    "230000"
+  ],
+  "Wavefile Full": [
+    "LPB8 Wavefile Full (bento) v5.3",
+    "wave",
+    "270000"
+  ],
+  "金曜日のおはよう": [
+    "LPB9 Kinyou No Ohayo (bento) v5.3",
+    "kinyou",
+    "270000"
+  ],
+  "Melody Line": [
+    "LPB10 Melody Line (bento) v5.3",
+    "melody",
+    "230000"
+  ],
+  "ハジメテノオト": [
+    "LPB11 Hajimete no Oto (bento) v0.6b",
+    "hajimete",
+    "200000"
+  ],
+  "シューティングスター": [
+    "LPB12 Shooting Star (bento) v1.2",
+    "shooting",
+    "240000"
+  ],
+  "リトライ ランデヴー": [
+    "LPB13 Retry Rendezvous (bento) v5.6",
+    "retry",
+    "240000"
+  ],
+  "リトルパレード": [
+    "LPB14 Little Parade (bento) v5.6",
+    "little",
+    "150000"
+  ],
+  "君がそばにいるように": [
+    "LPB15 Kimiga Sobani (bento) v5.6",
+    "kimiga",
+    "270000"
+  ],
+  "drop pop candy": [
+    "LPB17 Drop Pop Candy (bento) v5.6",
+    "drop",
+    "240000"
+  ],
+  "うそつき": [
+    "LPB18 Usotsuki (bento) v5.7",
+    "uso",
+    "228000"
+  ],
+  "ピチカートドロップス": [
+    "LPB19 Pizzicato Drops (bento) v5.7",
+    "pizz",
+    "240000"
+  ],
+  "ヘイセイカタクリズム": [
+    "LPB20 Heisei Cataclysm (bento) v5.7",
+    "heisei",
+    "210000"
+  ],
+  "未来景イノセンス": [
+    "LPB21 Miraikei Innocence (bento) v5.7",
+    "mirai",
+    "288000"
+  ],
+  "ストロボナイツ": [
+    "LPB22 Storobo Nights (bento) v5.7b",
+    "storobo",
+    "192000"
+  ],
+  "春に一番近い街": [
+    "LPB23 Haruni Ichiban Chikai Machi (bento) v5.7",
+    "haru",
+    "300000"
+  ],
+  "サイバーサンダーサイダー": [
+    "LPB24 Cyber Thunder Thunder (bento) v5.7b",
+    "cyber",
+    "210000"
+  ],
+  "モザイクロール": [
+    "LPB25 Mosaic Roll (bento) v5.7b",
+    "mosaic",
+    "210000"
+  ],
+  "ハーゲンダッツ以下の殺風景": [
+    "LPB26 Haagen-Dazs Ika no Sappuukei (bento) v5.7a",
+    "haa",
+    "252000"
+  ],
+  "Dear": [
+    "LPB27 Dear (bento) v5.7b",
+    "dear",
+    "288000"
+  ],
+  "Hand in Hand": [
+    "LPB28 Hand in Hand (bento) v5.7b",
+    "hand",
+    "330000"
+  ],
+  "言葉のいらない約束": [
+    "LPB29 Kotoba no iranai Yakusoku (bento) v5.7b",
+    "kotoba",
+    "258000"
+  ],
+  "Last Night Good Night": [
+    "LPB30 Last Night Good Night (bento) v1.7",
+    "last",
+    "402000"
+  ],
+  "ヤキモチの答え": [
+    "LPB31 Yakimochi no Kotae (bento) v1.7",
+    "yaki",
+    "228000"
+  ],
+  "DAYBREAK FRONTLINE": [
+    "LPB32 Daybreak Frontline_Left  (bento) v1.7",
+    "day",
+    "240000"
+  ],
+  "ろりこんでよかった～": [
+    "LPB33 Lolicon de Yokatta~ Full (bento) v1.7",
+    "loli",
+    "228000"
+  ],
+  "ねこみみスイッチ": [
+    "LPB34 Nekomimi Switch (bento) v1.7",
+    "neko",
+    "252000"
+  ],
+  "Jenga": [
+    "LPB35 Jenga (bento) v1.7",
+    "jenga",
+    "312000"
+  ],
+  "月見夜ラビット": [
+    "LPB36 Tsukimiyo Rabbit v1.7",
+    "rabbit",
+    "258000"
+  ],
+  "唯我独尊ONLY ONE": [
+    "LPB37 Yuigadokuson (bento) v1.7",
+    "yuiga",
+    "240000"
+  ],
+  "告白ライバル宣言": [
+    "LPB38 Kokuhaku Rival Sengen (bento) v1.7",
+    "koku",
+    "252000"
+  ],
+  "きょうもハレバレ": [
+    "LPB39 Kyomo Harebare Left (bento) v1.7",
+    "hare",
+    "240000"
+  ],
+  "Angel Rhythm": [
+    "LPB40 Angel Rhythm (bento) v1.7",
+    "angel",
+    "216000"
+  ],
+  "いーあるふぁんくらぶ": [
+    "LPB42 Li Aru Fanclub Left (bento) v1.7",
+    "fan",
+    "270000"
+  ],
+  "極楽浄土": [
+    "LPB43 Gokuraku Jodo (bento) v1.7",
+    "goku",
+    "228000"
+  ],
+  "恋愛デコレート": [
+    "LPB69 Ren ai Decorate (bento) v2.0",
+    "deco",
+    "330000"
+  ]
+}

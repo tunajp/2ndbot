@@ -69,8 +69,8 @@ namespace SecondBot.Client {
         private DateTime lastCheck = DateTime.MinValue;
         private DateTime lastWatchdogReturn = DateTime.MinValue; // 見守り帰還のクールダウン
 
-        public Patrol() {
-            this.configPath = Path.Combine(AppContext.BaseDirectory, "patrol.json");
+        public Patrol(string? configPath = null) {
+            this.configPath = configPath ?? Path.Combine(AppContext.BaseDirectory, "patrol.json");
         }
 
         public bool Paused => this.paused;

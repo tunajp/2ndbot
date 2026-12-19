@@ -17,7 +17,8 @@ namespace SecondBot.Client {
             public string LastDisconnectUtc { get; set; } = "";
         }
 
-        static string FilePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "log", "stats.json");
+        public static string? StatsPath;
+        static string FilePath => StatsPath ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "log", "stats.json");
 
         public static void RecordLogin() => Update(s => {
             s.LoginCount++;
