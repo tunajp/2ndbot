@@ -1,4 +1,4 @@
-# 2ndbot（立川君）
+# 2ndbot
 
 Second Life の住人として暮らす BOT です。[LibreMetaverse](https://github.com/cinderblocks/libremetaverse) を使い、LLM（既定は Gemini）で周囲の人と会話します。
 
@@ -24,7 +24,7 @@ Second Life の住人として暮らす BOT です。[LibreMetaverse](https://gi
 ```bash
 git clone https://github.com/tunajp/2ndbot.git
 cd 2ndbot
-cp .settings_sample.xml .settings.xml
+cp settings_sample.xml .settings.xml
 # .settings.xml を編集してアカウントとAPIキーを設定する（下記）
 dotnet run
 ```
@@ -38,13 +38,21 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 
 注意: 単一ファイル発行（PublishSingleFile）は IronPython の参照解決で失敗するため使えません。フォルダ発行にしてください。
 
+## まず動かす（最小構成）
+
+1. Second Life のBOT用アカウントを用意します（普段のアカウントとは別がおすすめです）。
+2. `settings_sample.xml` を `.settings.xml` にコピーし、firstname / lastname / password / nickname / owner を書き換えます。
+3. 会話には Gemini API キーがあると簡単です（Google AI Studio で無料発行）。`.settings.xml` の `<gemini_apikey>` に入れます。無くても起動はしますが、雑談の返事はできません。
+4. `dotnet run` で起動し、コンソールに `Login success` と出れば成功です。SL内でBOTに話しかけてみてください。
+5. 巡回・友達リスト・ダンス等は任意です。後からBOTフォルダ（`bots/<firstname>_<lastname>/`）へファイルを足せます。
+
 ## 設定
 
-設定ファイルはすべて実行ファイルと同じ場所に置きます。認証情報を含むファイルは権限 600 にし、Git へ入れないでください（`.gitignore` 済みです）。
+`.settings.xml` は実行ファイルと同じ場所に置きます。BOTごとのファイル（friends.json 等）はBOTフォルダに置きます（後述）。認証情報を含むファイルは権限 600 にし、Git へ入れないでください（`.gitignore` 済みです）。
 
 ### .settings.xml（必須）
 
-`.settings_sample.xml` をコピーして編集します。主な項目:
+`settings_sample.xml` をコピーして編集します。主な項目:
 
 | 項目 | 説明 |
 | --- | --- |
@@ -54,18 +62,20 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 | `home` | 帰宅先 `Sim名/X/Y/Z` |
 | `bed` | 「休憩」で座るオブジェクトの UUID |
 | `gemini_apikey` | 設定すると起動時から Gemini で会話します |
-| `gemini_model` | Gemini のモデル名（既定 `gemini-3-flash-preview`） |
+| `gemini_model` | Gemini のモデル名（既定 `gemini-flash-lite-latest`。無料枠の広い軽量モデルです） |
 | `mebo_apikey` / `mebo_agent_id` | mebo を使う場合 |
 | `openai_apikey` | OpenAI / ChatGPT を使う場合 |
-| `active_group` | ログイン時に自動でアクティブにするグループ名（未指定なら NAMIDABASHI、空か `none` で無効） |
+| `active_group` | ログイン時に自動でアクティブにするグループ名（未指定・空・`none` なら設定しません） |
 | `owner` | オーナーの名前（終了・巡回停止などの強い操作はオーナーのみ） |
 | `script` | IronPython スクリプト（既定 `scripts/default.py`） |
+| `data_dir` | BOTデータフォルダ（既定 `bots/<firstname>_<lastname>/`） |
+| `first_person` | 一人称（既定「ボク」） |
 
 会話 API は「立川君チャットAPI gemini」のようにチャットで切り替えられます（mebo / openai / chatgpt / gemini）。
 
 ### friends.json（仲いい人リスト）
 
-`friends_sample.json` を参考に作成します。ファイルが無い場合は組み込みリストを使います。編集は再起動なしで反映されます（壊れた JSON では前の設定を保持します）。
+`friends_sample.json` を参考に作成します。ファイルが無い場合は空リストです（伝言等は使えません）。編集は再起動なしで反映されます（壊れた JSON では前の設定を保持します）。
 
 仲いい人だけが伝言・共有メモ・ブラックリストを使えます。リスト外の人には共有情報が一切渡りません。仲いい人には「さん」付けせず呼び捨てで話します。
 
@@ -102,7 +112,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 
 ## 会話と行動
 
-- 相手ごとの会話は `memory/<UUID>.json` に保存されます。24 往復を超えると古い分は Gemini で要約して畳み込み、直近 10 往復を残します。「関係を解消」でその相手の記憶は消えます
+- 相手ごとの会話は `bots/<firstname>_<lastname>/memory/<UUID>.json` に保存されます。24 往復を超えると古い分は Gemini で要約して畳み込み、直近 10 往復を残します。「関係を解消」でその相手の記憶は消えます
 - 自然な会話からの行動: 公開チャットで誘われると、自分の意思で行動を選ぶことがあります（ダンスパッドに座る／一人で踊る／うろうろ／立つ／止まる／休む）。毎回即座に応じるわけではありません。IM では行動しません。テレポート・終了などの強い操作は自然文では実行されません
 - 定型コマンド（「立川君マニュアル」で説明書ノートカードを配布）: うろうろ、踊る、休憩、立って、止まって、おいで、テレポ、帰って、グループ、チャットAPI、ランダム発言 ON/OFF、巡回止めて／再開、終了（オーナーのみ）など
 - あやふやな頼み方をされたら、実行したふりをせず正しい言い方を 1 つだけ優しく教えます
@@ -113,14 +123,14 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 - 共有メモ: 「みんなに教えておいて：本文」で登録。「共有メモを消して」で自分の分を消せます
 - ブラックリスト: 「○○をブラックリストに入れて／から外して」「ブラックリスト見せて」。自分の伝言と共有メモは、自分のブラックリストの人にも、相手のブラックリストに自分が入っている場合にも届きません
 
-保存先: `memory/shared.json`（共有メモ）/ `memory/messages.json`（伝言）/ `memory/blacklists.json`。運用者が外から直接編集して書き足すこともできます（共有メモは `AuthorUuid` を空文字にすると仲いい人全員に見える運用者メモになります）。個人の会話記憶は共有されません。
+保存先: BOTフォルダ内の `memory/shared.json`（共有メモ）/ `memory/messages.json`（伝言）/ `memory/blacklists.json`。運用者が外から直接編集して書き足すこともできます（共有メモは `AuthorUuid` を空文字にすると仲いい人全員に見える運用者メモになります）。個人の会話記憶は共有されません。
 
 ## ログと状態ファイル
 
-`log/` の下に記録されます（デプロイ・バックアップの引き継ぎ対象）:
+BOTフォルダ内の `log/` の下に記録されます（デプロイ・バックアップの引き継ぎ対象）:
 
-- `log/tuna_Tachikawa/chat.txt`: 周囲チャット（時刻は UTC）
-- `log/tuna_Tachikawa/<相手>.txt`: IM の受信分（返信はジャーナル／コンソールに出ます）
+- `log/<firstname>_<lastname>/chat.txt`: 周囲チャット（時刻は UTC）
+- `log/<firstname>_<lastname>/<相手>.txt`: IM の受信分（返信はジャーナル／コンソールに出ます）
 - `log/stats.json`: ログイン・切断の回数と最終時刻
 - `log/memory.json`: メモリ使用量の記録（500MB 超や急増で警告を出します）
 - `log/disk.json`: ディスク使用量の記録（1時間ごとに総容量・空き容量と `log/`・`memory/` のサイズを記録し、空きが10%未満または1GB未満で警告を出します）
@@ -147,11 +157,11 @@ WantedBy=multi-user.target
 
 意図しない切断やログイン失敗では異常終了するので systemd が再起動します。「立川君終了」のときだけ正常終了します。ログイン失敗が短時間に繰り返される場合は再起動ループを止めます。
 
-デプロイでフォルダを入れ替える場合は、`.settings.xml`・`log/`・`memory/`・`friends.json`・`patrol.json` を引き継いでください。
+デプロイでフォルダを入れ替える場合は、`.settings.xml` と `bots/` フォルダを引き継いでください。
 
 ## バックアップ
 
-会話記憶（`memory/`）・`friends.json`・`patrol.json`・`log/` は実行先にしかないため、運用者側から定期的に取得します。`.settings.xml`（認証情報）は含めません（ホワイトリスト方式）。
+BOTフォルダ（`bots/`）は実行先にしかないため、運用者側から定期的に取得します。`.settings.xml`（認証情報）は含めません（ホワイトリスト方式）。
 
 ```bash
 BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
