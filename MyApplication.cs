@@ -32,6 +32,7 @@ namespace SecondBot.Client {
         private Patrol patrol = new Patrol();
         private BuildObject buildObject;
         private MemoryWatch memoryWatch = new MemoryWatch();
+        private DiskWatch diskWatch = new DiskWatch();
         private bool dancing;
         private DateTime lastLoiterDateTime;
         private Vector3 loiterStartRegionPos;
@@ -1417,6 +1418,17 @@ namespace SecondBot.Client {
                 }
             } catch (Exception ex) {
                 Console.WriteLine("memory watch: " + ex.Message);
+            }
+            try {
+                // 内部で1時間間隔に間引かれる（起動直後に1回測る）。
+                // 警告はジャーナルとログファイルの両方に残す。
+                string? diskWarning = this.diskWatch.Check(DateTime.UtcNow);
+                if (diskWarning != null) {
+                    Console.WriteLine("disk warning: " + diskWarning);
+                    this.logger.Warn("disk: " + diskWarning);
+                }
+            } catch (Exception ex) {
+                Console.WriteLine("disk watch: " + ex.Message);
             }
             this.follow();
             try {
