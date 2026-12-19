@@ -38,6 +38,7 @@ namespace SecondBot.Client {
 
         private string? gemini_apikey;
         private string? gemini_model;
+        private GeminiClient? geminiClient;
 
         // 相手ごとの会話の記憶。memory/<UUID>.json に保存され、再起動しても残る。
         // チャットAPIを切り替えても同じ記憶を使う。
@@ -71,6 +72,7 @@ namespace SecondBot.Client {
             this.openai_apikey = openai_apikey;
             this.gemini_apikey = gemini_apikey;
             this.gemini_model = gemini_model;
+            this.geminiClient = new GeminiClient(gemini_apikey, gemini_model);
             this.openai_prompt = openai_prompt;
         }
 
@@ -336,8 +338,6 @@ namespace SecondBot.Client {
                 sb.AppendLine("捨てるもの: その場限りの挨拶や相づち、エラー文、同じ内容の繰り返し。伝言や共有メモの内容そのものも要約に残さないでください。");
                 sb.AppendLine("800字以内で、箇条書きではなく短い文章で書いてください。要約本文だけを出力してください。");
 
-                string model = (this.gemini_model != null && this.gemini_model.Length > 0)
-                    ? this.gemini_model : "gemini-flash-lite-latest";
                 var requestObject = new {
                     contents = new[] {
                         new {
@@ -350,26 +350,8 @@ namespace SecondBot.Client {
                     }
                 };
                 string json = System.Text.Json.JsonSerializer.Serialize(requestObject);
-                using (var client = new HttpClient()) {
-                    var URL = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
-                    var request = new HttpRequestMessage(HttpMethod.Post, URL);
-                    request.Headers.Add("x-goog-api-key", this.gemini_apikey);
-                    request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-                    var response = await client.SendAsync(request);
-                    string responseText = await response.Content.ReadAsStringAsync();
-                    if ((int)response.StatusCode == 429 && model != "gemini-flash-lite-latest") {
-                        // 無料枠の上限に当たったら軽いモデルで一度だけ試す
-                        Console.WriteLine("Gemini 429 on " + model + ", retrying with gemini-flash-lite-latest");
-                        var retry = new HttpRequestMessage(HttpMethod.Post,
-                            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent");
-                        retry.Headers.Add("x-goog-api-key", this.gemini_apikey);
-                        retry.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-                        response = await client.SendAsync(retry);
-                        responseText = await response.Content.ReadAsStringAsync();
-                    }
-                    if (!response.IsSuccessStatusCode) {
-                        throw new Exception("Gemini API error " + (int)response.StatusCode + ": " + responseText);
-                    }
+                {
+                    string responseText = await this.geminiClient!.GenerateContentAsync(json);
                     string summary = "";
                     using (var document = System.Text.Json.JsonDocument.Parse(responseText)) {
                         var candidates = document.RootElement.GetProperty("candidates");
@@ -734,8 +716,6 @@ namespace SecondBot.Client {
                 }
                 AddTurn("user", message);
 
-                string model = (this.gemini_model != null && this.gemini_model.Length > 0)
-                    ? this.gemini_model : "gemini-flash-lite-latest";
                 var requestObject = new {
                     systemInstruction = new {
                         parts = new[] { new { text = this.botData.LoadPrompt(this.displayName, this.firstPerson) + (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。") + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0) + this.CommandGuideInstruction() + TimeInstruction() + (maySkip ? SkipInstruction(recentLines) : "") + (type == 0 ? NaturalAction.Instruction() : "") } }
@@ -746,27 +726,8 @@ namespace SecondBot.Client {
                     }
                 };
                 string json = System.Text.Json.JsonSerializer.Serialize(requestObject);
-
-                using (var client = new HttpClient()) {
-                    var URL = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
-                    var request = new HttpRequestMessage(HttpMethod.Post, URL);
-                    request.Headers.Add("x-goog-api-key", this.gemini_apikey);
-                    request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-                    var response = await client.SendAsync(request);
-                    string responseText = await response.Content.ReadAsStringAsync();
-                    if ((int)response.StatusCode == 429 && model != "gemini-flash-lite-latest") {
-                        // 無料枠の上限に当たったら軽いモデルで一度だけ試す
-                        Console.WriteLine("Gemini 429 on " + model + ", retrying with gemini-flash-lite-latest");
-                        var retry = new HttpRequestMessage(HttpMethod.Post,
-                            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent");
-                        retry.Headers.Add("x-goog-api-key", this.gemini_apikey);
-                        retry.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-                        response = await client.SendAsync(retry);
-                        responseText = await response.Content.ReadAsStringAsync();
-                    }
-                    if (!response.IsSuccessStatusCode) {
-                        throw new Exception("Gemini API error " + (int)response.StatusCode + ": " + responseText);
-                    }
+                {
+                    string responseText = await this.geminiClient!.GenerateContentAsync(json);
                     using (var document = System.Text.Json.JsonDocument.Parse(responseText)) {
                         string answer = "";
                         var candidates = document.RootElement.GetProperty("candidates");
