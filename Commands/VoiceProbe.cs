@@ -25,7 +25,7 @@ namespace _2ndbot.Commands {
                 // ログイン直後はリージョン情報が揃っていないことがあるので少し待つ。
                 await Task.Delay(15000);
                 try {
-                    voice = new VoiceManager(client);
+                    voice = new VoiceManager(client, new ConsoleVoiceLogger());
                     voice.PeerJoined += _ => LogPeers("peer joined");
                     voice.PeerLeft += _ => LogPeers("peer left");
                     voice.PeerAudioUpdated += (_, state) => {
@@ -77,5 +77,15 @@ namespace _2ndbot.Commands {
                 // ログのためだけなので失敗しても何もしない。
             }
         }
+    }
+
+    // ライブラリ内部のログをそのまま出す（診断用）。
+    public class ConsoleVoiceLogger : IVoiceLogger {
+        public void Log(string message, Microsoft.Extensions.Logging.LogLevel level, GridClient client)
+            => Console.WriteLine("voice-lib [" + level + "] " + message);
+        public void Info(string message, GridClient client) => Log(message, Microsoft.Extensions.Logging.LogLevel.Information, client);
+        public void Warn(string message, GridClient client) => Log(message, Microsoft.Extensions.Logging.LogLevel.Warning, client);
+        public void Debug(string message, GridClient client) => Log(message, Microsoft.Extensions.Logging.LogLevel.Debug, client);
+        public void Error(string message, GridClient client) => Log(message, Microsoft.Extensions.Logging.LogLevel.Error, client);
     }
 }
