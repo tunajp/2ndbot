@@ -20,6 +20,9 @@ namespace SecondBot.Client {
     }
     public class MyApplication {
         MyClient mclient;
+        private BotData botData;
+        private string firstname;
+        private string firstPerson = "ボク";
         LoginParams ClientLogin;
 
         List<UUID> currentAnims;
@@ -29,19 +32,19 @@ namespace SecondBot.Client {
         private bool randomChat;
 
         private bool loiter;
-        private Patrol patrol = new Patrol();
+        private Patrol patrol;
         private BuildObject buildObject;
-        private MemoryWatch memoryWatch = new MemoryWatch();
-        private DiskWatch diskWatch = new DiskWatch();
+        private MemoryWatch memoryWatch;
+        private DiskWatch diskWatch;
         private bool dancing;
         private DateTime lastLoiterDateTime;
         private Vector3 loiterStartRegionPos;
         // うろうろ引っかかり検知: 前回の移動目標と移動開始位置
         private Vector3? loiterTargetPos = null;
         private Vector3 loiterMoveStartPos;
-        static public DateTime lastChatDateTime;
+        public DateTime lastChatDateTime;
         // 相手から話しかけられた最後の時刻 (自分のランダム発言では更新しない)。巡回・うろうろの会話中判定用。
-        static public DateTime lastIncomingChatDateTime = DateTime.MinValue;
+        public DateTime lastIncomingChatDateTime = DateTime.MinValue;
         private List<Primitive>? MovementTargetPrims;
         // 自律行動: 次に行動を選び直す時刻と今の行動
         private DateTime nextBehaviorAt = DateTime.MinValue;
@@ -105,11 +108,23 @@ namespace SecondBot.Client {
         private Microsoft.Scripting.Hosting.ScriptEngine scriptEngine;
         private Microsoft.Scripting.Hosting.ScriptScope scriptScope;
 
-        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string? active_group, string owner) {
+        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? mebo_apikey, string? mebo_agent_id, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null) {
 
             AssemblyLoadContext.Default.Unloading += MethodInvokedOnSigTerm;
 
-            this.logger = new Logger(firstname + "_" + lastname);
+            this.firstname = firstname;
+            if (!string.IsNullOrWhiteSpace(first_person)) this.firstPerson = first_person;
+            this.botData = new BotData(firstname, lastname, data_dir);
+            this.patrol = new Patrol(this.botData.PatrolPath);
+            this.memoryWatch = new MemoryWatch(
+                System.IO.Path.Combine(this.botData.LogDirectory, "memory.json"),
+                () => { using var pr = System.Diagnostics.Process.GetCurrentProcess(); return pr.WorkingSet64; },
+                () => GC.GetTotalMemory(false));
+            this.diskWatch = new DiskWatch(
+                System.IO.Path.Combine(this.botData.LogDirectory, "disk.json"),
+                this.botData.DirectoryPath, null);
+            ConnectionStats.StatsPath = System.IO.Path.Combine(this.botData.LogDirectory, "stats.json");
+            this.logger = new Logger(firstname + "_" + lastname, this.botData.LogDirectory);
 
             this.chatMode = ChatMode.All; // 既定は全レスモード (指名モードへは「立川君チャットモード指名」で切替)
             // gemini_apikeyが設定されていたら最初からGeminiで会話する
@@ -120,7 +135,7 @@ namespace SecondBot.Client {
             this.loiter = false;
             this.dancing = false;
             this.lastLoiterDateTime = DateTime.Now;
-            MyApplication.lastChatDateTime = DateTime.Now;
+            this.lastChatDateTime = DateTime.Now;
 
             this.nicknames = nicknames;
             this.home = home;
@@ -176,149 +191,9 @@ namespace SecondBot.Client {
             commandDic.Add("shootCommand", new List<string>(){"shoot"});
             commandDic.Add("imageCommand", new List<string>(){"画像ください", "画像をください"});
             commandDic.Add("debugCommand", new List<string>(){"デバッグ", "debug"});
+            commandDic.Add("versionCommand", new List<string>(){"バージョン", "version"});
 
-            // https://maps.secondlife.com/secondlife/Primary/151/69/22
-            danceDic.Add("SPiCa", new List<string>(){"LPB1 SPiCa (bento) v5.3", "spica", "240000"});
-            danceDic.Add("私の時間", new List<string>(){"LPB2 Watashi no Jikan (bento) v5.3", "mytime", "150000"});
-            danceDic.Add("メランコリック", new List<string>(){"LPB3 Melancholic (bento) v5.3", "melan", "250000"});
-            danceDic.Add("だってだってだって", new List<string>(){"LPB4 Datte Datte Datte (bento) v5.3", "datte", "250000"});
-            danceDic.Add("PiNK CAT", new List<string>(){"LPB5 Pink Cat (bento) v5.3m", "pinkcat", "270000"});
-            danceDic.Add("好き！雪！本気マジック", new List<string>(){"LPB6 Suki Yuki Honki Masic (bento) v5.3", "sukiyuki", "220000"});
-            danceDic.Add("ドーナツホール", new List<string>(){"LPB7 Donut Hole (bento) v5.3c", "donut", "230000"});
-            danceDic.Add("Wavefile Full", new List<string>(){"LPB8 Wavefile Full (bento) v5.3", "wave", "270000"});
-            danceDic.Add("金曜日のおはよう", new List<string>(){"LPB9 Kinyou No Ohayo (bento) v5.3", "kinyou", "270000"});
-            danceDic.Add("Melody Line", new List<string>(){"LPB10 Melody Line (bento) v5.3", "melody", "230000"});
-            danceDic.Add("ハジメテノオト", new List<string>(){"LPB11 Hajimete no Oto (bento) v0.6b", "hajimete", "200000"});
-            danceDic.Add("シューティングスター", new List<string>(){"LPB12 Shooting Star (bento) v1.2", "shooting", "240000"});
-            danceDic.Add("リトライ ランデヴー", new List<string>(){"LPB13 Retry Rendezvous (bento) v5.6", "retry", "240000"});
-            danceDic.Add("リトルパレード", new List<string>(){"LPB14 Little Parade (bento) v5.6", "little", "150000"});
-            danceDic.Add("君がそばにいるように", new List<string>(){"LPB15 Kimiga Sobani (bento) v5.6", "kimiga", "270000"});
-            //danceDic.Add("", new List<string>(){"LPB16 Platinam (bento) v5.6", "platina", ""});
-            danceDic.Add("drop pop candy", new List<string>(){"LPB17 Drop Pop Candy (bento) v5.6", "drop", "240000"});
-            danceDic.Add("うそつき", new List<string>(){"LPB18 Usotsuki (bento) v5.7", "uso", "228000"});
-            danceDic.Add("ピチカートドロップス", new List<string>(){"LPB19 Pizzicato Drops (bento) v5.7", "pizz", "240000"});
-            danceDic.Add("ヘイセイカタクリズム", new List<string>(){"LPB20 Heisei Cataclysm (bento) v5.7", "heisei", "210000"});
-            danceDic.Add("未来景イノセンス", new List<string>(){"LPB21 Miraikei Innocence (bento) v5.7", "mirai", "288000"});
-            danceDic.Add("ストロボナイツ", new List<string>(){"LPB22 Storobo Nights (bento) v5.7b", "storobo", "192000"});
-            danceDic.Add("春に一番近い街", new List<string>(){"LPB23 Haruni Ichiban Chikai Machi (bento) v5.7", "haru", "300000"});
-            danceDic.Add("サイバーサンダーサイダー", new List<string>(){"LPB24 Cyber Thunder Thunder (bento) v5.7b", "cyber", "210000"});
-            danceDic.Add("モザイクロール", new List<string>(){"LPB25 Mosaic Roll (bento) v5.7b", "mosaic", "210000"});
-            danceDic.Add("ハーゲンダッツ以下の殺風景", new List<string>(){"LPB26 Haagen-Dazs Ika no Sappuukei (bento) v5.7a", "haa", "252000"});
-            danceDic.Add("Dear", new List<string>(){"LPB27 Dear (bento) v5.7b", "dear", "288000"});
-            danceDic.Add("Hand in Hand", new List<string>(){"LPB28 Hand in Hand (bento) v5.7b", "hand", "330000"});
-            danceDic.Add("言葉のいらない約束", new List<string>(){"LPB29 Kotoba no iranai Yakusoku (bento) v5.7b", "kotoba", "258000"});
-            danceDic.Add("Last Night Good Night", new List<string>(){"LPB30 Last Night Good Night (bento) v1.7", "last", "402000"});
-            danceDic.Add("ヤキモチの答え", new List<string>(){"LPB31 Yakimochi no Kotae (bento) v1.7", "yaki", "228000"});
-            danceDic.Add("DAYBREAK FRONTLINE", new List<string>(){"LPB32 Daybreak Frontline_Left  (bento) v1.7", "day", "240000"}); //LPB32 Daybreak Frontline_Right  (bento) v1.7
-            danceDic.Add("ろりこんでよかった～", new List<string>(){"LPB33 Lolicon de Yokatta~ Full (bento) v1.7", "loli", "228000"});
-            danceDic.Add("ねこみみスイッチ", new List<string>(){"LPB34 Nekomimi Switch (bento) v1.7", "neko", "252000"});
-            danceDic.Add("Jenga", new List<string>(){"LPB35 Jenga (bento) v1.7", "jenga", "312000"});
-            danceDic.Add("月見夜ラビット", new List<string>(){"LPB36 Tsukimiyo Rabbit v1.7", "rabbit", "258000"});
-            danceDic.Add("唯我独尊ONLY ONE", new List<string>(){"LPB37 Yuigadokuson (bento) v1.7", "yuiga", "240000"});
-            danceDic.Add("告白ライバル宣言", new List<string>(){"LPB38 Kokuhaku Rival Sengen (bento) v1.7", "koku", "252000"});
-            danceDic.Add("きょうもハレバレ", new List<string>(){"LPB39 Kyomo Harebare Left (bento) v1.7", "hare", "240000"}); // LPB39 Kyomo Harebare Right (bento) v1.7
-            danceDic.Add("Angel Rhythm", new List<string>(){"LPB40 Angel Rhythm (bento) v1.7", "angel", "216000"});
-            //danceDic.Add("", new List<string>(){"LPB41 PositiveThinking (bento) v1.7", "", ""});
-            danceDic.Add("いーあるふぁんくらぶ", new List<string>(){"LPB42 Li Aru Fanclub Left (bento) v1.7", "fan", "270000"}); // LPB42 Li Aru Fanclub Right (bento) v1.7
-            danceDic.Add("極楽浄土", new List<string>(){"LPB43 Gokuraku Jodo (bento) v1.7", "goku", "228000"});
-            //danceDic.Add("Strawberry", new List<string>(){"LPB44 Strawberry (bento) v1.7", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB45 Sweet Magic (bento) v1.7", "", "228000"});
-            //danceDic.Add("", new List<string>(){"LPB46 1/6 (bento) v1.7", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB47 Lamb (bento) v1.7", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB48 Uchouten Vivace (bento) v1.7b", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB49 Relagic fish (bento) v1.7", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB50 Masked bitcH (bento) v1.7", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB51 UmiYuri Kaiteitan (bento) v1.7", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB52 Tajuu Mirai no Quartet (bento) v1.7", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB53 Scissorhands (bento) v1.7", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB54 Love Letter (bento) v1.7", "", ""});
-            //danceDic.Add("Classic", new List<string>(){"LPB55 Classic (bento) v2.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB56 Twinkle Days  -L (bento) v1.7", "", ""}); // LPB56 Twinkle Days  -R (bento) v1.7
-            //danceDic.Add("", new List<string>(){"LPB57 Uso to Nuigurumi -L (bento) v1.7", "", ""}); // LPB57 Uso to Nuigurumi -R (bento) v1.7
-            //danceDic.Add("", new List<string>(){"LPB58 Tsumi to Batsu (bento) v1.7", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB59 Junjou Fighter (bento) v2.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB60 Hi-Fi Raver (bento) v2.0", "", ""});
-            //danceDic.Add("トキヲ・ファンカ", new List<string>(){"LPB61 Tokio Funka (bento) v2.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB62 Owari e Mukau Hajimari no Uta (bento) v2.0", ""}, "");
-            //danceDic.Add("", new List<string>(){"LPB63 Fuwari Crayon (bento) v2.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB64 Syalala (bento) v2.0b", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB65 Dive to Blue (bento) -L v1.9", "", ""}); // LPB65 Dive to Blue (bento) -R v1.9
-            //danceDic.Add("", new List<string>(){"LPB66 Mabel (bento) v2.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB67 Sadistic Love (bento) v2.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB68 Anti-Gravity (bento) v2.0", "", ""});
-            danceDic.Add("恋愛デコレート", new List<string>(){"LPB69 Ren ai Decorate (bento) v2.0", "deco", "330000"});
-            //danceDic.Add("", new List<string>(){"LPB70 Wakusei Loop (bento) v2.0", "", ""});
-            //danceDic.Add("Mad Lovers", new List<string>(){"LPB71 Mad Lovers (bento) v2.0", "", ""}); // LPB71 Mad Lovers Chair ( Chair only )
-            //danceDic.Add("", new List<string>(){"LPB72 Taiyoukei Disco (bento) v2.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB73 Robo Kiss -L (bento) v2.0", "", ""}); // LPB73 Robo Kiss -R (bento) v2.0
-            //danceDic.Add("", new List<string>(){"LPB74 Shiroi Yukino Princess wa (bento) v2.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB75 Marine Bloomin' (bento) v1.9b", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB76 Musunde Hiraite Rasetsu to Mukuro (bento) v2.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB77 Gigantic O.T.N. (bento) v2.1", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB78 Koi no 2-4-11 (bento) v2.1", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB79 Twinkle World (bento) v2.1", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB80 Yume to Hazakura (bento) v2.1", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB81 Natsu ni Sarishi Kimi o Omof (bento) v2.1", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB82 Liar Dance -Center (bento) v2.1", "", ""}); // LPB82 Liar Dance -Right (bento) v2.1, LPB82 Liar Dance -Left (bento) v2.1
-            //danceDic.Add("", new List<string>(){"LPB83 DoReMiFa Rondo -L (bento) v2.1", "", ""}); // LPB83 DoReMiFa Rondo -R (bento) v2.1
-            //danceDic.Add("", new List<string>(){"LPB84 Girls (bento) v2.1", "", ""});
-            //danceDic.Add("紅一葉", new List<string>(){"LPB85 Akahitoha (bento) v2.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB86 Give me a break Stop now (bento) v2.2", "", ""});
-            //danceDic.Add("ポーカーフェイス", new List<string>(){"LPB87 Poker Face -R (bento) v2.2", "", ""}); // LPB87 Poker Face -L (bento) v2.2, LPB87 Poker Face -RR (bento) v2.2.LPB87 Poker Face -LL (bento) v2.2
-            //danceDic.Add("", new List<string>(){"LPB88 Killer Lady (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB89 Onegai Darling (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB90 Wave (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB91 Heart a la mode (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB92 Calc Piano (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB93 Happy Halloween (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB94 Hybrid (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB95 Koizora Yohou (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB96 Tougen Renka (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB97 Ojyama Mushi  (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB98 Get Up & Move!! (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB99 MiraiDokei AM4:30 (bento) v3.0", "", ""});
-            //danceDic.Add("ZIGG-ZAGG", new List<string>(){"LPB100 Zigg-Zagg (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB101 Shake It Off -L (bento) v3.0", "", ""}); // LPB101 Shake It Off -R (bento) v3.0
-            //danceDic.Add("", new List<string>(){"LPB102 Pusse Cafe (bento) v3.0", "", ""}); // LPB102 Pusse Cafe (bento) v3.0
-            //danceDic.Add("", new List<string>(){"LPB103 Love Letter (bento) v3.0", "", ""});
-            //danceDic.Add("視力検査", new List<string>(){"LPB104 Shiryoku Kensa (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB105 39 (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB106 Beat It (bento) v3.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB107 Asu no Yozora Shoukaihan (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB108 Jinsei Reset Button (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB109 Love Me If You Can - Left (bento) v3.0", "", ""}); // LPB109 Love Me If You Can - Right (bento) v3.0
-            //danceDic.Add("", new List<string>(){"LPB110 Madamamagoto (bento) v3.0", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB111 Suki Suki Zecchou Shou -Center (bento) v3.0", "", ""}); // LPB111 Suki Suki Zecchou Shou -Left (bento) v3.0, LPB111 Suki Suki Zecchou Shou -Right (bento) v3.0
-            //danceDic.Add("", new List<string>(){"LPB112 Happy Happy Birthday (bento) v3.0", "", ""});
-            //danceDic.Add("桃源恋歌", new List<string>(){"LPB113 Tougen Renka 3 -Center (bento) v5.0", "", ""}); // LPB113 Tougen Renka 3  -Right (bento) v5.0, LPB113 Tougen Renka 3 -Left (bento) v5.0
-            //danceDic.Add("", new List<string>(){"LPB114 Gift (bento) v5.5e", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB115 DeepBlueTown he Oideyo (bento) v5.5e", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB116 DeepBlueSong (bento) v5.5e", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB117 [A]ddiction (bento) v5.5e", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB118 Marine Dreamin' (bento) v5.5e", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB119 Glide -L (bento) v5.7b", "", ""}); // LPB119 Glide -R (bento) v5.7b
-            //danceDic.Add("", new List<string>(){"LPB120 Clap Hip Cherry (bento) v5.7a", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB121 Aimaisa Kaihi (bento) v7.2", "", ""});
-            //danceDic.Add("恋はきっと急上昇☆", new List<string>(){"LPB122 Koi wa Kitto Kyuujoushou (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB123 Love Cino (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB124 Tetrodotoxin Sizer Nigou  -L (bento) v7.2", "", ""}); // LPB124 Tetrodotoxin Sizer Nigou  -R (bento) v7.2
-            //danceDic.Add("", new List<string>(){"LPB125 Senbonzakura (bento) v7.2", "", ""}); // LPB125 Senbonzakura Fan (Fan only)
-            //danceDic.Add("", new List<string>(){"LPB126 Gravity=Reality (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB127 Kusari no Shoujo (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB128 Dramaturgy (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB129 The Cure [Short Dance]  (bento) v7.2", "", ""});
-            //danceDic.Add("脱獄", new List<string>(){"LPB130 Datsugoku (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB131 Round off the Square Earth (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB132 Let's try it (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB133 Orange  (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB134 Roki  (bento) v7.2", "", ""});
-            //danceDic.Add("シャルル", new List<string>(){"LPB135 Charles  (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB136 Sugar hate  (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB137 Kimi no kanojo  (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB138 Sea Breeze  (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB139 Meg meg fire endless night  (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB140 Bye-Bye  (bento) v7.2", "", ""});
-            //danceDic.Add("", new List<string>(){"LPB141 Love Mikujen'nu (bento) v7.2", "", ""});
+            this.danceDic = this.botData.LoadDances();
 
             this.mclient = new MyClient();
             // LLSDログインは新ライブラリで既定 (USE_LLSD_LOGIN廃止)
@@ -360,7 +235,7 @@ namespace SecondBot.Client {
             updateTimer.Elapsed += new System.Timers.ElapsedEventHandler(updateTimer_Elapsed);
             updateTimer.Start();
 
-            this.idletalkcommand = new IdleTalkCommand(this.mclient);
+            this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson);
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, type) => {
                 // 自然な会話から拾った行動。ホワイトリスト検証はNaturalAction側で済んでいる。
                 switch (action) {
@@ -414,10 +289,10 @@ namespace SecondBot.Client {
 
         // ログイン失敗の記録（無限ループ防止用）。アプリのフォルダに
         // 失敗時刻（UTC ticks）を1行ずつ残し、30分以内の回数を数える。
-        static string LoginFailureFile =>
-            System.IO.Path.Combine(AppContext.BaseDirectory, "login-failures.txt");
+        string LoginFailureFile =>
+            System.IO.Path.Combine(this.botData.DirectoryPath, "login-failures.txt");
 
-        static int RecordLoginFailure() {
+        int RecordLoginFailure() {
             try {
                 var now = DateTime.UtcNow;
                 var times = new List<DateTime>();
@@ -439,7 +314,7 @@ namespace SecondBot.Client {
             }
         }
 
-        static void ClearLoginFailures() {
+        void ClearLoginFailures() {
             try {
                 if (System.IO.File.Exists(LoginFailureFile)) {
                     System.IO.File.Delete(LoginFailureFile);
@@ -456,9 +331,9 @@ namespace SecondBot.Client {
                 ClearLoginFailures();
                 // 起動直後はグループ表示が文字化けしたままになるので、
                 // ログインしたら自動でアクティブグループを設定し直す。
-                // .settings.xml の active_group で指定でき、未指定ならNAMIDABASHI（泪橋）、
+                // .settings.xml の active_group で指定でき、未指定なら何もしない、
                 // 空か none なら何もしない。
-                string groupName = this.activeGroupName ?? "NAMIDABASHI";
+                string groupName = this.activeGroupName ?? "";
                 if (groupName.Length > 0 && groupName != "none") {
                     Task.Run(() => {
                         // ログイン直後はグループ一覧がまだ届いていないことがあるので、
@@ -713,10 +588,10 @@ namespace SecondBot.Client {
             string arg = message.ToLower();
             if (arg.Contains("on")) {
                 this.mclient.galMojiMode = true;
-                mes = "ギャル文字をONにしました。OFFにするとき「立川君ギャル文字 OFF」と命令してください。";
+                mes = "ギャル文字をONにしました。OFFにするとき「" + this.nicknames[0] + "ギャル文字 OFF」と命令してください。";
             } else if (arg.Contains("off")) {
                 this.mclient.galMojiMode = false;
-                mes = "ギャル文字をOFFにしました。ONにするとき「立川君ギャル文字 ON」と命令してください。";
+                mes = "ギャル文字をOFFにしました。ONにするとき「" + this.nicknames[0] + "ギャル文字 ON」と命令してください。";
             }
             this.mclient.Say(fromUUID, mes, 0, type);
         }
@@ -1061,10 +936,10 @@ namespace SecondBot.Client {
             string arg = message.ToLower();
             if (arg.Contains("on")) {
                 this.randomChat = true;
-                mes = "ランダム発言をONにしました。邪魔なときな「立川君ランダム発言 OFF」と命令してください。";
+                mes = "ランダム発言をONにしました。邪魔なときな「" + this.nicknames[0] + "ランダム発言 OFF」と命令してください。";
             } else if (arg.Contains("off")) {
                 this.randomChat = false;
-                mes = "ランダム発言をOFFにしました。寂しいときな「立川君ランダム発言 ON」と命令してください。";
+                mes = "ランダム発言をOFFにしました。寂しいときな「" + this.nicknames[0] + "ランダム発言 ON」と命令してください。";
             }
             this.mclient.Say(fromUUID, mes, 0, type);
         }
@@ -1336,11 +1211,21 @@ namespace SecondBot.Client {
             openaiImagecommand.setKeys(this.openai_apikey);
             openaiImagecommand.Execute(fromUUID, fromName, message, type);
         }
+        void versionCommand(UUID fromUUID, string fromName, string message ,int type) {
+            this.mclient.Say(fromUUID,
+                this.firstPerson + "は2ndbot バージョン" + AppVersion.Version + "だよ。データの版は"
+                + this.botData.CurrentDataVersion + "だよ。", 0, type);
+        }
         void debugCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.randomDance();
         }
 #endregion
         private void randomDance() {
+            this.danceDic = this.botData.LoadDances();
+            if (this.danceDic.Count == 0) {
+                Console.WriteLine("dance: dances.json is empty, skipping");
+                return;
+            }
             UUID dir = getInventoryUUID("#LittlePierceDanceSet", this.mclient.Inventory.Store.RootFolder.UUID);
             if (dir != UUID.Zero) {
                 int count = this.danceDic.Count();
@@ -1403,6 +1288,10 @@ namespace SecondBot.Client {
             }
         }
         private void updateTimer_Elapsed(object? sender, System.Timers.ElapsedEventArgs e) {
+            if (this.idletalkcommand != null) {
+                if (this.idletalkcommand.LastChatAt > this.lastChatDateTime) this.lastChatDateTime = this.idletalkcommand.LastChatAt;
+                if (this.idletalkcommand.LastIncomingAt > this.lastIncomingChatDateTime) this.lastIncomingChatDateTime = this.idletalkcommand.LastIncomingAt;
+            }
             //foreach (Command c in Commands.Values)
             //    if (c.Active)
             //        c.Think();
@@ -1430,7 +1319,7 @@ namespace SecondBot.Client {
             }
             this.follow();
             try {
-                bool inConversation = (DateTime.Now - MyApplication.lastIncomingChatDateTime).TotalMinutes < 5
+                bool inConversation = (DateTime.Now - this.lastIncomingChatDateTime).TotalMinutes < 5
                     || this.dancing || this.followTarget != null;
                 string currentSim = this.mclient.Network.CurrentSim != null
                     ? this.mclient.Network.CurrentSim.Name : "";
@@ -1466,7 +1355,7 @@ namespace SecondBot.Client {
                 || (currentPlace.AllowRandomChat
                     && !string.Equals(currentPlace.Kind, "sandbox", StringComparison.OrdinalIgnoreCase));
             if (this.randomChat && !this.quietMode && placeAllowsRandom) {
-                TimeSpan d = DateTime.Now - MyApplication.lastChatDateTime;
+                TimeSpan d = DateTime.Now - this.lastChatDateTime;
                 if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER) {
                     Console.WriteLine("ランダムな発言");
                     Random r = new System.Random();
@@ -1478,7 +1367,7 @@ namespace SecondBot.Client {
                             this.scriptEngine.ExecuteFile(this.script, this.scriptScope);
                             dynamic randomGesture = this.scriptScope.GetVariable(@"randomGesture");
                             randomGesture(ramdomGestureNum);
-                            MyApplication.lastChatDateTime = DateTime.Now;
+                            this.lastChatDateTime = DateTime.Now;
                         } catch(Exception ex) {
                             Console.WriteLine(ex.Message);
                         }
@@ -1593,7 +1482,7 @@ namespace SecondBot.Client {
         // 3分間ほぼ位置が変わらなければ、はまっているとみなす。
         private void CheckStuck() {
             if (!this.mclient.Network.Connected) return;
-            bool inConversation = (DateTime.Now - MyApplication.lastIncomingChatDateTime).TotalMinutes < 5;
+            bool inConversation = (DateTime.Now - this.lastIncomingChatDateTime).TotalMinutes < 5;
             bool shouldMove = this.loiter && !this.dancing && this.followTarget == null
                 && this.mclient.Self.SittingOn == 0 && !inConversation;
             Vector3 pos = this.mclient.Self.SimPosition;
@@ -1630,7 +1519,7 @@ namespace SecondBot.Client {
             var place = this.patrol.CurrentPlace();
             bool inSandbox = place != null
                 && string.Equals(place.Kind, "sandbox", StringComparison.OrdinalIgnoreCase);
-            bool inConversation = (DateTime.Now - MyApplication.lastIncomingChatDateTime).TotalMinutes < 5
+            bool inConversation = (DateTime.Now - this.lastIncomingChatDateTime).TotalMinutes < 5
                 || this.dancing || this.followTarget != null;
             // サンドボックスでは近くの会話で物作りを止めない
             if (inConversation && !inSandbox) {
@@ -1681,7 +1570,7 @@ namespace SecondBot.Client {
                     break;
                 case "build":
                     this.loiter = false;
-                    if (this.buildObject == null) this.buildObject = new BuildObject(this.mclient);
+                    if (this.buildObject == null) this.buildObject = new BuildObject(this.mclient, this.firstname);
                     this.buildObject.BuildInSandbox(new Vector3(place.X, place.Y, place.Z));
                     break;
             }

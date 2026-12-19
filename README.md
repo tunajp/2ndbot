@@ -158,3 +158,30 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 ```
 
 保存先は権限 700、ファイルは 600、直近 14 世代を保持します。取得後に sha256 で整合性を確認し、失敗した場合は異常終了して古い世代を消しません。
+
+## 複数BOT運用とデータフォルダ
+
+`.settings.xml` に `<bot>` を複数書くと、複数BOTを同時に運用できます
+(`settings_sample.xml` 参照)。BOTごとのデータは既定で
+`bots/<firstname>_<lastname>/` に分離され、`<data_dir>` で変更できます。
+フォルダ内には `friends.json` (仲いい人)、`patrol.json` (巡回)、
+`dances.json` (ダンス一覧、`dances_sample.json` 参照)、`prompt.txt`
+(システムプロンプト、`{name}` 置換可、`prompt_sample.txt` 参照)、
+`notecard.txt` (取扱説明書)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
+ファイルが無い項目は汎用の既定動作になります。
+
+旧配置 (実行ファイル直下にデータがある構成) から移行する場合、旧ログ
+`log/<firstname>_<lastname>/` があるBOTだけ、起動時に旧データを新しい
+フォルダへコピーします。元のデータは削除されません。
+
+### 置換できる書き方
+
+`prompt.txt` と `examples.txt` では、次の書き方が実際の値に置き換わります。
+
+- `{name}`: BOTの呼び名 (nicknameの先頭)
+- `{first_person}`: 一人称 (`.settings.xml` の `<first_person>`、未指定なら「ボク」)
+- `{call_name}`: 話し相手の呼び方 (仲いい人は呼び捨て、それ以外は「さん」付け)。`examples.txt` のみ
+- `{call_name_raw}`: 話し相手の名前そのまま。`examples.txt` のみ
+
+`examples.txt` は会話の見本で、1行1発言、`user: ...` / `assistant: ...`
+の形式です (`examples_sample.txt` 参照)。置かなければ汎用の見本が使われます。

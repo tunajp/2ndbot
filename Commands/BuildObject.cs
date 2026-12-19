@@ -59,8 +59,10 @@ namespace SecondBot.Client {
             },
         };
 
-        public BuildObject(MyClient mclient) {
+        private readonly string botName;
+        public BuildObject(MyClient mclient, string botName = "2ndbot") {
             this.mclient = mclient;
+            this.botName = botName;
         }
 
         private static float ClampSize(float v) {
@@ -283,7 +285,7 @@ namespace SecondBot.Client {
                     lock (this.createdLocalIds) { this.createdLocalIds.Add(prim.LocalID); }
                     this.ScheduleCleanup();
                     this.mclient.Objects.SetName(sim, prim.LocalID,
-                        "Tachikawa-kun " + template.EnglishName + " (temporary)");
+                        this.botName + " " + template.EnglishName + " (temporary)");
                     // 誰でも取ったり編集したりできるようにする
                     var ids = new List<uint> { prim.LocalID };
                     var mask = PermissionMask.Modify | PermissionMask.Copy
@@ -294,7 +296,7 @@ namespace SecondBot.Client {
                         PermissionWho.Everyone, mask, true);
                     Console.WriteLine("build: permissions set (next owner/everyone modify copy transfer move)");
                     this.mclient.Objects.SetDescription(sim, prim.LocalID,
-                        "Made by Tachikawa-kun in a sandbox. Will disappear within 30 minutes.");
+                        "Made by " + this.botName + " in a sandbox. Will disappear within 30 minutes.");
                     this.EmbedScript(prim, template);
                 } catch (Exception ex) {
                     Console.WriteLine("build: watch failed: " + ex.Message);
@@ -334,7 +336,7 @@ namespace SecondBot.Client {
                 byte[] scriptData = Encoding.UTF8.GetBytes(template.Script);
                 InventoryItem item = await this.mclient.Inventory.CreateItemAsync(
                     this.mclient.Inventory.FindFolderForType(AssetType.LSLText),
-                    "tachikawa-" + template.EnglishName, "temporary script",
+                    this.botName.ToLower() + "-" + template.EnglishName, "temporary script",
                     AssetType.LSLText, UUID.Random(), InventoryType.LSL,
                     PermissionMask.All);
                 if (item == null) {

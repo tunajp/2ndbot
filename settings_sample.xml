@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- .settings.xml としてコピーして使う。bot を増やすと複数BOT同時運用できる。
+     データは bot ごとに bots/<firstname>_<lastname>/ へ分離される
+     (data_dir で変更可)。その中に friends.json / patrol.json / dances.json /
+     prompt.txt / notecard.txt / memory/ / log/ を置く。 -->
+<settings>
+  <bot>
+    <firstname>Example</firstname>
+    <lastname>Resident</lastname>
+    <password>dummy-password</password>
+    <nickname>example</nickname>
+    <owner>owner-uuid-or-name</owner>
+    <!-- 任意: <data_dir>bots/Example_Resident</data_dir> -->
+    <!-- 任意: <first_person>ボク</first_person> -->
+    <!-- 任意: <active_group>GroupName</active_group> -->
+    <!-- 任意: <gemini_apikey></gemini_apikey> -->
+  </bot>
+  <!-- 2体目も同じ形で追加できる -->
+</settings>

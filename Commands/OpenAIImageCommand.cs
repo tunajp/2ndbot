@@ -58,7 +58,7 @@ namespace SecondBot.Client {
             }
 
 
-            this.mclient.Say(fromUUID, "立川画伯におまかせあれ！！！", 0, type);
+            this.mclient.Say(fromUUID, "画伯におまかせあれ！！！", 0, type);
 
             var openAiService = new Betalgo.Ranul.OpenAI.Managers.OpenAIService(new Betalgo.Ranul.OpenAI.OpenAIOptions(){
                 ApiKey = this.openai_apikey
