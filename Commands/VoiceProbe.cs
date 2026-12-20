@@ -5,17 +5,24 @@ using LibreMetaverse;
 using LibreMetaverse.Voice.WebRTC;
 using Microsoft.Extensions.Logging;
 using SIPSorceryMedia.Abstractions;
+using SoundFlow.Components;
 
 namespace _2ndbot.Commands {
     // 音声を保存せず、参加者の識別情報をログに出さない。
-    public class VoiceProbe {
+    public class VoiceProbe : IDisposable {
         private readonly GridClient client;
+        private readonly VoiceTranscription transcription;
+        private readonly object captureLock = new object();
+        private Mixer? mixer;
+        private VoiceCapture? capture;
+        private volatile bool disposed;
         private VoiceManager? voice;
         private bool started = false;
         private DateTime lastAudioLog = DateTime.MinValue;
 
-        public VoiceProbe(GridClient client) {
+        public VoiceProbe(GridClient client, string? geminiKey, string? geminiModel, string? openaiKey) {
             this.client = client;
+            transcription = new VoiceTranscription(geminiKey, geminiModel, openaiKey);
         }
 
         public void Start() {
@@ -24,7 +31,10 @@ namespace _2ndbot.Commands {
             Task.Run(async () => {
                 await Task.Delay(15000);
                 try {
-                    voice = new VoiceManager(client, new ConsoleVoiceLogger());
+                    lock (captureLock) {
+                        if (disposed) return;
+                        voice = new VoiceManager(client, new ConsoleVoiceLogger());
+                    }
                     var source = voice.AudioDevice.Source;
                     if (source == null) {
                         Console.WriteLine("voice: audio source is unavailable");
@@ -42,6 +52,11 @@ namespace _2ndbot.Commands {
                     }
                     Console.WriteLine("voice: audio source restricted to Opus");
 
+                    if (transcription.Enabled) {
+                        voice.AudioDevice.OnPlaybackActiveChanged += OnPlaybackActiveChanged;
+                    } else {
+                        Console.WriteLine("voice: transcription disabled (no API key)");
+                    }
                     voice.PeerJoined += _ => LogPeers("peer joined");
                     voice.PeerLeft += _ => LogPeers("peer left");
                     voice.PeerConnectionReady += () =>
@@ -68,7 +83,16 @@ namespace _2ndbot.Commands {
                     Console.WriteLine("voice: allowed here=" + allowed);
                     if (!allowed) return;
 
-                    bool joined = await voice.ConnectPrimaryRegionAsync();
+                    Task<bool> connecting;
+                    lock (captureLock) {
+                        if (disposed) return;
+                        connecting = voice.ConnectPrimaryRegionAsync();
+                    }
+                    bool joined = await connecting;
+                    if (disposed) {
+                        voice.Disconnect();
+                        return;
+                    }
                     Console.WriteLine("voice: connect primary region joined=" + joined
                         + " connected=" + voice.Connected
                         + " peers=" + voice.GetKnownPeers().Count);
@@ -76,8 +100,54 @@ namespace _2ndbot.Commands {
                     var status = Regex.Match(ex.Message, @"\bHTTP (?<code>\d{3})\b");
                     Console.WriteLine("voice: probe failed: " + ex.GetType().Name
                         + (status.Success ? " HTTP " + status.Groups["code"].Value : ""));
+                } finally {
+                    if (disposed) voice?.Disconnect();
                 }
             });
+        }
+
+        private void OnPlaybackActiveChanged(bool active) {
+            lock (captureLock) {
+                if (disposed) return;
+                var nextMixer = active ? voice?.AudioDevice.EndPoint?.PlaybackDevice?.MasterMixer : null;
+                if (nextMixer != null && ReferenceEquals(mixer, nextMixer)) return;
+                DetachCapture();
+                if (active && nextMixer == null) {
+                    Console.WriteLine("voice: transcription unavailable (no playback device)");
+                    return;
+                }
+                if (nextMixer != null) {
+                    try {
+                        capture = new VoiceCapture(nextMixer.Format, transcription);
+                        nextMixer.AddAnalyzer(capture);
+                        mixer = nextMixer;
+                        Console.WriteLine("voice: transcription listening");
+                    } catch (Exception ex) {
+                        capture?.Dispose();
+                        capture = null;
+                        Console.WriteLine("voice: transcription setup failed: " + ex.GetType().Name);
+                    }
+                }
+            }
+        }
+
+        private void DetachCapture() {
+            if (mixer != null && capture != null && !mixer.IsDisposed) {
+                try { mixer.RemoveAnalyzer(capture); }
+                catch (ObjectDisposedException) { Console.WriteLine("voice: playback mixer already disposed"); }
+            }
+            capture?.Dispose();
+            mixer = null;
+            capture = null;
+        }
+
+        public void Dispose() {
+            lock (captureLock) {
+                if (disposed) return;
+                disposed = true;
+                DetachCapture();
+            }
+            voice?.Disconnect();
         }
 
         internal static bool RestrictToOpus(IAudioSource source) {

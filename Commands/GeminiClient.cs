@@ -11,13 +11,18 @@ namespace SecondBot.Client {
 
         private readonly string? apiKey;
         private readonly string? configuredModel;
+        private readonly bool hideErrorDetails;
+        private readonly HttpClient httpClient;
+        private static readonly HttpClient sharedHttpClient = new HttpClient();
         private string? preferredModel;
         private DateTime preferredDateJst = DateTime.MinValue;
         private readonly object sync = new object();
 
-        public GeminiClient(string? apiKey, string? configuredModel) {
+        public GeminiClient(string? apiKey, string? configuredModel, bool hideErrorDetails = false, HttpClient? httpClient = null) {
             this.apiKey = apiKey;
             this.configuredModel = configuredModel;
+            this.hideErrorDetails = hideErrorDetails;
+            this.httpClient = httpClient ?? sharedHttpClient;
         }
 
         public static bool IsFallbackStatus(int statusCode) {
@@ -41,18 +46,18 @@ namespace SecondBot.Client {
         }
 
         // 成功した応答本文を返す。全モデル失敗時は例外。
-        public async Task<string> GenerateContentAsync(string json) {
+        public async Task<string> GenerateContentAsync(string json, CancellationToken cancellationToken = default) {
             var chain = BuildChain();
             string lastError = "";
-            using (var client = new HttpClient()) {
+            {
                 for (int i = 0; i < chain.Count; i++) {
                     string model = chain[i];
-                    var request = new HttpRequestMessage(HttpMethod.Post,
+                    using var request = new HttpRequestMessage(HttpMethod.Post,
                         "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent");
                     request.Headers.Add("x-goog-api-key", this.apiKey);
                     request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-                    var response = await client.SendAsync(request);
-                    string responseText = await response.Content.ReadAsStringAsync();
+                    using var response = await this.httpClient.SendAsync(request, cancellationToken);
+                    string responseText = await response.Content.ReadAsStringAsync(cancellationToken);
                     if (response.IsSuccessStatusCode) {
                         lock (this.sync) {
                             this.preferredModel = model;
@@ -71,7 +76,7 @@ namespace SecondBot.Client {
                         return responseText;
                     }
                     lastError = "Gemini API error " + (int)response.StatusCode
-                        + " on " + model + ": " + responseText;
+                        + " on " + model + (this.hideErrorDetails ? "" : ": " + responseText);
                     Console.WriteLine(lastError);
                     if (!IsFallbackStatus((int)response.StatusCode)) break;
                     if (i + 1 < chain.Count) {

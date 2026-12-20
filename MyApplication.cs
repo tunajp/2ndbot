@@ -99,6 +99,7 @@ namespace SecondBot.Client {
         private Logger logger;
 
         private IdleTalkCommand idletalkcommand;
+        private _2ndbot.Commands.VoiceProbe? voiceProbe;
         private StandupCommand standupcommand;
         private TeleportCommand teleportcommand;
         private MoveCommand movecommand;
@@ -257,6 +258,7 @@ namespace SecondBot.Client {
 
         public void exitApp() {
             this.intentionalExit = true;
+            this.voiceProbe?.Dispose();
             this.loiter = false;
             this.stopDance();
             this.mclient.Network.Logout();
@@ -306,7 +308,9 @@ namespace SecondBot.Client {
             String mes = await SecondLifeFeedCommand.feed();
             if (e.Status == LoginStatus.Success) {
                 Console.WriteLine("Login success");
-                new _2ndbot.Commands.VoiceProbe(this.mclient).Start();
+                this.voiceProbe?.Dispose();
+                this.voiceProbe = new _2ndbot.Commands.VoiceProbe(this.mclient, this.gemini_apikey, this.gemini_model, this.openai_apikey);
+                this.voiceProbe.Start();
                 ConnectionStats.RecordLogin();
                 ClearLoginFailures();
                 // 起動直後はグループ表示が文字化けしたままになるので、
@@ -359,6 +363,8 @@ namespace SecondBot.Client {
             //this.mclient.Groups.ActivateTitle()
         }
         void Network_OnDisconnected(object? sender, DisconnectedEventArgs e) {
+            this.voiceProbe?.Dispose();
+            this.voiceProbe = null;
             Console.WriteLine("Disconnected");
             ConnectionStats.RecordDisconnect();
             Program.myAppCount -= 1;

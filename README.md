@@ -75,6 +75,8 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 
 会話 API は、Gemini のキーがあれば Gemini、なければ ChatGPT を使います。
 
+近くのボイスは受信音を無音で区切り、最大15秒ずつ Gemini（キーがなければ OpenAI）へ送信して文字起こしします。音声はファイル保存しませんが、外部サービスへ送信され、利用枠・料金や各サービスのデータ取扱いが適用されます。キーがない場合は送信しません。話者の識別情報は付けずにコンソールへ出力します。
+
 ### friends.json（仲いい人リスト）
 
 ルートにある `friends_sample.json` を、BOTフォルダ（`bots/<firstname>_<lastname>/`）へ `friends.json` としてコピーして編集します。ファイルが無い場合は空リストです（伝言等は使えません）。編集は再起動なしで反映されます（壊れた JSON では前の設定を保持します）。
