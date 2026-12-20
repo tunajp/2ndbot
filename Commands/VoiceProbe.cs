@@ -44,6 +44,30 @@ namespace _2ndbot.Commands {
                         + " sim=" + (client.Network.CurrentSim?.Name ?? "?"));
                     if (!allowed) return;
 
+                    // 診断: 参加処理の間、SDPが入る瞬間を捕まえる。
+                    var poll = Task.Run(async () => {
+                        for (int i = 0; i < 100; i++) {
+                            string cur = voice.SdpLocal ?? "";
+                            if (cur.Length > 0) {
+                                Console.WriteLine("voice: sdp captured length=" + cur.Length);
+                                foreach (string line in cur.Split('\n')) {
+                                    string t = line.Trim();
+                                    if (t.Length == 0) continue;
+                                    if (t.StartsWith("a=candidate:")) {
+                                        string[] parts = t.Split(' ');
+                                        Console.WriteLine("voice: sdp candidate typ=" + (parts.Length > 7 ? parts[7] : "?"));
+                                    } else if (t.StartsWith("a=fingerprint") || t.StartsWith("a=ice-ufrag") || t.StartsWith("a=ice-pwd") || t.StartsWith("o=")) {
+                                        Console.WriteLine("voice: sdp line " + t.Split(':')[0].Split('=')[0] + "=(hidden)");
+                                    } else {
+                                        Console.WriteLine("voice: sdp " + t);
+                                    }
+                                }
+                                return;
+                            }
+                            await Task.Delay(100);
+                        }
+                        Console.WriteLine("voice: sdp never captured");
+                    });
                     bool joined = await voice.ConnectPrimaryRegionAsync();
                     Console.WriteLine("voice: connect primary region joined=" + joined
                         + " connected=" + voice.Connected
@@ -53,6 +77,19 @@ namespace _2ndbot.Commands {
                     // 診断: SDPに含まれる候補の種類だけを出す（IPアドレス自体は出さない）。
                     try {
                         string sdp = voice?.SdpLocal ?? "";
+                        if (sdp.Length == 0 && voice != null) {
+                            var f = voice.GetType().GetField("_primarySession",
+                                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            object? sess = f?.GetValue(voice);
+                            Console.WriteLine("voice: primary session present=" + (sess != null));
+                            if (sess != null) {
+                                foreach (var prop in sess.GetType().GetProperties(
+                                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)) {
+                                    if (prop.Name.ToLower().Contains("sdp"))
+                                        Console.WriteLine("voice: session " + prop.Name + " length=" + (prop.GetValue(sess)?.ToString()?.Length ?? 0));
+                                }
+                            }
+                        }
                         int host = 0, srflx = 0, relay = 0, other = 0;
                         foreach (string line in sdp.Split('\n')) {
                             if (!line.StartsWith("a=candidate:")) continue;
@@ -60,6 +97,14 @@ namespace _2ndbot.Commands {
                             else if (line.Contains(" typ srflx")) srflx++;
                             else if (line.Contains(" typ relay")) relay++;
                             else other++;
+                        }
+                        foreach (string line in sdp.Split('\n')) {
+                            string t = line.Trim();
+                            if (t.Length == 0) continue;
+                            // IPアドレスと候補の詳細は伏せて、行の種類だけ出す。
+                            string kind = t.Split(' ')[0];
+                            if (kind.StartsWith("a=candidate")) kind = "a=candidate";
+                            Console.WriteLine("voice: sdp line " + kind);
                         }
                         Console.WriteLine("voice: sdp candidates host=" + host + " srflx=" + srflx
                             + " relay=" + relay + " other=" + other + " sdpLength=" + sdp.Length);
