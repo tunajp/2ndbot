@@ -26,6 +26,11 @@ namespace _2ndbot.Commands {
         private DateTime lastAudioLog = DateTime.MinValue;
         private int playbackRecoveryPending;
         private long lastPlaybackRecovery = -10000;
+        private int joinInProgress;
+        private DateTime lastJoinAttempt = DateTime.MinValue;
+        private bool? lastAllowed;
+        private int lastParcelLocalId = -1;
+        private UUID lastSimId = UUID.Zero;
 
         internal VoiceProbe(GridClient client, string? geminiKey, string? geminiModel, string? openaiKey,
             string? openaiModel, string botDirectory, IEnumerable<string> botNames,
@@ -117,30 +122,9 @@ namespace _2ndbot.Commands {
                     voice.OnRegionTransitionFailed += ex =>
                         Console.WriteLine("voice: region transition failed: " + ex.GetType().Name);
 
-                    var parcel = client.Parcels.CurrentParcel;
-                    Console.WriteLine("voice: region allows voice=" +
-                        (client.Network.CurrentSim?.Flags.HasFlag(RegionFlags.AllowVoice) ?? false)
-                        + " parcel known=" + (parcel != null && parcel.LocalID > 0)
-                        + " parcel allows voice=" + (parcel?.Flags.HasFlag(ParcelFlags.AllowVoiceChat).ToString() ?? "unknown")
-                        + " parcel uses estate voice=" + (parcel?.Flags.HasFlag(ParcelFlags.UseEstateVoiceChan).ToString() ?? "unknown"));
-                    bool allowed = VoiceManager.IsVoiceAllowedAt(client);
-                    Console.WriteLine("voice: allowed here=" + allowed);
-                    if (!allowed) return;
-
-                    Task<bool> connecting;
-                    lock (captureLock) {
-                        if (disposed) return;
-                        _ = TrackListenerAsync(lifetime.Token);
-                        connecting = voice.ConnectPrimaryRegionAsync();
-                    }
-                    bool joined = await connecting;
-                    if (disposed) {
-                        voice.Disconnect();
-                        return;
-                    }
-                    Console.WriteLine("voice: connect primary region joined=" + joined
-                        + " connected=" + voice.Connected
-                        + " peers=" + voice.GetKnownPeers().Count);
+                    // ログイン時にボイス不可の区画にいても、移動後に参加できるよう見守り続ける。
+                    _ = TrackListenerAsync(lifetime.Token);
+                    await WatchVoiceAsync(lifetime.Token);
                 } catch (Exception ex) {
                     var status = Regex.Match(ex.Message, @"\bHTTP (?<code>\d{3})\b");
                     Console.WriteLine("voice: probe failed: " + ex.GetType().Name
@@ -149,6 +133,77 @@ namespace _2ndbot.Commands {
                     if (disposed) voice?.Disconnect();
                 }
             });
+        }
+
+        // 区画・シム・ボイス可否の状態変化を見て参加・離脱する。
+        // 状態が変わらない間はログを出さず、参加失敗時の再試行だけ間隔を空ける。
+        private async Task WatchVoiceAsync(CancellationToken cancellationToken) {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+            try {
+                do {
+                    if (disposed) return;
+                    var current = voice;
+                    if (current == null) continue;
+                    var parcel = client.Parcels.CurrentParcel;
+                    bool parcelKnown = parcel != null && parcel.LocalID > 0;
+                    bool allowed = parcelKnown && VoiceManager.IsVoiceAllowedAt(client);
+                    UUID simId = client.Network.CurrentSim?.ID ?? UUID.Zero;
+                    int parcelId = parcelKnown ? parcel!.LocalID : 0;
+                    bool stateChanged = lastAllowed != allowed
+                        || lastParcelLocalId != parcelId || lastSimId != simId;
+                    if (stateChanged) {
+                        lastAllowed = allowed;
+                        lastParcelLocalId = parcelId;
+                        lastSimId = simId;
+                        Console.WriteLine("voice: region allows voice=" +
+                            (client.Network.CurrentSim?.Flags.HasFlag(RegionFlags.AllowVoice) ?? false)
+                            + " parcel known=" + parcelKnown
+                            + " parcel allows voice=" + (parcel?.Flags.HasFlag(ParcelFlags.AllowVoiceChat).ToString() ?? "unknown")
+                            + " parcel uses estate voice=" + (parcel?.Flags.HasFlag(ParcelFlags.UseEstateVoiceChan).ToString() ?? "unknown"));
+                        Console.WriteLine("voice: allowed here=" + allowed
+                            + " connected=" + current.Connected);
+                    }
+                    if (current.Connected) {
+                        if (parcelKnown && !allowed) {
+                            Console.WriteLine("voice: disconnecting (voice not allowed here)");
+                            current.Disconnect();
+                        }
+                        continue;
+                    }
+                    if (ShouldAttemptJoin(allowed, joinInProgress == 1,
+                            lastJoinAttempt, DateTime.Now, stateChanged))
+                        _ = TryJoinVoiceAsync(current);
+                } while (await timer.WaitForNextTickAsync(cancellationToken));
+            } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            }
+        }
+
+        internal static bool ShouldAttemptJoin(bool allowed, bool joinInProgress,
+            DateTime lastAttempt, DateTime now, bool stateChanged) {
+            if (!allowed || joinInProgress) return false;
+            return stateChanged || now - lastAttempt >= TimeSpan.FromSeconds(30);
+        }
+
+        private async Task TryJoinVoiceAsync(VoiceManager current) {
+            if (Interlocked.CompareExchange(ref joinInProgress, 1, 0) != 0) return;
+            lastJoinAttempt = DateTime.Now;
+            try {
+                bool joined = await current.ConnectPrimaryRegionAsync();
+                if (disposed) {
+                    current.Disconnect();
+                    return;
+                }
+                Console.WriteLine("voice: connect primary region joined=" + joined
+                    + " connected=" + current.Connected
+                    + " peers=" + current.GetKnownPeers().Count);
+                if (current.Connected) EnsureTranscriptionPlayback();
+            } catch (Exception ex) {
+                var status = Regex.Match(ex.Message, @"\bHTTP (?<code>\d{3})\b");
+                Console.WriteLine("voice: join failed: " + ex.GetType().Name
+                    + (status.Success ? " HTTP " + status.Groups["code"].Value : ""));
+            } finally {
+                Interlocked.Exchange(ref joinInProgress, 0);
+            }
         }
 
         private async Task TrackListenerAsync(CancellationToken cancellationToken) {

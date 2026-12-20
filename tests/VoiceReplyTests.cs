@@ -6,6 +6,7 @@ using SecondBot.Client;
 
 internal static class VoiceReplyTests {
     public static async Task RunAsync() {
+        TestJoinDecision();
         TestAddressing();
         await TestGateAsync();
         foreach (var api in new[] { ChatApi.gemini, ChatApi.chatgpt }) {
@@ -14,6 +15,25 @@ internal static class VoiceReplyTests {
             await TestHistoryAsync(api);
         }
         await TestCancelledReplyAsync();
+    }
+
+    private static void TestJoinDecision() {
+        var now = new DateTime(2026, 12, 21, 6, 30, 0);
+        // ボイス不可の区画では参加しない
+        if (VoiceProbe.ShouldAttemptJoin(false, false, DateTime.MinValue, now, true))
+            throw new Exception("voice join attempted where voice is not allowed");
+        // 移動してボイス可になったらすぐ参加する
+        if (!VoiceProbe.ShouldAttemptJoin(true, false, now, now, true))
+            throw new Exception("voice join not attempted after moving to a voice parcel");
+        // 参加処理中は重ねない
+        if (VoiceProbe.ShouldAttemptJoin(true, true, DateTime.MinValue, now, true))
+            throw new Exception("voice join attempted while already joining");
+        // 状態が変わらない失敗直後は再試行を急がない
+        if (VoiceProbe.ShouldAttemptJoin(true, false, now.AddSeconds(-10), now, false))
+            throw new Exception("voice join retried too soon");
+        // 間隔が空けば再試行する
+        if (!VoiceProbe.ShouldAttemptJoin(true, false, now.AddSeconds(-31), now, false))
+            throw new Exception("voice join retry missing after interval");
     }
 
     private static void TestAddressing() {
