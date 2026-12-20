@@ -68,7 +68,8 @@ internal static class VoiceMixerTests {
         using var first = new Mixer(null!, format, isMasterMixer: true);
         using var second = new Mixer(null!, format, isMasterMixer: true);
         using var third = new Mixer(null!, format, isMasterMixer: true);
-        using var probe = new VoiceProbe(new GridClient(), null, null, null, null, Path.GetTempPath(), (_, _) => { });
+        using var probe = new VoiceProbe(new GridClient(), null, null, null, null, Path.GetTempPath(),
+            Array.Empty<string>(), (_, _, _) => { });
         probe.SetCaptureMixer(first);
         if (first.Analyzers.Count != 1) throw new Exception("capture was not attached");
         var original = first.Analyzers[0];

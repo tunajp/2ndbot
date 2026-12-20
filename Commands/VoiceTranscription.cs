@@ -1,24 +1,30 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using SecondBot.Client;
 
 namespace _2ndbot.Commands {
     internal sealed class VoiceTranscription {
-        private readonly GeminiClient? gemini;
+        private readonly VoiceGeminiClient? gemini;
         private readonly string? openaiKey;
+        private readonly string[] vocabulary;
+        private long openaiCalls;
         private static readonly HttpClient sharedHttp = new HttpClient();
         private readonly HttpClient http;
 
-        public VoiceTranscription(string? geminiKey, string? geminiModel, string? openaiKey, HttpClient? httpClient = null) {
+        public VoiceTranscription(string? geminiKey, string? geminiModel, string? openaiKey, HttpClient? httpClient = null,
+            IEnumerable<string>? vocabulary = null) {
             http = httpClient ?? sharedHttp;
+            this.vocabulary = (vocabulary ?? Array.Empty<string>()).Append("立川君")
+                .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.Ordinal).Take(1000).ToArray();
             if (!string.IsNullOrWhiteSpace(geminiKey))
-                gemini = new GeminiClient(geminiKey, geminiModel, hideErrorDetails: true, httpClient: http);
+                gemini = new VoiceGeminiClient(geminiKey, "transcription",
+                    new[] { "gemini-transcribe-1", "gemini-3.5-transcribe" }, http);
             else if (!string.IsNullOrWhiteSpace(openaiKey))
                 this.openaiKey = openaiKey;
         }
 
         public bool Enabled => gemini != null || openaiKey != null;
+        public long ApiCalls => gemini?.Calls ?? Interlocked.Read(ref openaiCalls);
 
         public async Task<string> TranscribeAsync(byte[] wav, CancellationToken cancellationToken) {
             string text;
@@ -27,14 +33,13 @@ namespace _2ndbot.Commands {
                     contents = new[] {
                         new {
                             parts = new object[] {
-                                new { text = "音声中の発話だけを原語で文字起こししてください。話者の識別情報や説明は出力しないでください。発話がなければ空文字にしてください。" },
                                 new { inline_data = new { mime_type = "audio/wav", data = Convert.ToBase64String(wav) } }
                             }
                         }
-                    }
+                    },
+                    generationConfig = new { audioTranscriptionConfig = new { languageCodes = new[] { "ja-JP" }, customVocabulary = vocabulary } }
                 };
-                string json = JsonSerializer.Serialize(request);
-                string response = await gemini.GenerateContentAsync(json, cancellationToken);
+                string response = await gemini.SendAsync(_ => request, cancellationToken);
                 using var document = JsonDocument.Parse(response);
                 var candidates = document.RootElement.GetProperty("candidates");
                 if (candidates.GetArrayLength() == 0)
@@ -52,6 +57,8 @@ namespace _2ndbot.Commands {
                 audio.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
                 content.Add(audio, "file", "voice.wav");
                 request.Content = content;
+                long count = Interlocked.Increment(ref openaiCalls);
+                Console.WriteLine("voice: transcription request model=gpt-transcribe api_calls=" + count);
                 using var response = await http.SendAsync(request, cancellationToken);
                 if (!response.IsSuccessStatusCode)
                     throw new HttpRequestException("OpenAI transcription failed.", null, response.StatusCode);

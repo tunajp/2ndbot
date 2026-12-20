@@ -56,6 +56,8 @@ namespace SecondBot.Client {
                         "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent");
                     request.Headers.Add("x-goog-api-key", this.apiKey);
                     request.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+                    if (this.hideErrorDetails)
+                        Console.WriteLine("voice: reply request model=" + model + " api_attempt=" + (i + 1));
                     using var response = await this.httpClient.SendAsync(request, cancellationToken);
                     string responseText = await response.Content.ReadAsStringAsync(cancellationToken);
                     if (response.IsSuccessStatusCode) {

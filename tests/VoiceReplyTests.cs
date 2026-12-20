@@ -125,6 +125,7 @@ internal static class VoiceReplyTests {
         await gate.HandleAsync("hello", false, false, true, Reply, CancellationToken.None);
         await gate.HandleAsync("hello", true, true, false, Reply, CancellationToken.None);
         await gate.HandleAsync(" ", true, true, true, Reply, CancellationToken.None);
+        await gate.HandleAsync("hello", true, true, true, Reply, CancellationToken.None, false);
         if (calls != 0) throw new Exception("ineligible voice reached conversation");
         await gate.HandleAsync("hello", true, false, true, Reply, CancellationToken.None);
         if (calls != 1 || skipped) throw new Exception("addressed voice not accepted in nominate mode");

@@ -13,7 +13,9 @@ namespace _2ndbot.Commands {
         private readonly GridClient client;
         private readonly VoiceTranscription transcription;
         private readonly VoiceBackchannel backchannel;
-        private readonly Action<string, CancellationToken> onTranscript;
+        private readonly VoiceDecisionClient? decision;
+        private readonly Action<string, VoiceDecision?, CancellationToken> onTranscript;
+        private static readonly HttpClient decisionHttp = new HttpClient();
         private readonly object captureLock = new object();
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private Mixer? mixer;
@@ -25,11 +27,15 @@ namespace _2ndbot.Commands {
         private int playbackRecoveryPending;
         private long lastPlaybackRecovery = -10000;
 
-        public VoiceProbe(GridClient client, string? geminiKey, string? geminiModel, string? openaiKey,
-            string? openaiModel, string botDirectory, Action<string, CancellationToken> onTranscript) {
+        internal VoiceProbe(GridClient client, string? geminiKey, string? geminiModel, string? openaiKey,
+            string? openaiModel, string botDirectory, IEnumerable<string> botNames,
+            Action<string, VoiceDecision?, CancellationToken> onTranscript) {
             this.client = client;
             this.onTranscript = onTranscript;
-            transcription = new VoiceTranscription(geminiKey, geminiModel, openaiKey);
+            string[] names = botNames.ToArray();
+            transcription = new VoiceTranscription(geminiKey, geminiModel, openaiKey, vocabulary: names);
+            if (!string.IsNullOrWhiteSpace(geminiKey))
+                decision = new VoiceDecisionClient(geminiKey, names, decisionHttp);
             var classifier = new VoiceBackchannelClassifier(geminiKey, geminiModel, openaiKey, openaiModel);
             backchannel = new VoiceBackchannel(botDirectory, AppContext.BaseDirectory, classifier.ClassifyAsync,
                 () => !disposed && voice?.Connected == true,
@@ -241,11 +247,7 @@ namespace _2ndbot.Commands {
                 if (nextMixer != null) {
                     try {
                         capture = new VoiceCapture(nextMixer.Format, transcription, (text, token) => {
-                            _ = backchannel.HandleAsync(text, token);
-                            if (!disposed && !token.IsCancellationRequested && voice?.Connected == true)
-                                onTranscript(text, token);
-                            else
-                                Console.WriteLine("voice: reply unavailable (voice disconnected or cancelled)");
+                            _ = HandleTranscriptAsync(text, token);
                         });
                         nextMixer.AddAnalyzer(capture);
                         mixer = nextMixer;
@@ -258,6 +260,31 @@ namespace _2ndbot.Commands {
                     }
                 }
             }
+        }
+
+        private async Task HandleTranscriptAsync(string text, CancellationToken token) {
+            VoiceDecision? result = null;
+            if (decision != null) {
+                try {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                    result = await decision.DecideAsync(text, timeout.Token);
+                    _ = backchannel.HandleSelectedAsync(text, result.Backchannel, token);
+                } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+                    return;
+                } catch (OperationCanceledException) {
+                    Console.WriteLine("voice: decision timed out; backchannel suppressed");
+                } catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException
+                    or InvalidOperationException or FormatException or KeyNotFoundException) {
+                    Console.WriteLine("voice: decision failed: " + ex.GetType().Name + "; backchannel suppressed");
+                }
+            } else {
+                _ = backchannel.HandleAsync(text, token);
+            }
+            if (!disposed && !token.IsCancellationRequested && voice?.Connected == true)
+                onTranscript(text, result, token);
+            else
+                Console.WriteLine("voice: reply unavailable (voice disconnected or cancelled)");
         }
 
         private void DetachCapture() {
