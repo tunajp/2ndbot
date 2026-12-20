@@ -150,16 +150,16 @@ namespace SecondBot.Client {
             commandDic.Add("manualCommand", new List<string>(){"マニュアル", "manual"});
             commandDic.Add("galmojiConvCommand", new List<string>(){"ギャル文字変換", "galmojiconv"});
             commandDic.Add("galmojiCommand", new List<string>(){"ギャル文字", "galmoji"});
-            commandDic.Add("sitCommand", new List<string>(){"座", "sit"});
+            commandDic.Add("sitCommand", new List<string>(){"座って", "sit"});
             commandDic.Add("touchCommand", new List<string>(){"タッチ", "touch"});
-            commandDic.Add("restCommand", new List<string>(){"休", "rest"});
-            commandDic.Add("standCommand", new List<string>(){"立ち", "立って", "stand"});
+            commandDic.Add("restCommand", new List<string>(){"休憩", "rest"});
+            commandDic.Add("standCommand", new List<string>(){"立って", "stand"});
             commandDic.Add("followCommand", new List<string>(){"おいで", "follow me"});
-            commandDic.Add("stopCommand", new List<string>(){"止", "stop"});
+            commandDic.Add("stopCommand", new List<string>(){"止まれ", "止まって", "stop"});
             commandDic.Add("teleportCommand", new List<string>(){"テレポ", "teleport"});
             commandDic.Add("exitCommand", new List<string>(){"終了", "exit"});
             commandDic.Add("groupCommand", new List<string>(){"グループ", "group"});
-            commandDic.Add("gotoHomeCommand", new List<string>(){"帰", "戻", "goto home", "retrun home"});
+            commandDic.Add("gotoHomeCommand", new List<string>(){"帰って", "戻って", "goto home", "return home"});
             //commandDic.Add("setHomeCommand", new List<string>(){"set home"});
             commandDic.Add("chatModeCommand", new List<string>(){"チャットモード", "chatmode", "chat mode"});
             commandDic.Add("whereCommand", new List<string>(){"どこ", "where"});
@@ -175,7 +175,7 @@ namespace SecondBot.Client {
             commandDic.Add("randomCommand", new List<string>(){"ランダム発言", "random message"});
             commandDic.Add("animListCommand", new List<string>(){"アニメリスト", "anim list"});
             commandDic.Add("animCommand", new List<string>(){"アニメ", "anim"});
-            commandDic.Add("danceCommand", new List<string>(){"踊", "dance"});
+            commandDic.Add("danceCommand", new List<string>(){"踊って", "dance"});
             //commandDic.Add("secondLifeCommand", new List<string>(){"セカンドライフ", "Second Life", "SecondLife"}); // 立川くんにSecond Lifeについて語ってほしいのでコメントアウト
             commandDic.Add("itemListCommand", new List<string>(){"アイテムリスト", "item list"});
             commandDic.Add("attachCommand", new List<string>(){"attach"});
