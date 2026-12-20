@@ -412,15 +412,7 @@ namespace SecondBot.Client {
             List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage> messages, int maxTokens) {
             var service = new Betalgo.Ranul.OpenAI.Managers.OpenAIService(
                 new Betalgo.Ranul.OpenAI.OpenAIOptions() { ApiKey = this.openai_apikey });
-            var modelList = new List<string>();
-            if (!string.IsNullOrEmpty(this.openai_model)) modelList.Add(this.openai_model);
-            foreach (string m in new[] {
-                Betalgo.Ranul.OpenAI.ObjectModels.Models.Gpt_4o_mini,
-                Betalgo.Ranul.OpenAI.ObjectModels.Models.Gpt_4o,
-            }) {
-                if (!modelList.Contains(m)) modelList.Add(m);
-            }
-            string[] models = modelList.ToArray();
+            string[] models = OpenAiModels(this.openai_model);
             string lastError = "Unknown Error";
             for (int i = 0; i < models.Length; i++) {
                 var result = await service.ChatCompletion.CreateCompletion(
@@ -445,6 +437,18 @@ namespace SecondBot.Client {
                 }
             }
             throw new Exception(lastError);
+        }
+
+        internal static string[] OpenAiModels(string? configuredModel) {
+            var models = new List<string>();
+            if (!string.IsNullOrEmpty(configuredModel)) models.Add(configuredModel);
+            foreach (string model in new[] {
+                Betalgo.Ranul.OpenAI.ObjectModels.Models.Gpt_4o_mini,
+                Betalgo.Ranul.OpenAI.ObjectModels.Models.Gpt_4o,
+            }) {
+                if (!models.Contains(model)) models.Add(model);
+            }
+            return models.ToArray();
         }
 
         async void chatgpt(UUID fromUUID, string fromName, string message ,int type) {

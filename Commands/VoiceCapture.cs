@@ -17,12 +17,15 @@ namespace _2ndbot.Commands {
         });
         private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         private readonly VoiceTranscription transcription;
+        private readonly Action<string, CancellationToken>? onTranscript;
         private int droppedFrames;
         private int disposed;
 
-        public VoiceCapture(AudioFormat format, VoiceTranscription transcription) : base(format) {
+        public VoiceCapture(AudioFormat format, VoiceTranscription transcription,
+            Action<string, CancellationToken>? onTranscript = null) : base(format) {
             if (format.SampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(format));
             this.transcription = transcription;
+            this.onTranscript = onTranscript;
             _ = ProcessFramesAsync();
             _ = ProcessClipsAsync();
         }
@@ -76,8 +79,10 @@ namespace _2ndbot.Commands {
                 await foreach (var clip in clips.Reader.ReadAllAsync(cancellation.Token)) {
                     try {
                         string text = await transcription.TranscribeAsync(clip, cancellation.Token);
-                        if (!string.IsNullOrWhiteSpace(text))
+                        if (!string.IsNullOrWhiteSpace(text)) {
                             Console.WriteLine("voice: transcript: " + text.Replace('\r', ' ').Replace('\n', ' '));
+                            onTranscript?.Invoke(text, cancellation.Token);
+                        }
                     } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
                         break;
                     } catch (HttpRequestException ex) {

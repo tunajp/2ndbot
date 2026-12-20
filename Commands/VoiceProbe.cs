@@ -12,6 +12,7 @@ namespace _2ndbot.Commands {
     public class VoiceProbe : IDisposable {
         private readonly GridClient client;
         private readonly VoiceTranscription transcription;
+        private readonly VoiceBackchannel backchannel;
         private readonly object captureLock = new object();
         private Mixer? mixer;
         private VoiceCapture? capture;
@@ -20,9 +21,20 @@ namespace _2ndbot.Commands {
         private bool started = false;
         private DateTime lastAudioLog = DateTime.MinValue;
 
-        public VoiceProbe(GridClient client, string? geminiKey, string? geminiModel, string? openaiKey) {
+        public VoiceProbe(GridClient client, string? geminiKey, string? geminiModel, string? openaiKey,
+            string? openaiModel, string botDirectory) {
             this.client = client;
             transcription = new VoiceTranscription(geminiKey, geminiModel, openaiKey);
+            var classifier = new VoiceBackchannelClassifier(geminiKey, geminiModel, openaiKey, openaiModel);
+            backchannel = new VoiceBackchannel(botDirectory, AppContext.BaseDirectory, classifier.ClassifyAsync,
+                () => !disposed && voice?.Connected == true,
+                async (name, path, started, token) => {
+                    var current = voice;
+                    if (current == null || !current.Connected || current.AudioDevice.Source?.IsAudioSourcePaused() != true)
+                        return;
+                    await VoiceBackchannel.PlayAsync(current.AudioDevice, path, started,
+                        () => !disposed && current.Connected && current.AudioDevice.Source?.IsAudioSourcePaused() == true, token);
+                });
         }
 
         public void Start() {
@@ -52,6 +64,10 @@ namespace _2ndbot.Commands {
                     }
                     Console.WriteLine("voice: audio source restricted to Opus");
 
+                    try { System.IO.Directory.CreateDirectory(backchannel.BotVoiceDirectory); }
+                    catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException) {
+                        Console.WriteLine("voice: backchannel directory unavailable: " + ex.GetType().Name);
+                    }
                     if (transcription.Enabled) {
                         voice.AudioDevice.OnPlaybackActiveChanged += OnPlaybackActiveChanged;
                     } else {
@@ -118,7 +134,8 @@ namespace _2ndbot.Commands {
                 }
                 if (nextMixer != null) {
                     try {
-                        capture = new VoiceCapture(nextMixer.Format, transcription);
+                        capture = new VoiceCapture(nextMixer.Format, transcription,
+                            (text, token) => _ = backchannel.HandleAsync(text, token));
                         nextMixer.AddAnalyzer(capture);
                         mixer = nextMixer;
                         Console.WriteLine("voice: transcription listening");
