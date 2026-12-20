@@ -32,8 +32,14 @@ namespace _2ndbot.Commands {
                 () => !disposed && voice?.Connected == true,
                 async (name, path, started, token) => {
                     var current = voice;
-                    if (current == null || !current.Connected || current.AudioDevice.Source?.IsAudioSourcePaused() != true)
+                    if (current == null || !current.Connected) {
+                        Console.WriteLine("voice: backchannel unavailable (not connected)");
                         return;
+                    }
+                    if (current.AudioDevice.Source?.IsAudioSourcePaused() != true) {
+                        Console.WriteLine("voice: backchannel unavailable (microphone not paused)");
+                        return;
+                    }
                     await VoiceBackchannel.PlayAsync(current.AudioDevice, path, started,
                         () => !disposed && current.Connected && current.AudioDevice.Source?.IsAudioSourcePaused() == true, token);
                 });

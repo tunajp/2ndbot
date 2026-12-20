@@ -81,6 +81,8 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 
 相槌は文字起こしを別途 Gemini / ChatGPT に送って判定し、マイク入力を停止したままボイスに流します。本返答はテキストチャットのままです。BOTフォルダの `voice/` に `un.wav`（うん）、`unun.wav`（うんうん）、`uun.wav`（うーん？）、`hee.wav`（へぇー！）、`ahaha.wav`（あはは！）、`naruhodo.wav`（なるほどー）を置くと、それぞれ差し替えられます。ファイルごとに、BOTフォルダにない場合は実行ファイル横の `voice/` の同名ファイルを使います。既定ファイルを同梱する場合はリポジトリの `voice/` に置いてビルドしてください。WAV が一つもなければ判定・再生は行いません。不正なファイルはエラーを出し、別のファイルには置き換えません。対応形式は WAV（PCM など、SoundFlow / MiniAudio がデコードできる形式）です。再生は10秒以上間隔を空け、同じ種類を連続して再生しません。
 
+`voice: backchannel encoded frames=...` はエンコードされたフレーム数で、相手への到達や再生を保証するものではありません。
+
 ### friends.json（仲いい人リスト）
 
 ルートにある `friends_sample.json` を、BOTフォルダ（`bots/<firstname>_<lastname>/`）へ `friends.json` としてコピーして編集します。ファイルが無い場合は空リストです（伝言等は使えません）。編集は再起動なしで反映されます（壊れた JSON では前の設定を保持します）。

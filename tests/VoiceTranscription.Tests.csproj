@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Concentus" Version="2.2.2" />
     <ProjectReference Include="..\2ndbot.csproj" />
   </ItemGroup>
 </Project>

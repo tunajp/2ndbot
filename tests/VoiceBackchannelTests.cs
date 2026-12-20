@@ -98,34 +98,52 @@ internal static class BackchannelTests {
                     (short)(8000 * Math.Sin(2 * Math.PI * 500 * i / 48000)));
             await File.WriteAllBytesAsync(customUn, tone);
             int startedCount = 0, packets = 0, crossings = 0;
+            var encodedPackets = new List<(uint Duration, byte[] Packet)>();
+            var device = VoiceTransportTests.CreateAudioDevice();
+            device.OnAudioSourceEncodedSample += (duration, packet) => encodedPackets.Add((duration, packet));
             short previous = 0;
             using var opus = OpusCodecFactory.CreateDecoder(48000, 2);
             var decoded = new short[1920];
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            await VoiceBackchannel.PlayAsync(customUn, () => startedCount++, () => true,
-                (duration, packet) => {
-                    if (duration != 960 || OpusPacketInfo.GetNumSamples(packet, 48000) != 960 ||
-                        OpusPacketInfo.GetNumEncodedChannels(packet) != 2)
-                        throw new Exception("incorrect Opus channel count or duration");
-                    if (opus.Decode(packet, decoded, 960) != 960) throw new Exception("incorrect decoded length");
-                    for (int i = 0; i < decoded.Length; i += 2) {
-                        if (Math.Abs(decoded[i] - decoded[i + 1]) > 50) throw new Exception("stereo channels differ");
-                        if (previous <= 0 && decoded[i] > 0) crossings++;
-                        previous = decoded[i];
-                    }
-                    packets++;
-                }, CancellationToken.None);
-            int expectedPackets = (inputSamples + 959) / 960;
+            await VoiceBackchannel.PlayAsync(device, customUn, () => startedCount++, () => true, CancellationToken.None);
             double elapsed = stopwatch.Elapsed.TotalSeconds;
+            foreach (var (duration, packet) in encodedPackets) {
+                if (duration != 960 || OpusPacketInfo.GetNumSamples(packet, 48000) != 960 ||
+                    OpusPacketInfo.GetNumEncodedChannels(packet) != 1)
+                    throw new Exception("incorrect Opus channel count or duration");
+                if (opus.Decode(packet, decoded, 960) != 960) throw new Exception("incorrect decoded length");
+                for (int i = 0; i < decoded.Length; i += 2) {
+                    if (Math.Abs(decoded[i] - decoded[i + 1]) > 50) throw new Exception("stereo channels differ");
+                    if (previous <= 0 && decoded[i] > 0) crossings++;
+                    previous = decoded[i];
+                }
+                packets++;
+            }
+            int expectedPackets = (inputSamples + 959) / 960;
             double expectedSeconds = expectedPackets * 0.02;
             if (startedCount != 1 || packets != expectedPackets ||
                 Math.Abs(elapsed - expectedSeconds) > 0.35 ||
                 Math.Abs(crossings / expectedSeconds - 500) > 20)
                 throw new Exception("WAV playback duration or pitch changed");
+            var brokenDevice = VoiceTransportTests.CreateAudioDevice();
+            brokenDevice.OnAudioSourceEncodedSample += (_, _) => throw new InvalidOperationException("test failure");
+            bool failed = false;
+            startedCount = 0;
+            try {
+                await VoiceBackchannel.PlayAsync(brokenDevice, customUn, () => startedCount++, () => true,
+                    CancellationToken.None);
+            } catch (InvalidOperationException) {
+                failed = true;
+            }
+            if (!failed || startedCount != 0) throw new Exception("failed audio feed reported playback started");
+            packets = 0;
+            await VoiceBackchannel.PlayAsync(customUn, () => startedCount++, () => false,
+                pcm => packets++, CancellationToken.None);
+            if (packets != 0 || startedCount != 0) throw new Exception("disconnected playback sent audio");
             using (var playbackCancel = new CancellationTokenSource()) {
                 packets = 0;
                 try {
-                    await VoiceBackchannel.PlayAsync(customUn, () => { }, () => true, (duration, packet) => {
+                    await VoiceBackchannel.PlayAsync(customUn, () => { }, () => true, pcm => {
                         packets++;
                         playbackCancel.Cancel();
                     }, playbackCancel.Token);
@@ -141,13 +159,13 @@ internal static class BackchannelTests {
             await File.WriteAllBytesAsync(customUn, stereo);
             packets = 0;
             await VoiceBackchannel.PlayAsync(customUn, () => { }, () => true,
-                (duration, packet) => packets++, CancellationToken.None);
+                pcm => packets++, CancellationToken.None);
             if (packets != expectedPackets)
                 throw new Exception("stereo 24 kHz WAV was not resampled to mono 48 kHz");
             await File.WriteAllBytesAsync(customUn, new byte[] { 1, 2, 3 });
             try {
                 await VoiceBackchannel.PlayAsync(customUn, () => throw new Exception("invalid WAV played"), () => true,
-                    (duration, packet) => { }, CancellationToken.None);
+                    pcm => { }, CancellationToken.None);
                 throw new Exception("invalid WAV accepted");
             } catch (SoundFlow.Backends.MiniAudio.MiniaudioException) {
             }
@@ -174,13 +192,17 @@ internal static class BackchannelTests {
         int read;
         while ((read = source.Decode(block)) > 0) original.AddRange(block.AsSpan(0, read).ToArray());
         var received = new List<short>();
+        var encodedPackets = new List<(uint Duration, byte[] Packet)>();
+        var device = VoiceTransportTests.CreateAudioDevice();
+        device.OnAudioSourceEncodedSample += (duration, packet) => encodedPackets.Add((duration, packet));
         using var decoder = OpusCodecFactory.CreateDecoder(48000, 2);
         var pcm = new short[1920];
-        await VoiceBackchannel.PlayAsync(path, () => { }, () => true, (duration, packet) => {
+        await VoiceBackchannel.PlayAsync(device, path, () => { }, () => true, CancellationToken.None);
+        foreach (var (duration, packet) in encodedPackets) {
             if (duration != 960 || decoder.Decode(packet, pcm, 960) != 960)
                 throw new Exception("invalid bundled WAV packet");
             for (int i = 0; i < pcm.Length; i += 2) received.Add(pcm[i]);
-        }, CancellationToken.None);
+        }
         if (received.Count != ((original.Count + 959) / 960) * 960)
             throw new Exception("bundled WAV duration changed");
         double best = 0;

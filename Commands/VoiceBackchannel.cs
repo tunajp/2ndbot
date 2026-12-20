@@ -3,8 +3,6 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Diagnostics;
-using Concentus;
-using Concentus.Enums;
 using LibreMetaverse;
 using SecondBot.Client;
 using SoundFlow.Backends.MiniAudio;
@@ -76,26 +74,47 @@ namespace _2ndbot.Commands {
             }
         }
 
-        public static Task PlayAsync(AudioDevice device, string path, Action started,
-            Func<bool> connected, CancellationToken cancellationToken) =>
-            PlayAsync(path, started, connected,
-                (duration, packet) => device.FeedEncodedSample(duration, packet), cancellationToken);
+        public static async Task PlayAsync(AudioDevice device, string path, Action started,
+            Func<bool> connected, CancellationToken cancellationToken) {
+            int encodedFrames = 0;
+            int feedingThread = 0;
+            void OnEncoded(uint duration, byte[] packet) {
+                if (Environment.CurrentManagedThreadId == Volatile.Read(ref feedingThread) &&
+                    duration == 960 && packet.Length > 0) Interlocked.Increment(ref encodedFrames);
+            }
+            device.OnAudioSourceEncodedSample += OnEncoded;
+            try {
+                await PlayAsync(path, started, connected, pcm => {
+                    int before = Volatile.Read(ref encodedFrames);
+                    Volatile.Write(ref feedingThread, Environment.CurrentManagedThreadId);
+                    try {
+                        device.FeedPcmSamples(pcm, 1, 48000);
+                    } finally {
+                        Volatile.Write(ref feedingThread, 0);
+                    }
+                    if (Volatile.Read(ref encodedFrames) == before) {
+                        Console.WriteLine("voice: backchannel audio frame was not emitted");
+                        throw new InvalidOperationException("Audio device did not emit an Opus frame.");
+                    }
+                }, cancellationToken);
+                Console.WriteLine("voice: backchannel encoded frames=" + Volatile.Read(ref encodedFrames));
+                if (!connected()) Console.WriteLine("voice: backchannel interrupted (disconnected or microphone active)");
+            } finally {
+                device.OnAudioSourceEncodedSample -= OnEncoded;
+            }
+        }
 
         internal static async Task PlayAsync(string path, Action started, Func<bool> connected,
-            Action<uint, byte[]> feed, CancellationToken cancellationToken) {
+            Action<short[]> feed, CancellationToken cancellationToken) {
             using var stream = File.OpenRead(path);
             var format = new AudioFormat { Format = SampleFormat.F32, Channels = 1, SampleRate = 48000 };
             using var decoder = new MiniAudioCodecFactory().CreateDecoder(stream, "wav", format)
                 ?? throw new InvalidDataException("Unable to decode WAV.");
-            using var encoder = OpusCodecFactory.CreateEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_VOIP);
-            encoder.ForceChannels = 2;
-            encoder.UseInbandFEC = true;
             const int frameSize = 960;
             var samples = new float[frameSize];
-            var stereo = new short[frameSize * 2];
-            var encoded = new byte[4000];
+            var pcm = new short[frameSize];
             bool first = true;
-            var clock = Stopwatch.StartNew();
+            var clock = new Stopwatch();
             var nextPacket = TimeSpan.Zero;
             while (true) {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -105,20 +124,17 @@ namespace _2ndbot.Commands {
                     if (first) throw new InvalidDataException("Empty WAV.");
                     return;
                 }
-                Array.Clear(stereo);
-                for (int i = 0; i < count; i++) {
-                    short sample = (short)(Math.Clamp(samples[i], -1f, 1f) * short.MaxValue);
-                    stereo[i * 2] = stereo[i * 2 + 1] = sample;
-                }
-                int size = encoder.Encode(stereo, frameSize, encoded, encoded.Length);
-                if (size <= 0) throw new InvalidDataException("Opus encoding returned no packet.");
+                Array.Clear(pcm);
+                for (int i = 0; i < count; i++)
+                    pcm[i] = (short)(Math.Clamp(samples[i], -1f, 1f) * short.MaxValue);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!connected()) return;
+                if (first) clock.Start();
+                feed(pcm);
                 if (first) {
                     started();
                     first = false;
                 }
-                feed(frameSize, encoded.AsSpan(0, size).ToArray());
                 nextPacket += TimeSpan.FromMilliseconds(20);
                 var delay = nextPacket - clock.Elapsed;
                 if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken);
