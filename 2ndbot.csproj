@@ -9,6 +9,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="tests\**\*.cs" />
+    <InternalsVisibleTo Include="VoiceTranscription.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Betalgo.Ranul.OpenAI" Version="9.2.6" />
     <PackageReference Include="GalMoji" Version="0.0.1" />
     <PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0" />
