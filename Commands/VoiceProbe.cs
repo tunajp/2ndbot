@@ -13,6 +13,7 @@ namespace _2ndbot.Commands {
         private readonly GridClient client;
         private readonly VoiceTranscription transcription;
         private readonly VoiceBackchannel backchannel;
+        private readonly Action<string, CancellationToken> onTranscript;
         private readonly object captureLock = new object();
         private Mixer? mixer;
         private VoiceCapture? capture;
@@ -22,8 +23,9 @@ namespace _2ndbot.Commands {
         private DateTime lastAudioLog = DateTime.MinValue;
 
         public VoiceProbe(GridClient client, string? geminiKey, string? geminiModel, string? openaiKey,
-            string? openaiModel, string botDirectory) {
+            string? openaiModel, string botDirectory, Action<string, CancellationToken> onTranscript) {
             this.client = client;
+            this.onTranscript = onTranscript;
             transcription = new VoiceTranscription(geminiKey, geminiModel, openaiKey);
             var classifier = new VoiceBackchannelClassifier(geminiKey, geminiModel, openaiKey, openaiModel);
             backchannel = new VoiceBackchannel(botDirectory, AppContext.BaseDirectory, classifier.ClassifyAsync,
@@ -134,8 +136,11 @@ namespace _2ndbot.Commands {
                 }
                 if (nextMixer != null) {
                     try {
-                        capture = new VoiceCapture(nextMixer.Format, transcription,
-                            (text, token) => _ = backchannel.HandleAsync(text, token));
+                        capture = new VoiceCapture(nextMixer.Format, transcription, (text, token) => {
+                            _ = backchannel.HandleAsync(text, token);
+                            if (!disposed && !token.IsCancellationRequested && voice?.Connected == true)
+                                onTranscript(text, token);
+                        });
                         nextMixer.AddAnalyzer(capture);
                         mixer = nextMixer;
                         Console.WriteLine("voice: transcription listening");

@@ -2,6 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Diagnostics;
+using Concentus;
+using Concentus.Enums;
 using LibreMetaverse;
 using SecondBot.Client;
 using SoundFlow.Backends.MiniAudio;
@@ -76,16 +79,24 @@ namespace _2ndbot.Commands {
         public static Task PlayAsync(AudioDevice device, string path, Action started,
             Func<bool> connected, CancellationToken cancellationToken) =>
             PlayAsync(path, started, connected,
-                (pcm, token) => device.FeedPcmSamplesPacedAsync(pcm, 1, 48000, token), cancellationToken);
+                (duration, packet) => device.FeedEncodedSample(duration, packet), cancellationToken);
 
         internal static async Task PlayAsync(string path, Action started, Func<bool> connected,
-            Func<short[], CancellationToken, Task> feed, CancellationToken cancellationToken) {
+            Action<uint, byte[]> feed, CancellationToken cancellationToken) {
             using var stream = File.OpenRead(path);
             var format = new AudioFormat { Format = SampleFormat.F32, Channels = 1, SampleRate = 48000 };
             using var decoder = new MiniAudioCodecFactory().CreateDecoder(stream, "wav", format)
                 ?? throw new InvalidDataException("Unable to decode WAV.");
-            var samples = new float[48000];
+            using var encoder = OpusCodecFactory.CreateEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_VOIP);
+            encoder.ForceChannels = 2;
+            encoder.UseInbandFEC = true;
+            const int frameSize = 960;
+            var samples = new float[frameSize];
+            var stereo = new short[frameSize * 2];
+            var encoded = new byte[4000];
             bool first = true;
+            var clock = Stopwatch.StartNew();
+            var nextPacket = TimeSpan.Zero;
             while (true) {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!connected()) return;
@@ -94,15 +105,27 @@ namespace _2ndbot.Commands {
                     if (first) throw new InvalidDataException("Empty WAV.");
                     return;
                 }
-                var pcm = new short[count];
-                for (int i = 0; i < count; i++)
-                    pcm[i] = (short)(Math.Clamp(samples[i], -1f, 1f) * short.MaxValue);
+                Array.Clear(stereo);
+                for (int i = 0; i < count; i++) {
+                    short sample = (short)(Math.Clamp(samples[i], -1f, 1f) * short.MaxValue);
+                    stereo[i * 2] = stereo[i * 2 + 1] = sample;
+                }
+                int size = encoder.Encode(stereo, frameSize, encoded, encoded.Length);
+                if (size <= 0) throw new InvalidDataException("Opus encoding returned no packet.");
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!connected()) return;
                 if (first) {
                     started();
                     first = false;
                 }
-                await feed(pcm, cancellationToken);
-                await Task.Delay(20, cancellationToken);
+                feed(frameSize, encoded.AsSpan(0, size).ToArray());
+                nextPacket += TimeSpan.FromMilliseconds(20);
+                var delay = nextPacket - clock.Elapsed;
+                if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken);
+                else if (delay < TimeSpan.FromMilliseconds(-40)) {
+                    clock.Restart();
+                    nextPacket = TimeSpan.Zero;
+                }
             }
         }
     }

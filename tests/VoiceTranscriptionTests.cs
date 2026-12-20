@@ -88,7 +88,8 @@ using (var capture = new VoiceCapture(AudioFormat.Broadcast, openai, (text, toke
     if (handler.Calls != 1 || notified != 1) throw new Exception("speech did not reach transcription callback");
 }
 await BackchannelTests.RunAsync(wav);
-Console.WriteLine("voice transcription and backchannel offline tests passed");
+await VoiceReplyTests.RunAsync();
+Console.WriteLine("voice transcription, backchannel and reply offline tests passed");
 
 sealed class MockHandler : HttpMessageHandler {
     public string Mode = "";

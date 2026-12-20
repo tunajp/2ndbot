@@ -1,11 +1,18 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Buffers.Binary;
+using Concentus;
+using Concentus.Structs;
+using SoundFlow.Backends.MiniAudio;
+using SoundFlow.Enums;
+using SoundFlow.Structs;
 using _2ndbot.Commands;
 
 internal static class BackchannelTests {
     public static async Task RunAsync(byte[] wav) {
         await TestClassifiersAsync();
+        await TestBundledUunAsync();
 
         string root = Path.Combine(Path.GetTempPath(), "2ndbot-backchannel-test-" + Guid.NewGuid().ToString("N"));
         string bot = Path.Combine(root, "bot");
@@ -84,26 +91,63 @@ internal static class BackchannelTests {
             if (stalePlayback != 0) throw new Exception("disconnected classification played");
             connected = true;
 
-            int startedCount = 0;
-            int samples = 0;
+            var tone = (byte[])wav.Clone();
+            int inputSamples = (tone.Length - 44) / 2;
+            for (int i = 0; i < inputSamples; i++)
+                BinaryPrimitives.WriteInt16LittleEndian(tone.AsSpan(44 + i * 2),
+                    (short)(8000 * Math.Sin(2 * Math.PI * 500 * i / 48000)));
+            await File.WriteAllBytesAsync(customUn, tone);
+            int startedCount = 0, packets = 0, crossings = 0;
+            short previous = 0;
+            using var opus = OpusCodecFactory.CreateDecoder(48000, 2);
+            var decoded = new short[1920];
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             await VoiceBackchannel.PlayAsync(customUn, () => startedCount++, () => true,
-                (pcm, token) => { samples += pcm.Length; return Task.CompletedTask; }, CancellationToken.None);
-            if (startedCount != 1 || samples < 48000 || samples > 48000 * 3)
-                throw new Exception("WAV decoding did not produce expected samples");
+                (duration, packet) => {
+                    if (duration != 960 || OpusPacketInfo.GetNumSamples(packet, 48000) != 960 ||
+                        OpusPacketInfo.GetNumEncodedChannels(packet) != 2)
+                        throw new Exception("incorrect Opus channel count or duration");
+                    if (opus.Decode(packet, decoded, 960) != 960) throw new Exception("incorrect decoded length");
+                    for (int i = 0; i < decoded.Length; i += 2) {
+                        if (Math.Abs(decoded[i] - decoded[i + 1]) > 50) throw new Exception("stereo channels differ");
+                        if (previous <= 0 && decoded[i] > 0) crossings++;
+                        previous = decoded[i];
+                    }
+                    packets++;
+                }, CancellationToken.None);
+            int expectedPackets = (inputSamples + 959) / 960;
+            double elapsed = stopwatch.Elapsed.TotalSeconds;
+            double expectedSeconds = expectedPackets * 0.02;
+            if (startedCount != 1 || packets != expectedPackets ||
+                Math.Abs(elapsed - expectedSeconds) > 0.35 ||
+                Math.Abs(crossings / expectedSeconds - 500) > 20)
+                throw new Exception("WAV playback duration or pitch changed");
+            using (var playbackCancel = new CancellationTokenSource()) {
+                packets = 0;
+                try {
+                    await VoiceBackchannel.PlayAsync(customUn, () => { }, () => true, (duration, packet) => {
+                        packets++;
+                        playbackCancel.Cancel();
+                    }, playbackCancel.Token);
+                    throw new Exception("cancelled playback continued");
+                } catch (OperationCanceledException) when (playbackCancel.IsCancellationRequested) {
+                }
+                if (packets != 1) throw new Exception("cancelled playback sent extra packets");
+            }
             var stereo = (byte[])wav.Clone();
             System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(stereo.AsSpan(22), 2);
             System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(stereo.AsSpan(24), 24000);
             System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(stereo.AsSpan(32), 4);
             await File.WriteAllBytesAsync(customUn, stereo);
-            samples = 0;
+            packets = 0;
             await VoiceBackchannel.PlayAsync(customUn, () => { }, () => true,
-                (pcm, token) => { samples += pcm.Length; return Task.CompletedTask; }, CancellationToken.None);
-            if (samples < 48000 || samples > 48000 * 3)
+                (duration, packet) => packets++, CancellationToken.None);
+            if (packets != expectedPackets)
                 throw new Exception("stereo 24 kHz WAV was not resampled to mono 48 kHz");
             await File.WriteAllBytesAsync(customUn, new byte[] { 1, 2, 3 });
             try {
                 await VoiceBackchannel.PlayAsync(customUn, () => throw new Exception("invalid WAV played"), () => true,
-                    (pcm, token) => Task.CompletedTask, CancellationToken.None);
+                    (duration, packet) => { }, CancellationToken.None);
                 throw new Exception("invalid WAV accepted");
             } catch (SoundFlow.Backends.MiniAudio.MiniaudioException) {
             }
@@ -117,6 +161,40 @@ internal static class BackchannelTests {
             Directory.Delete(defaults);
             Directory.Delete(root);
         }
+    }
+
+    private static async Task TestBundledUunAsync() {
+        string path = Path.Combine(AppContext.BaseDirectory, "voice", "uun.wav");
+        using var stream = File.OpenRead(path);
+        var format = new AudioFormat { Format = SampleFormat.F32, Channels = 1, SampleRate = 48000 };
+        using var source = new MiniAudioCodecFactory().CreateDecoder(stream, "wav", format)
+            ?? throw new Exception("bundled WAV decoder unavailable");
+        var original = new List<float>();
+        var block = new float[960];
+        int read;
+        while ((read = source.Decode(block)) > 0) original.AddRange(block.AsSpan(0, read).ToArray());
+        var received = new List<short>();
+        using var decoder = OpusCodecFactory.CreateDecoder(48000, 2);
+        var pcm = new short[1920];
+        await VoiceBackchannel.PlayAsync(path, () => { }, () => true, (duration, packet) => {
+            if (duration != 960 || decoder.Decode(packet, pcm, 960) != 960)
+                throw new Exception("invalid bundled WAV packet");
+            for (int i = 0; i < pcm.Length; i += 2) received.Add(pcm[i]);
+        }, CancellationToken.None);
+        if (received.Count != ((original.Count + 959) / 960) * 960)
+            throw new Exception("bundled WAV duration changed");
+        double best = 0;
+        for (int lag = 0; lag <= 1200; lag++) {
+            double xy = 0, xx = 0, yy = 0;
+            for (int i = 0; i < original.Count && i + lag < received.Count; i += 4) {
+                double x = original[i], y = received[i + lag] / 32768.0;
+                xy += x * y;
+                xx += x * x;
+                yy += y * y;
+            }
+            if (xx > 0 && yy > 0) best = Math.Max(best, xy / Math.Sqrt(xx * yy));
+        }
+        if (best < 0.65) throw new Exception("bundled WAV waveform changed unexpectedly");
     }
 
     private static async Task TestClassifiersAsync() {
