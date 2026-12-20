@@ -38,15 +38,29 @@ namespace SecondBot.Client {
         private readonly BotData botData;
         private readonly string displayName;
         private readonly string firstPerson;
-        private readonly HttpClient? voiceHttpClient;
+        private readonly Func<HttpClient>? voiceHttpClient;
         private readonly Action<string>? voiceOutput;
         private readonly Action<bool>? voiceTyping;
+        private readonly object voiceHistoryLock = new object();
+        private readonly List<(string User, string Assistant)> voiceHistory = new();
+        private const int VoiceHistoryLimit = 10;
+
+        private List<(string User, string Assistant)> VoiceHistory() {
+            lock (this.voiceHistoryLock) return new(this.voiceHistory);
+        }
+
+        private void RecordVoiceTurn(string message, string answer) {
+            lock (this.voiceHistoryLock) {
+                this.voiceHistory.Add((message, answer));
+                if (this.voiceHistory.Count > VoiceHistoryLimit) this.voiceHistory.RemoveAt(0);
+            }
+        }
 
         public IdleTalkCommand(MyClient mclient, BotData botData, string displayName, string firstPerson = "ボク")
             : this(mclient, botData, displayName, firstPerson, null, null, null) { }
 
         internal IdleTalkCommand(MyClient mclient, BotData botData, string displayName, string firstPerson,
-            HttpClient? voiceHttpClient, Action<string>? voiceOutput, Action<bool>? voiceTyping) {
+            Func<HttpClient>? voiceHttpClient, Action<string>? voiceOutput, Action<bool>? voiceTyping) {
             this.mclient = mclient;
             this.botData = botData;
             this.displayName = displayName;
@@ -420,9 +434,13 @@ namespace SecondBot.Client {
 
         internal Task ExecuteVoiceAsync(string message, bool maySkip, CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
+            Console.WriteLine("voice: reply executing");
             this.LastIncomingAt = DateTime.Now;
             this.LastChatAt = DateTime.Now;
-            if (message.Contains("User not online")) return Task.CompletedTask;
+            if (message.Contains("User not online")) {
+                Console.WriteLine("voice: reply unavailable (filtered transcript)");
+                return Task.CompletedTask;
+            }
             return this.chatApi == ChatApi.chatgpt
                 ? this.chatgpt(UUID.Zero, "", message, 0, maySkip, true, cancellationToken)
                 : this.gemini(UUID.Zero, "", message, 0, maySkip, true, cancellationToken);
@@ -435,7 +453,7 @@ namespace SecondBot.Client {
             bool hideErrorDetails = false, CancellationToken cancellationToken = default) {
             var service = new Betalgo.Ranul.OpenAI.Managers.OpenAIService(
                 new Betalgo.Ranul.OpenAI.OpenAIOptions() { ApiKey = this.openai_apikey },
-                hideErrorDetails ? this.voiceHttpClient : null);
+                hideErrorDetails ? this.voiceHttpClient?.Invoke() : null);
             string[] models = OpenAiModels(this.openai_model);
             string lastError = "Unknown Error";
             for (int i = 0; i < models.Length; i++) {
@@ -512,13 +530,20 @@ namespace SecondBot.Client {
                         messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(item.User));
                         messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant(item.Assistant));
                     }
+                } else {
+                    foreach (var item in this.VoiceHistory()) {
+                        messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(item.User));
+                        messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromAssistant(item.Assistant));
+                    }
                 }
                 // 口調を調整する
                 //message += @"。一人称はボクで可愛い女の子口調で答えてください";
 
                 messages.Add(Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(message));
 
+                if (isVoice) Console.WriteLine("voice: reply API request (ChatGPT)");
                 string answer = await this.ChatGptCompleteAsync(messages, 500, isVoice, cancellationToken);
+                if (isVoice) Console.WriteLine("voice: reply API response (ChatGPT)");
                 cancellationToken.ThrowIfCancellationRequested();
                 if (answer.Length == 0) throw new Exception("ChatGPT returned empty answer");
                 if (maySkip && answer.Contains("[[skip]]")) {
@@ -526,17 +551,20 @@ namespace SecondBot.Client {
                     else Console.WriteLine("skip reply (not addressed to me): " + fromName + ": " + message);
                     return;
                 }
+                if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
                 string? naturalAction = NaturalAction.Extract(answer, isVoice ? "" : fromUUID.ToString(), isVoice ? 1 : type, out string cleaned);
                 if (cleaned.Length == 0) cleaned = "うん！";
                 if (!isVoice) Console.WriteLine(cleaned);
                 this.SendReply(fromUUID, cleaned, type, isVoice);
-                if (!isVoice) this.RecordTurn(fromUUID, fromName, message, cleaned);
+                if (isVoice) this.RecordVoiceTurn(message, cleaned);
+                else this.RecordTurn(fromUUID, fromName, message, cleaned);
                 if (naturalAction != null) {
                     Console.WriteLine("natural action: " + naturalAction + " (invited by " + fromName + ")");
                     this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
                 }
 
             } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+                if (isVoice) Console.WriteLine("voice: reply cancelled");
             } catch (Exception e) {
                 Console.WriteLine(isVoice ? "voice: reply failed: " + e.GetType().Name : e.Message);
                 if (isVoice && cancellationToken.IsCancellationRequested) return;
@@ -559,6 +587,7 @@ namespace SecondBot.Client {
         private void SendReply(UUID fromUUID, string message, int type, bool isVoice) {
             if (isVoice && this.voiceOutput != null) this.voiceOutput(message);
             else this.mclient.Say(fromUUID, message, 0, type);
+            if (isVoice) Console.WriteLine("voice: reply sent");
         }
 
         // 日本時間の時間帯を伝えて、挨拶や話題を合わせられるようにする。
@@ -577,7 +606,7 @@ namespace SecondBot.Client {
         private string ConversationInstruction(UUID fromUUID, int type, bool isClose, bool isVoice,
             bool maySkip, List<string> recentLines) {
             string context = isVoice
-                ? "\n入力は話者不明の「近くの声」の文字起こしです。話者の名前は分かりません。名前を推測したり名前で呼んだりしないでください。"
+                ? "\n入力は話者不明の「近くの声」の文字起こしです。発言ごとに話者が違う可能性があります。話者の名前や同一性を推測したり名前で呼んだりしないでください。"
                 : (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。")
                     + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0)
                     + this.CommandGuideInstruction();
@@ -639,6 +668,11 @@ namespace SecondBot.Client {
                         AddTurn("user", item.User);
                         AddTurn("model", item.Assistant);
                     }
+                } else {
+                    foreach (var item in this.VoiceHistory()) {
+                        AddTurn("user", item.User);
+                        AddTurn("model", item.Assistant);
+                    }
                 }
                 AddTurn("user", message);
 
@@ -655,9 +689,11 @@ namespace SecondBot.Client {
                 string json = System.Text.Json.JsonSerializer.Serialize(requestObject);
                 {
                     var gemini = isVoice
-                        ? new GeminiClient(this.gemini_apikey, this.gemini_model, hideErrorDetails: true, httpClient: this.voiceHttpClient)
+                        ? new GeminiClient(this.gemini_apikey, this.gemini_model, hideErrorDetails: true, httpClient: this.voiceHttpClient?.Invoke())
                         : this.geminiClient!;
+                    if (isVoice) Console.WriteLine("voice: reply API request (Gemini)");
                     string responseText = await gemini.GenerateContentAsync(json, cancellationToken);
+                    if (isVoice) Console.WriteLine("voice: reply API response (Gemini)");
                     cancellationToken.ThrowIfCancellationRequested();
                     using (var document = System.Text.Json.JsonDocument.Parse(responseText)) {
                         string answer = "";
@@ -679,12 +715,14 @@ namespace SecondBot.Client {
                             else Console.WriteLine("skip reply (not addressed to me): " + fromName + ": " + message);
                             return;
                         }
+                        if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
                         string? naturalAction = NaturalAction.Extract(answer, isVoice ? "" : fromUUID.ToString(), isVoice ? 1 : type, out string cleaned);
                         if (cleaned.Length == 0) cleaned = "うん！";
                         if (!isVoice) Console.WriteLine(cleaned);
                         this.SendReply(fromUUID, cleaned, type, isVoice);
 
-                        if (!isVoice) this.RecordTurn(fromUUID, fromName, message, cleaned);
+                        if (isVoice) this.RecordVoiceTurn(message, cleaned);
+                        else this.RecordTurn(fromUUID, fromName, message, cleaned);
                         if (naturalAction != null) {
                             Console.WriteLine("natural action: " + naturalAction + " (invited by " + fromName + ")");
                             this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
@@ -693,6 +731,7 @@ namespace SecondBot.Client {
                 }
 
             } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+                if (isVoice) Console.WriteLine("voice: reply cancelled");
             } catch (Exception e) {
                 Console.WriteLine(isVoice ? "voice: reply failed: " + e.GetType().Name : e.Message);
                 if (isVoice && cancellationToken.IsCancellationRequested) return;

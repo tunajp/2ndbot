@@ -449,8 +449,10 @@ namespace SecondBot.Client {
         private async Task HandleVoiceTranscriptAsync(string text, CancellationToken token) {
             try {
                 if (token.IsCancellationRequested) return;
+                Console.WriteLine("voice: reply transcript received");
                 this.lastPublicChatDateTime = DateTime.Now;
-                bool addressed = this.IsAddressedToBot(text, token);
+                bool addressed = this.IsAddressedToBot(text, token) ||
+                    _2ndbot.Commands.VoiceAddressing.IsAddressed(text, this.nicknames, this.tagger, token);
                 bool enabled = this.chatApi == ChatApi.gemini
                     ? !string.IsNullOrWhiteSpace(this.gemini_apikey)
                     : !string.IsNullOrWhiteSpace(this.openai_apikey);

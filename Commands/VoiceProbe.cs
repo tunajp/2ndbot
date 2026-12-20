@@ -244,6 +244,8 @@ namespace _2ndbot.Commands {
                             _ = backchannel.HandleAsync(text, token);
                             if (!disposed && !token.IsCancellationRequested && voice?.Connected == true)
                                 onTranscript(text, token);
+                            else
+                                Console.WriteLine("voice: reply unavailable (voice disconnected or cancelled)");
                         });
                         nextMixer.AddAnalyzer(capture);
                         mixer = nextMixer;

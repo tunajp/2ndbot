@@ -6,12 +6,79 @@ using SecondBot.Client;
 
 internal static class VoiceReplyTests {
     public static async Task RunAsync() {
+        TestAddressing();
         await TestGateAsync();
         foreach (var api in new[] { ChatApi.gemini, ChatApi.chatgpt }) {
             await TestProviderAsync(api, maySkip: true);
             await TestProviderAsync(api, maySkip: false);
+            await TestHistoryAsync(api);
         }
         await TestCancelledReplyAsync();
+    }
+
+    private static void TestAddressing() {
+        var tagger = NMeCab.Specialized.MeCabIpaDicTagger.Create();
+        bool Match(string text, params string[] names) =>
+            VoiceAddressing.IsAddressed(text, names, tagger, CancellationToken.None);
+        foreach (string text in new[] { "立川君、こんにちは", "橘君、こんにちは", "立科、こんにちは" })
+            if (!Match(text, "立川君")) throw new Exception("voice name recognition missed: " + text);
+        foreach (string text in new[] { "田中君、こんにちは", "今日は楽しいね", "立方体がある" })
+            if (Match(text, "立川君")) throw new Exception("unrelated voice matched a nickname: " + text);
+        if (Match("橘君", "", "立") || Match("こんにちは"))
+            throw new Exception("short or empty nickname matched");
+    }
+
+    private static async Task TestHistoryAsync(ChatApi initialApi) {
+        string root = Path.Combine(Path.GetTempPath(), "2ndbot-voice-history-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string version = Path.Combine(root, "data-version.txt");
+        await File.WriteAllTextAsync(version, "1");
+        try {
+            var bot = new BotData("test", "bot", root);
+            var handler = new HistoryHandler();
+            using var http = new TestHttpClients(handler);
+            var output = new List<string>();
+            var talk = new IdleTalkCommand(new MyClient(), bot, "BOT", "ボク", http.Create, output.Add, _ => { }) {
+                RecentChatLines = new List<string> { "Sensitive Speaker: private context" }
+            };
+            void SetApi(ChatApi api) => talk.setKeys(api, "fake-key", "fake-key", null);
+            async Task Turn(string text, string answer, bool maySkip = false) {
+                handler.Answers.Enqueue(answer);
+                await talk.ExecuteVoiceAsync(text, maySkip, CancellationToken.None);
+            }
+            SetApi(initialApi);
+            await Turn("第一声", "返答1");
+            await Turn("見送る", "[[skip]]", true);
+            await Turn("エラー", "ERROR");
+            await Turn("指名", "[[skip]]");
+            if (output.Count != 3 || output[0] != "返答1" || output[2] != "うん！")
+                throw new Exception("voice skip, error or addressed reply handling failed");
+
+            SetApi(initialApi == ChatApi.gemini ? ChatApi.chatgpt : ChatApi.gemini);
+            await Turn("続き", "返答2");
+            var expected = new[] {
+                ("user", "第一声"), ("assistant", "返答1"),
+                ("user", "指名"), ("assistant", "うん！"), ("user", "続き")
+            };
+            if (!handler.Requests[^1].SequenceEqual(expected))
+                throw new Exception("voice history included skipped/failed turns or had incorrect order");
+
+            for (int i = 0; i < 10; i++) await Turn("発言" + i, "返答" + i);
+            await Turn("検証", "了解");
+            var latest = handler.Requests[^1];
+            if (latest.Count != 21 || latest[^1] != ("user", "検証") ||
+                latest.Take(20).Where((entry, index) =>
+                    entry != (index % 2 == 0 ? "user" : "assistant",
+                        (index % 2 == 0 ? "発言" : "返答") + (index / 2))).Any())
+                throw new Exception("voice history did not retain the last ten complete turns");
+            if (Directory.GetFiles(Path.Combine(root, "memory")).Length != 0)
+                throw new Exception("voice history was persisted as speaker memory");
+        } finally {
+            File.Delete(version);
+            Directory.Delete(Path.Combine(root, "log"));
+            Directory.Delete(Path.Combine(root, "memory"));
+            Directory.Delete(root);
+        }
     }
 
     private static async Task TestCancelledReplyAsync() {
@@ -22,9 +89,9 @@ internal static class VoiceReplyTests {
         try {
             var bot = new BotData("test", "bot", root);
             var handler = new ReplyHandler(ChatApi.gemini, true) { Delay = true };
-            using var http = new HttpClient(handler);
+            using var http = new TestHttpClients(handler);
             var output = new List<string>();
-            var talk = new IdleTalkCommand(new MyClient(), bot, "BOT", "ボク", http, output.Add, _ => { });
+            var talk = new IdleTalkCommand(new MyClient(), bot, "BOT", "ボク", http.Create, output.Add, _ => { });
             talk.setKeys(ChatApi.gemini, null, "fake-key", null);
             using var cancel = new CancellationTokenSource();
             Task reply = talk.ExecuteVoiceAsync("こんにちは", true, cancel.Token);
@@ -33,6 +100,10 @@ internal static class VoiceReplyTests {
             handler.Release.SetResult();
             await reply;
             if (output.Count != 0) throw new Exception("cancelled voice request sent a reply");
+            handler.Delay = false;
+            await talk.ExecuteVoiceAsync("こんにちは", true, CancellationToken.None);
+            if (handler.InputOccurrences.Count != 2 || handler.InputOccurrences[1] != 1)
+                throw new Exception("cancelled voice request was added to history");
         } finally {
             File.Delete(version);
             Directory.Delete(Path.Combine(root, "log"));
@@ -91,10 +162,10 @@ internal static class VoiceReplyTests {
         try {
             var bot = new BotData("test", "bot", root);
             var handler = new ReplyHandler(api, maySkip);
-            using var http = new HttpClient(handler);
+            using var http = new TestHttpClients(handler);
             var output = new List<string>();
             var typing = new List<bool>();
-            var talk = new IdleTalkCommand(new MyClient(), bot, "BOT", "ボク", http, output.Add, typing.Add) {
+            var talk = new IdleTalkCommand(new MyClient(), bot, "BOT", "ボク", http.Create, output.Add, typing.Add) {
                 RecentChatLines = new List<string> { "Sensitive Speaker: private context 12345678-1234-1234-1234-123456789abc" }
             };
             talk.setKeys(api, "fake-key", "fake-key", null);
@@ -122,15 +193,66 @@ internal static class VoiceReplyTests {
         public void Advance(TimeSpan amount) => ticks += amount.Ticks;
     }
 
+    private sealed class TestHttpClients(HttpMessageHandler handler) : IDisposable {
+        private readonly List<HttpClient> clients = new();
+        public HttpClient Create() {
+            var client = new HttpClient(handler, disposeHandler: false);
+            clients.Add(client);
+            return client;
+        }
+        public void Dispose() {
+            foreach (var client in clients) client.Dispose();
+            handler.Dispose();
+        }
+    }
+
+    private sealed class HistoryHandler : HttpMessageHandler {
+        public readonly Queue<string> Answers = new();
+        public readonly List<List<(string Role, string Text)>> Requests = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
+            string payload = await request.Content!.ReadAsStringAsync(token);
+            using var json = JsonDocument.Parse(payload);
+            if (payload.Contains("Sensitive Speaker") || payload.Contains("00000000-0000-0000-0000-000000000000"))
+                throw new Exception("private context leaked into voice history");
+            bool gemini = request.RequestUri!.Host.Contains("googleapis.com");
+            var turns = new List<(string, string)>();
+            foreach (var item in json.RootElement.GetProperty(gemini ? "contents" : "messages").EnumerateArray()) {
+                string role = item.GetProperty("role").GetString()!;
+                if (role == "system") continue;
+                string text = gemini
+                    ? item.GetProperty("parts")[0].GetProperty("text").GetString()!
+                    : item.GetProperty("content").GetString()!;
+                turns.Add((role == "model" ? "assistant" : role, text));
+            }
+            Requests.Add(turns);
+            string answer = Answers.Dequeue();
+            if (answer == "ERROR") return new HttpResponseMessage(HttpStatusCode.BadRequest) {
+                Content = new StringContent("{\"error\":{\"code\":\"invalid_request\",\"message\":\"error\"}}")
+            };
+            string content = gemini
+                ? JsonSerializer.Serialize(new { candidates = new[] { new { content = new { parts = new[] { new { text = answer } } } } } })
+                : JsonSerializer.Serialize(new {
+                    id = "test", @object = "chat.completion", created = 1, model = "test",
+                    choices = new[] { new { index = 0, message = new { role = "assistant", content = answer }, finish_reason = "stop" } }
+                });
+            return new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(content, Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
     private sealed class ReplyHandler(ChatApi api, bool maySkip) : HttpMessageHandler {
         public int Calls;
         public bool Delay;
+        public readonly List<int> InputOccurrences = new();
         public TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
             Calls++;
             string payload = await request.Content!.ReadAsStringAsync(token);
             using var json = JsonDocument.Parse(payload);
+            InputOccurrences.Add(Strings(json.RootElement).Count(value => value == "こんにちは"));
             string normalized = string.Join("\n", Strings(json.RootElement));
             if (normalized.Contains("Sensitive Speaker") || normalized.Contains("12345678-1234-1234-1234-123456789abc") ||
                 normalized.Contains("00000000-0000-0000-0000-000000000000"))
