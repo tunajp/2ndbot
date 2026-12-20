@@ -29,6 +29,8 @@ namespace SecondBot.Client {
 
         // 全レスモードで名前を呼ばれていないとき true。自分宛てでない会話なら黙る。
         public bool MaySkipReply;
+        // ランダム発言で流した記事を覚えて重複を避ける。
+        private readonly RandomSpeechPicker randomSpeech = new RandomSpeechPicker();
         public DateTime LastChatAt = DateTime.Now;
         public DateTime LastIncomingAt = DateTime.MinValue;
         public List<string> RecentChatLines = new List<string>();
@@ -638,67 +640,81 @@ namespace SecondBot.Client {
             }
         }
 
+        // ランダム発言: togetter／はてなブックマークのホットエントリーから
+        // まだ流していない記事を1件選んで流す (割合は従来どおり
+        // togetter 2割・はてぶ 8割)。取得に失敗したら近くのチャットでは
+        // 喋らず、ログにだけ残す。
         public async void rondomMessage() {
             this.mclient.Self.Chat(string.Empty, 0, ChatType.StartTyping);
             this.mclient.Self.AnimationStart(Animations.TYPE, false);
-
-            Random r = new System.Random();
-            int nextAction = r.Next(0, 50); // 0-49
-            // togetter 10
-            // はてぶ 40
-            if (nextAction < 10) {
-                // togetter
-                try {
-                    using (var client = new HttpClient()) {
-                        var URL = "https://togetter.com/rss/hot";
-                        var response = await client.GetAsync(URL);
-                        if(response.IsSuccessStatusCode) {
-                            var _response = await response.Content.ReadAsStringAsync();
-                            var document = XDocument.Parse(_response);
-                            XElement? xml = document.Root;
-                            if (xml == null) return;
-                            XElement? channel = xml.Element("channel");
-                            IEnumerable<XElement>? items = channel?.Elements("item");
-                            var mes = items?.ElementAt(nextAction)?.Element("title")?.Value;
-                            if (this.mclient.galMojiMode) mes = this.mclient.GetGalMoji(mes);
-                            mes += " " + items?.ElementAt(nextAction)?.Element("link")?.Value;
-                            this.mclient.Say(UUID.Zero, mes, 0, 0, false);
-                        } else {
-                            this.mclient.Say(UUID.Zero, "error", 0, 0);
-                        }
+            try {
+                bool togetter = new System.Random().Next(0, 50) < 10;
+                string source = togetter ? "togetter" : "hatena";
+                string url = togetter
+                    ? "https://togetter.com/rss/hot"
+                    : "https://b.hatena.ne.jp/hotentry/general.rss";
+                List<RandomSpeechItem> items;
+                using (var client = new HttpClient()) {
+                    client.Timeout = TimeSpan.FromSeconds(15);
+                    var response = await client.GetAsync(url);
+                    if (!response.IsSuccessStatusCode) {
+                        Console.WriteLine("random speech: " + source
+                            + " fetch failed: HTTP " + (int)response.StatusCode);
+                        return;
                     }
-                } catch (Exception e) {
-                    this.mclient.Say(UUID.Zero, e.Message, 0, 0);
+                    string body = await response.Content.ReadAsStringAsync();
+                    items = ParseFeedItems(body, togetter);
+                }
+                RandomSpeechItem? picked = this.randomSpeech.Pick(items);
+                if (picked == null) {
+                    Console.WriteLine("random speech: " + source
+                        + " has no usable items (items=" + items.Count + ")");
+                    return;
+                }
+                // 実データの確認用: 件数と覚えている数、選んだ記事を残す。
+                Console.WriteLine("random speech: " + source
+                    + " items=" + items.Count
+                    + " remembered=" + this.randomSpeech.PostedCount
+                    + " title=" + picked.Title);
+                string mes = picked.Title;
+                if (this.mclient.galMojiMode) mes = this.mclient.GetGalMoji(mes);
+                mes += " " + picked.Link;
+                this.mclient.Say(UUID.Zero, mes, 0, 0, false);
+            } catch (Exception e) {
+                Console.WriteLine("random speech failed: " + e.Message);
+            } finally {
+                this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
+                this.mclient.Self.AnimationStop(Animations.TYPE, false);
+                // 失敗しても次回まで間隔を空ける (1秒タイマーで
+                // 取得を繰り返さないため)。
+                this.LastChatAt = DateTime.Now;
+            }
+        }
+
+        // RSSからタイトルとリンクの一覧を取り出す。togetterは
+        // channel/item、はてぶはRSS 1.0のitem要素。
+        private static List<RandomSpeechItem> ParseFeedItems(string body, bool togetter) {
+            var items = new List<RandomSpeechItem>();
+            XDocument document = XDocument.Parse(body);
+            XElement? root = document.Root;
+            if (root == null) return items;
+            if (togetter) {
+                XElement? channel = root.Element("channel");
+                if (channel == null) return items;
+                foreach (XElement item in channel.Elements("item")) {
+                    items.Add(new RandomSpeechItem(
+                        item.Element("title")?.Value ?? "",
+                        item.Element("link")?.Value ?? ""));
                 }
             } else {
-                // はてぶ
-                try {
-                    using (var client = new HttpClient()) {
-                        var URL = "https://b.hatena.ne.jp/hotentry/general.rss";
-                        XNamespace d = "http://purl.org/rss/1.0/";
-                        XNamespace dc = "http://purl.org/dc/elements/1.1/";
-                        var response = await client.GetAsync(URL);
-                        if(response.IsSuccessStatusCode) {
-                            var _response = await response.Content.ReadAsStringAsync();
-                            var document = XDocument.Parse(_response);
-                            XElement? xml = document.Root;
-                            IEnumerable<XElement>? items = xml?.Descendants(d + "item");
-                            var mes = items?.ElementAt(nextAction-10)?.Element(d + "title")?.Value;
-                            if (this.mclient.galMojiMode) mes = this.mclient.GetGalMoji(mes);
-                            mes += " " + items?.ElementAt(nextAction-10)?.Element(d + "link")?.Value;
-                            this.mclient.Say(UUID.Zero, mes, 0, 0, false);
-                        } else {
-                            this.mclient.Say(UUID.Zero, "error", 0, 0);
-                        }
-                    }
-                } catch (Exception e) {
-                    this.mclient.Say(UUID.Zero, e.Message, 0, 0);
+                XNamespace d = "http://purl.org/rss/1.0/";
+                foreach (XElement item in root.Descendants(d + "item")) {
+                    items.Add(new RandomSpeechItem(
+                        item.Element(d + "title")?.Value ?? "",
+                        item.Element(d + "link")?.Value ?? ""));
                 }
             }
-
-            this.mclient.Self.Chat(string.Empty, 0, ChatType.StopTyping);
-            this.mclient.Self.AnimationStop(Animations.TYPE, false);
-            this.LastChatAt = DateTime.Now;
+            return items;
         }
 
     }
