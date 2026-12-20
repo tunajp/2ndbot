@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using SoundFlow.Abstracts;
@@ -20,6 +21,16 @@ namespace _2ndbot.Commands {
         private readonly Action<string, CancellationToken>? onTranscript;
         private int droppedFrames;
         private int disposed;
+        private long receivedFrames;
+        private long signalFrames;
+        private long speechFrames;
+        private long segments;
+        private long apiCalls;
+        private readonly object levelLock = new object();
+        private int frameChannels;
+        private double inputPeak;
+        private double monoPeak;
+        private double maxRms;
 
         public VoiceCapture(AudioFormat format, VoiceTranscription transcription,
             Action<string, CancellationToken>? onTranscript = null) : base(format) {
@@ -32,6 +43,7 @@ namespace _2ndbot.Commands {
 
         protected override void Analyze(ReadOnlySpan<float> buffer, int channels) {
             if (Volatile.Read(ref disposed) != 0 || channels <= 0 || buffer.IsEmpty) return;
+            Interlocked.Increment(ref receivedFrames);
             var copy = buffer.ToArray();
             if (!frames.Writer.TryWrite(new Frame(copy, channels))) {
                 Array.Clear(copy);
@@ -51,13 +63,38 @@ namespace _2ndbot.Commands {
                         segmenter.Reset();
                     }
                     try {
+                        double inputMax = 0, monoMax = 0, sumSquares = 0;
+                        int count = 0;
+                        for (int i = 0; i + frame.Channels <= frame.Samples.Length; i += frame.Channels) {
+                            double sum = 0;
+                            for (int channel = 0; channel < frame.Channels; channel++) {
+                                float sample = frame.Samples[i + channel];
+                                inputMax = Math.Max(inputMax, Math.Abs(sample));
+                                sum += sample;
+                            }
+                            double mono = sum / frame.Channels;
+                            monoMax = Math.Max(monoMax, Math.Abs(mono));
+                            sumSquares += mono * mono;
+                            count++;
+                        }
+                        if (inputMax > 0) Interlocked.Increment(ref signalFrames);
+                        lock (levelLock) {
+                            frameChannels = frame.Channels;
+                            inputPeak = Math.Max(inputPeak, inputMax);
+                            monoPeak = Math.Max(monoPeak, monoMax);
+                            if (count > 0) maxRms = Math.Max(maxRms, Math.Sqrt(sumSquares / count));
+                        }
                         detector.Process(frame.Samples, frame.Channels);
+                        if (detector.IsVoiceActive) Interlocked.Increment(ref speechFrames);
                         foreach (var clip in segmenter.Add(frame.Samples, frame.Channels, detector.IsVoiceActive)) {
+                            Interlocked.Increment(ref segments);
                             if (cancellation.IsCancellationRequested) {
                                 Array.Clear(clip);
                             } else if (!clips.Writer.TryWrite(clip)) {
                                 Array.Clear(clip);
                                 Console.WriteLine("voice: transcription queue full; segment dropped");
+                            } else {
+                                Console.WriteLine("voice: audio segment ready");
                             }
                         }
                     } finally {
@@ -78,6 +115,8 @@ namespace _2ndbot.Commands {
             try {
                 await foreach (var clip in clips.Reader.ReadAllAsync(cancellation.Token)) {
                     try {
+                        Interlocked.Increment(ref apiCalls);
+                        Console.WriteLine("voice: transcription API request");
                         string text = await transcription.TranscribeAsync(clip, cancellation.Token);
                         if (!string.IsNullOrWhiteSpace(text)) {
                             Console.WriteLine("voice: transcript: " + text.Replace('\r', ' ').Replace('\n', ' '));
@@ -99,6 +138,25 @@ namespace _2ndbot.Commands {
                 while (clips.Reader.TryRead(out var remaining)) Array.Clear(remaining);
             }
         }
+
+        internal string Diagnostics {
+            get {
+                lock (levelLock) {
+                    string levels = " channels=" + frameChannels +
+                        " input_peak=" + inputPeak.ToString("G5", CultureInfo.InvariantCulture) +
+                        " mono_peak=" + monoPeak.ToString("G5", CultureInfo.InvariantCulture) +
+                        " rms_max=" + maxRms.ToString("G5", CultureInfo.InvariantCulture);
+                    inputPeak = monoPeak = maxRms = 0;
+                    return "frames=" + Interlocked.Read(ref receivedFrames) +
+                        " signal=" + Interlocked.Read(ref signalFrames) +
+                        " speech=" + Interlocked.Read(ref speechFrames) +
+                        " segments=" + Interlocked.Read(ref segments) +
+                        " api=" + Interlocked.Read(ref apiCalls) + levels;
+                }
+            }
+        }
+
+        internal long ReceivedFrames => Interlocked.Read(ref receivedFrames);
 
         public void Dispose() {
             if (Interlocked.Exchange(ref disposed, 1) != 0) return;

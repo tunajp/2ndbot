@@ -13,25 +13,36 @@ namespace _2ndbot.Commands {
         private readonly GridClient client;
         private readonly VoiceTranscription transcription;
         private readonly VoiceBackchannel backchannel;
+        private readonly Action<string, CancellationToken> onTranscript;
         private readonly object captureLock = new object();
+        private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private Mixer? mixer;
         private VoiceCapture? capture;
         private volatile bool disposed;
         private VoiceManager? voice;
         private bool started = false;
         private DateTime lastAudioLog = DateTime.MinValue;
+        private int playbackRecoveryPending;
+        private long lastPlaybackRecovery = -10000;
 
         public VoiceProbe(GridClient client, string? geminiKey, string? geminiModel, string? openaiKey,
-            string? openaiModel, string botDirectory) {
+            string? openaiModel, string botDirectory, Action<string, CancellationToken> onTranscript) {
             this.client = client;
+            this.onTranscript = onTranscript;
             transcription = new VoiceTranscription(geminiKey, geminiModel, openaiKey);
             var classifier = new VoiceBackchannelClassifier(geminiKey, geminiModel, openaiKey, openaiModel);
             backchannel = new VoiceBackchannel(botDirectory, AppContext.BaseDirectory, classifier.ClassifyAsync,
                 () => !disposed && voice?.Connected == true,
                 async (name, path, started, token) => {
                     var current = voice;
-                    if (current == null || !current.Connected || current.AudioDevice.Source?.IsAudioSourcePaused() != true)
+                    if (current == null || !current.Connected) {
+                        Console.WriteLine("voice: backchannel unavailable (not connected)");
                         return;
+                    }
+                    if (current.AudioDevice.Source?.IsAudioSourcePaused() != true) {
+                        Console.WriteLine("voice: backchannel unavailable (microphone not paused)");
+                        return;
+                    }
                     await VoiceBackchannel.PlayAsync(current.AudioDevice, path, started,
                         () => !disposed && current.Connected && current.AudioDevice.Source?.IsAudioSourcePaused() == true, token);
                 });
@@ -70,19 +81,30 @@ namespace _2ndbot.Commands {
                     }
                     if (transcription.Enabled) {
                         voice.AudioDevice.OnPlaybackActiveChanged += OnPlaybackActiveChanged;
+                        if (voice.AudioDevice.EndPoint?.PlaybackDevice?.MasterMixer != null)
+                            OnPlaybackActiveChanged(true);
                     } else {
                         Console.WriteLine("voice: transcription disabled (no API key)");
                     }
                     voice.PeerJoined += _ => LogPeers("peer joined");
                     voice.PeerLeft += _ => LogPeers("peer left");
-                    voice.PeerConnectionReady += () =>
+                    voice.PeerConnectionReady += () => {
                         Console.WriteLine("voice: peer connection ready, connected=" + voice.Connected);
+                        EnsureTranscriptionPlayback();
+                    };
                     voice.PeerConnectionClosed += () =>
                         Console.WriteLine("voice: peer connection closed");
                     voice.PeerAudioUpdated += (_, state) => {
+                        if (transcription.Enabled && state.VoiceActive == true)
+                            EnsureTranscriptionPlayback();
                         if (DateTime.Now - lastAudioLog < TimeSpan.FromSeconds(30)) return;
                         lastAudioLog = DateTime.Now;
                         Console.WriteLine("voice: audio activity active=" + state.VoiceActive + " power=" + state.Power);
+                        if (transcription.Enabled && state.VoiceActive == true) {
+                            lock (captureLock) {
+                                Console.WriteLine("voice: capture " + (capture?.Diagnostics ?? "unavailable"));
+                            }
+                        }
                     };
                     voice.OnRegionTransitionCompleted += () =>
                         Console.WriteLine("voice: region transition completed, connected=" + voice.Connected);
@@ -102,6 +124,7 @@ namespace _2ndbot.Commands {
                     Task<bool> connecting;
                     lock (captureLock) {
                         if (disposed) return;
+                        _ = TrackListenerAsync(lifetime.Token);
                         connecting = voice.ConnectPrimaryRegionAsync();
                     }
                     bool joined = await connecting;
@@ -122,23 +145,112 @@ namespace _2ndbot.Commands {
             });
         }
 
+        private async Task TrackListenerAsync(CancellationToken cancellationToken) {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+            try {
+                do {
+                    lock (captureLock) {
+                        if (disposed) return;
+                        if (client.Network.CurrentSim != null)
+                            UpdateListenerPosition(client.Self.Movement.Camera, client.Self.SimPosition);
+                    }
+                } while (await timer.WaitForNextTickAsync(cancellationToken));
+            } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            } catch (Exception ex) {
+                Console.WriteLine("voice: listener tracking failed: " + ex.GetType().Name);
+            }
+        }
+
+        internal static void UpdateListenerPosition(AgentManager.AgentMovement.AgentCamera camera, Vector3 position) {
+            camera.Position = position + new Vector3(0, 0, 1);
+        }
+
+        private void EnsureTranscriptionPlayback() {
+            var current = voice;
+            if (disposed || !transcription.Enabled || current?.Connected != true) return;
+            if (current.AudioDevice.PlaybackActive && current.AudioDevice.EndPoint?.PlaybackDevice?.IsRunning == true) {
+                OnPlaybackActiveChanged(true);
+                return;
+            }
+            if (Interlocked.CompareExchange(ref playbackRecoveryPending, 1, 0) != 0) return;
+            long now = Environment.TickCount64;
+            if (now - Interlocked.Read(ref lastPlaybackRecovery) < 10000) {
+                Interlocked.Exchange(ref playbackRecoveryPending, 0);
+                return;
+            }
+            Interlocked.Exchange(ref lastPlaybackRecovery, now);
+            _ = Task.Run(async () => {
+                try {
+                    Task start;
+                    lock (captureLock) {
+                        if (disposed || !ReferenceEquals(voice, current) || !current.Connected) return;
+                        var device = current.AudioDevice;
+                        start = RestorePlayback(
+                            () => device.EndPoint?.PlaybackDevice?.IsRunning == true,
+                            () => {
+                                Console.WriteLine("voice: restoring playback device");
+                                device.SetPlaybackDevice(device.PlaybackDevice.name);
+                            },
+                            () => device.PlaybackActive,
+                            () => device.StartPlaybackAsync(),
+                            () => OnPlaybackActiveChanged(true));
+                    }
+                    await start;
+                    if (disposed) {
+                        await current.AudioDevice.StopPlaybackAsync();
+                        return;
+                    }
+                    lock (captureLock) {
+                        if (!disposed && ReferenceEquals(voice, current) && current.Connected &&
+                            (!current.AudioDevice.PlaybackActive ||
+                             current.AudioDevice.EndPoint?.PlaybackDevice?.IsRunning != true || capture == null))
+                            Console.WriteLine("voice: transcription playback recovery failed");
+                    }
+                } catch (Exception ex) {
+                    Console.WriteLine("voice: transcription playback recovery failed: " + ex.GetType().Name);
+                } finally {
+                    Interlocked.Exchange(ref playbackRecoveryPending, 0);
+                }
+            });
+        }
+
+        internal static Task RestorePlayback(Func<bool> running, Action recreate, Func<bool> active,
+            Func<Task> start, Action attach) {
+            if (!running()) recreate();
+            if (!running()) throw new InvalidOperationException("Playback device unavailable.");
+            if (!active()) return start();
+            attach();
+            return Task.CompletedTask;
+        }
+
         private void OnPlaybackActiveChanged(bool active) {
             lock (captureLock) {
                 if (disposed) return;
                 var nextMixer = active ? voice?.AudioDevice.EndPoint?.PlaybackDevice?.MasterMixer : null;
-                if (nextMixer != null && ReferenceEquals(mixer, nextMixer)) return;
-                DetachCapture();
-                if (active && nextMixer == null) {
+                if (active && nextMixer == null)
                     Console.WriteLine("voice: transcription unavailable (no playback device)");
-                    return;
-                }
+                SetCaptureMixer(nextMixer);
+            }
+        }
+
+        internal void SetCaptureMixer(Mixer? nextMixer) {
+            lock (captureLock) {
+                if (disposed) return;
+                if (nextMixer != null && !nextMixer.IsDisposed && ReferenceEquals(mixer, nextMixer)) return;
+                DetachCapture();
                 if (nextMixer != null) {
                     try {
-                        capture = new VoiceCapture(nextMixer.Format, transcription,
-                            (text, token) => _ = backchannel.HandleAsync(text, token));
+                        capture = new VoiceCapture(nextMixer.Format, transcription, (text, token) => {
+                            _ = backchannel.HandleAsync(text, token);
+                            if (!disposed && !token.IsCancellationRequested && voice?.Connected == true)
+                                onTranscript(text, token);
+                            else
+                                Console.WriteLine("voice: reply unavailable (voice disconnected or cancelled)");
+                        });
                         nextMixer.AddAnalyzer(capture);
                         mixer = nextMixer;
-                        Console.WriteLine("voice: transcription listening");
+                        Console.WriteLine("voice: transcription listening rate=" + nextMixer.Format.SampleRate +
+                            " channels=" + nextMixer.Format.Channels + " samples=float32");
                     } catch (Exception ex) {
                         capture?.Dispose();
                         capture = null;
@@ -162,9 +274,11 @@ namespace _2ndbot.Commands {
             lock (captureLock) {
                 if (disposed) return;
                 disposed = true;
+                lifetime.Cancel();
                 DetachCapture();
             }
             voice?.Disconnect();
+            lifetime.Dispose();
         }
 
         internal static bool RestrictToOpus(IAudioSource source) {

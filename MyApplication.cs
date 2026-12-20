@@ -100,6 +100,7 @@ namespace SecondBot.Client {
 
         private IdleTalkCommand idletalkcommand;
         private _2ndbot.Commands.VoiceProbe? voiceProbe;
+        private readonly _2ndbot.Commands.VoiceReply voiceReply = new _2ndbot.Commands.VoiceReply();
         private StandupCommand standupcommand;
         private TeleportCommand teleportcommand;
         private MoveCommand movecommand;
@@ -310,7 +311,8 @@ namespace SecondBot.Client {
                 Console.WriteLine("Login success");
                 this.voiceProbe?.Dispose();
                 this.voiceProbe = new _2ndbot.Commands.VoiceProbe(this.mclient, this.gemini_apikey, this.gemini_model,
-                    this.openai_apikey, this.openai_model, this.botData.DirectoryPath);
+                    this.openai_apikey, this.openai_model, this.botData.DirectoryPath,
+                    (text, token) => _ = this.HandleVoiceTranscriptAsync(text, token));
                 this.voiceProbe.Start();
                 ConnectionStats.RecordLogin();
                 ClearLoginFailures();
@@ -344,7 +346,7 @@ namespace SecondBot.Client {
             else if (e.Status == LoginStatus.Failed) {
                 Console.WriteLine("Login Failed: " + e.Message);
                 Program.myAppCount -= 1;
-                this.tagger.Dispose();
+                lock (this.tagger) this.tagger.Dispose();
                 if (Program.myAppCount == 0) {
                     Console.WriteLine(mes);
                     // ログイン失敗も異常終了にしてsystemdの自動再起動に任せる。
@@ -369,7 +371,7 @@ namespace SecondBot.Client {
             Console.WriteLine("Disconnected");
             ConnectionStats.RecordDisconnect();
             Program.myAppCount -= 1;
-            this.tagger.Dispose();
+            lock (this.tagger) this.tagger.Dispose();
             Console.WriteLine("残り:" + Program.myAppCount);
             if (Program.myAppCount == 0) {
                 // 意図しない切断は異常終了として、systemdの自動再起動に任せる。
@@ -385,7 +387,6 @@ namespace SecondBot.Client {
             //}
             Console.WriteLine("発言者:" + e.SourceID + " ," + this.nicknames[0] + ":" + this.mclient.Self.AgentID);
             if (e.Message.Length > 0 && e.SourceID != this.mclient.Self.AgentID) {
-                bool isJapanese = idletalkcommand.IsJapanese(e.Message);
                 if (e.SourceType != ChatSourceType.Agent) {
                     Console.WriteLine("Ignore this as it is not a chat from agent: " + e.FromName);
                     return;
@@ -412,29 +413,7 @@ namespace SecondBot.Client {
                     return;
                 }
 
-                bool found = false;
-                if (isJapanese) {
-                    var nodes = tagger.Parse(message);
-                    var arr = nodes.Where(n => this.nicknames.Contains(n.Surface.ToLower()));
-                    if (arr.Count() > 0) {
-                        //Console.WriteLine("呼ばれた");
-                        found = true;
-                    }
-
-                } else {
-                    string[] arr =  message.Split(' ');
-                    var arr1 = arr.Where(a => this.nicknames.Contains(a.ToLower()));
-                    if (arr1.Count() > 0) {
-                        //Console.WriteLine("呼ばれた");
-                        found = true;
-                    }
-                }
-                //foreach (var nickname in this.nicknames) {
-                //    if (message.Trim().ToLower().Contains(nickname)) {
-                //        found = true;
-                //        break;
-                //    }
-                //}
+                bool found = this.IsAddressedToBot(message);
                 if (found) {
                     message = message.Replace("　", " ");
                     this.command(e.SourceID, e.FromName, message, 0);
@@ -453,6 +432,39 @@ namespace SecondBot.Client {
                         }
                     }
                 }
+            }
+        }
+
+        private bool IsAddressedToBot(string message, CancellationToken token = default) {
+            if (this.idletalkcommand.IsJapanese(message)) {
+                lock (this.tagger) {
+                    token.ThrowIfCancellationRequested();
+                    return this.tagger.Parse(message).Any(n => this.nicknames.Contains(n.Surface.ToLower()));
+                }
+            }
+            token.ThrowIfCancellationRequested();
+            return message.Split(' ').Any(word => this.nicknames.Contains(word.ToLower()));
+        }
+
+        private async Task HandleVoiceTranscriptAsync(string text, CancellationToken token) {
+            try {
+                if (token.IsCancellationRequested) return;
+                Console.WriteLine("voice: reply transcript received");
+                this.lastPublicChatDateTime = DateTime.Now;
+                bool addressed = this.IsAddressedToBot(text, token) ||
+                    _2ndbot.Commands.VoiceAddressing.IsAddressed(text, this.nicknames, this.tagger, token);
+                bool enabled = this.chatApi == ChatApi.gemini
+                    ? !string.IsNullOrWhiteSpace(this.gemini_apikey)
+                    : !string.IsNullOrWhiteSpace(this.openai_apikey);
+                await this.voiceReply.HandleAsync(text, addressed, this.chatMode == ChatMode.All, enabled,
+                    (message, maySkip, ct) => {
+                        this.idletalkcommand.setKeys(this.chatApi, this.openai_apikey, this.gemini_apikey,
+                            this.gemini_model, this.openai_model);
+                        return this.idletalkcommand.ExecuteVoiceAsync(message, maySkip, ct);
+                    }, token);
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+            } catch (Exception ex) {
+                Console.WriteLine("voice: reply setup failed: " + ex.GetType().Name);
             }
         }
 
