@@ -56,7 +56,10 @@ result = await openai.TranscribeAsync(wav, CancellationToken.None);
 if (result != "テスト" || handler.Calls != 1) throw new Exception("OpenAI transcription failed");
 
 handler.Calls = 0;
-using (var capture = new VoiceCapture(AudioFormat.Broadcast, openai)) {
+int notified = 0;
+using (var capture = new VoiceCapture(AudioFormat.Broadcast, openai, (text, token) => {
+    if (text == "テスト") Interlocked.Increment(ref notified);
+})) {
     for (int i = 0; i < 10; i++) capture.Process(new float[960], 1);
     await Task.Delay(100);
     if (handler.Calls != 0) throw new Exception("silence called transcription API");
@@ -81,10 +84,11 @@ using (var capture = new VoiceCapture(AudioFormat.Broadcast, openai)) {
         await Task.Delay(1);
     }
     var deadline = DateTime.UtcNow.AddSeconds(5);
-    while (handler.Calls == 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
-    if (handler.Calls != 1) throw new Exception("speech did not reach transcription");
+    while (Volatile.Read(ref notified) == 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
+    if (handler.Calls != 1 || notified != 1) throw new Exception("speech did not reach transcription callback");
 }
-Console.WriteLine("voice transcription offline tests passed");
+await BackchannelTests.RunAsync(wav);
+Console.WriteLine("voice transcription and backchannel offline tests passed");
 
 sealed class MockHandler : HttpMessageHandler {
     public string Mode = "";

@@ -309,7 +309,8 @@ namespace SecondBot.Client {
             if (e.Status == LoginStatus.Success) {
                 Console.WriteLine("Login success");
                 this.voiceProbe?.Dispose();
-                this.voiceProbe = new _2ndbot.Commands.VoiceProbe(this.mclient, this.gemini_apikey, this.gemini_model, this.openai_apikey);
+                this.voiceProbe = new _2ndbot.Commands.VoiceProbe(this.mclient, this.gemini_apikey, this.gemini_model,
+                    this.openai_apikey, this.openai_model, this.botData.DirectoryPath);
                 this.voiceProbe.Start();
                 ConnectionStats.RecordLogin();
                 ClearLoginFailures();
