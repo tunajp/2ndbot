@@ -21,6 +21,8 @@ namespace _2ndbot.Commands {
         private VoiceManager? voice;
         private bool started = false;
         private DateTime lastAudioLog = DateTime.MinValue;
+        private int playbackRecoveryPending;
+        private long lastPlaybackRecovery = -10000;
 
         public VoiceProbe(GridClient client, string? geminiKey, string? geminiModel, string? openaiKey,
             string? openaiModel, string botDirectory, Action<string, CancellationToken> onTranscript) {
@@ -78,19 +80,30 @@ namespace _2ndbot.Commands {
                     }
                     if (transcription.Enabled) {
                         voice.AudioDevice.OnPlaybackActiveChanged += OnPlaybackActiveChanged;
+                        if (voice.AudioDevice.EndPoint?.PlaybackDevice?.MasterMixer != null)
+                            OnPlaybackActiveChanged(true);
                     } else {
                         Console.WriteLine("voice: transcription disabled (no API key)");
                     }
                     voice.PeerJoined += _ => LogPeers("peer joined");
                     voice.PeerLeft += _ => LogPeers("peer left");
-                    voice.PeerConnectionReady += () =>
+                    voice.PeerConnectionReady += () => {
                         Console.WriteLine("voice: peer connection ready, connected=" + voice.Connected);
+                        EnsureTranscriptionPlayback();
+                    };
                     voice.PeerConnectionClosed += () =>
                         Console.WriteLine("voice: peer connection closed");
                     voice.PeerAudioUpdated += (_, state) => {
+                        if (transcription.Enabled && state.VoiceActive == true)
+                            EnsureTranscriptionPlayback();
                         if (DateTime.Now - lastAudioLog < TimeSpan.FromSeconds(30)) return;
                         lastAudioLog = DateTime.Now;
                         Console.WriteLine("voice: audio activity active=" + state.VoiceActive + " power=" + state.Power);
+                        if (transcription.Enabled && state.VoiceActive == true) {
+                            lock (captureLock) {
+                                Console.WriteLine("voice: capture " + (capture?.Diagnostics ?? "unavailable"));
+                            }
+                        }
                     };
                     voice.OnRegionTransitionCompleted += () =>
                         Console.WriteLine("voice: region transition completed, connected=" + voice.Connected);
@@ -128,6 +141,64 @@ namespace _2ndbot.Commands {
                     if (disposed) voice?.Disconnect();
                 }
             });
+        }
+
+        private void EnsureTranscriptionPlayback() {
+            var current = voice;
+            if (disposed || !transcription.Enabled || current?.Connected != true) return;
+            if (current.AudioDevice.PlaybackActive && current.AudioDevice.EndPoint?.PlaybackDevice?.IsRunning == true) {
+                OnPlaybackActiveChanged(true);
+                return;
+            }
+            if (Interlocked.CompareExchange(ref playbackRecoveryPending, 1, 0) != 0) return;
+            long now = Environment.TickCount64;
+            if (now - Interlocked.Read(ref lastPlaybackRecovery) < 10000) {
+                Interlocked.Exchange(ref playbackRecoveryPending, 0);
+                return;
+            }
+            Interlocked.Exchange(ref lastPlaybackRecovery, now);
+            _ = Task.Run(async () => {
+                try {
+                    Task start;
+                    lock (captureLock) {
+                        if (disposed || !ReferenceEquals(voice, current) || !current.Connected) return;
+                        var device = current.AudioDevice;
+                        start = RestorePlayback(
+                            () => device.EndPoint?.PlaybackDevice?.IsRunning == true,
+                            () => {
+                                Console.WriteLine("voice: restoring playback device");
+                                device.SetPlaybackDevice(device.PlaybackDevice.name);
+                            },
+                            () => device.PlaybackActive,
+                            () => device.StartPlaybackAsync(),
+                            () => OnPlaybackActiveChanged(true));
+                    }
+                    await start;
+                    if (disposed) {
+                        await current.AudioDevice.StopPlaybackAsync();
+                        return;
+                    }
+                    lock (captureLock) {
+                        if (!disposed && ReferenceEquals(voice, current) && current.Connected &&
+                            (!current.AudioDevice.PlaybackActive ||
+                             current.AudioDevice.EndPoint?.PlaybackDevice?.IsRunning != true || capture == null))
+                            Console.WriteLine("voice: transcription playback recovery failed");
+                    }
+                } catch (Exception ex) {
+                    Console.WriteLine("voice: transcription playback recovery failed: " + ex.GetType().Name);
+                } finally {
+                    Interlocked.Exchange(ref playbackRecoveryPending, 0);
+                }
+            });
+        }
+
+        internal static Task RestorePlayback(Func<bool> running, Action recreate, Func<bool> active,
+            Func<Task> start, Action attach) {
+            if (!running()) recreate();
+            if (!running()) throw new InvalidOperationException("Playback device unavailable.");
+            if (!active()) return start();
+            attach();
+            return Task.CompletedTask;
         }
 
         private void OnPlaybackActiveChanged(bool active) {

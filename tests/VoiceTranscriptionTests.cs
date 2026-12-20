@@ -90,6 +90,7 @@ using (var capture = new VoiceCapture(AudioFormat.Broadcast, openai, (text, toke
 await BackchannelTests.RunAsync(wav);
 await VoiceReplyTests.RunAsync();
 await VoiceTransportTests.RunAsync();
+await VoiceMixerTests.RunAsync();
 Console.WriteLine("voice transcription, backchannel and reply offline tests passed");
 
 sealed class MockHandler : HttpMessageHandler {
