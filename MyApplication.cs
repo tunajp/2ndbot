@@ -43,6 +43,11 @@ namespace SecondBot.Client {
         public DateTime lastChatDateTime;
         // 相手から話しかけられた最後の時刻 (自分のランダム発言では更新しない)。巡回・うろうろの会話中判定用。
         public DateTime lastIncomingChatDateTime = DateTime.MinValue;
+        // 周りの人の公開チャットを最後に聞いた時刻。自分宛てで
+        // なくても更新し、ランダム発言の「静かなときだけ」判定に使う。
+        private DateTime lastPublicChatDateTime = DateTime.MinValue;
+        // ランダム発言を見送った理由のログを出す最短間隔の管理用。
+        private DateTime lastRandomSkipLog = DateTime.MinValue;
         private List<Primitive>? MovementTargetPrims;
         // 自律行動: 次に行動を選び直す時刻と今の行動
         private DateTime nextBehaviorAt = DateTime.MinValue;
@@ -385,6 +390,7 @@ namespace SecondBot.Client {
                 string message = e.Message;
                 message = message.Trim();
                 if (e.SourceType == ChatSourceType.Agent) {
+                    this.lastPublicChatDateTime = DateTime.Now;
                     lock (this.recentChatTimes) {
                         this.recentChatTimes.Add(DateTime.UtcNow);
                         this.recentSpeakers[e.SourceID] = DateTime.UtcNow;
@@ -1284,7 +1290,20 @@ namespace SecondBot.Client {
                     && !string.Equals(currentPlace.Kind, "sandbox", StringComparison.OrdinalIgnoreCase));
             if (this.randomChat && !this.quietMode && placeAllowsRandom) {
                 TimeSpan d = DateTime.Now - this.lastChatDateTime;
-                if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER) {
+                if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER
+                        && !RandomSpeechPicker.IsQuiet(DateTime.Now,
+                            this.lastPublicChatDateTime,
+                            TimeSpan.FromSeconds(Constants.RANDOM_CHAT_QUIET_SECONDS))) {
+                    // 周りで会話が続いている間は割り込まない。
+                    // タイマーはリセットせず、静かになったら流す。
+                    // 理由は1分に1回まで診断ログに残す。
+                    if ((DateTime.Now - this.lastRandomSkipLog).TotalMinutes >= 1) {
+                        this.lastRandomSkipLog = DateTime.Now;
+                        Console.WriteLine("random speech: skipped, public chat "
+                            + (int)(DateTime.Now - this.lastPublicChatDateTime).TotalSeconds
+                            + "s ago");
+                    }
+                } else if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER) {
                     Console.WriteLine("ランダムな発言");
                     Random r = new System.Random();
                     int max = 2; // 0-1
