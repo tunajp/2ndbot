@@ -23,6 +23,14 @@ if (System.Text.Encoding.ASCII.GetString(wav, 0, 4) != "RIFF" ||
 if (segmenter.Add(silence, 1, false).Any()) throw new Exception("silence created a second clip");
 
 segmenter = new VoiceSegmenter(rate);
+if (segmenter.Add(new float[rate / 8], 1, true).Any() ||
+    segmenter.Add(new float[rate * 9 / 10], 1, false).Any() ||
+    segmenter.Add(new float[rate / 8], 1, true).Any())
+    throw new Exception("short fragments were not merged");
+clips = segmenter.Add(silence, 1, false).ToArray();
+if (clips.Length != 1) throw new Exception("merged fragments did not produce one clip");
+
+segmenter = new VoiceSegmenter(rate);
 if (segmenter.Add(new float[rate / 10], 1, true).Any() ||
     segmenter.Add(silence, 1, false).Any())
     throw new Exception("short noise burst created a clip");
@@ -45,10 +53,32 @@ var handler = new MockHandler();
 using var http = new HttpClient(handler);
 var disabled = new VoiceTranscription(null, null, null, http);
 if (disabled.Enabled || handler.Calls != 0) throw new Exception("missing keys must disable transcription");
-var gemini = new VoiceTranscription("test-key", null, null, http);
+var gemini = new VoiceTranscription("test-key", "flash-ignored", null, http, new[] { "BOT" });
 handler.Mode = "gemini";
 var result = await gemini.TranscribeAsync(wav, CancellationToken.None);
 if (result != "テスト" || handler.Calls != 2) throw new Exception("Gemini fallback failed");
+foreach (var status in new[] { HttpStatusCode.TooManyRequests, HttpStatusCode.ServiceUnavailable }) {
+    handler.Calls = 0;
+    handler.GeminiStatus = status;
+    if (await gemini.TranscribeAsync(wav, CancellationToken.None) != "テスト" || handler.Calls != 2)
+        throw new Exception("Gemini retryable status did not fall back");
+}
+handler.Calls = 0;
+handler.GeminiStatus = HttpStatusCode.BadRequest;
+try {
+    await gemini.TranscribeAsync(wav, CancellationToken.None);
+    throw new Exception("Gemini non-retryable status accepted");
+} catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.BadRequest) { }
+if (handler.Calls != 1) throw new Exception("Gemini fell back on non-retryable status");
+handler.Calls = 0;
+handler.GeminiStatus = HttpStatusCode.ServiceUnavailable;
+handler.FailBoth = true;
+try {
+    await gemini.TranscribeAsync(wav, CancellationToken.None);
+    throw new Exception("unavailable transcription models accepted");
+} catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.ServiceUnavailable) { }
+if (handler.Calls != 2) throw new Exception("transcription used a non-dedicated model");
+handler.FailBoth = false;
 handler.Calls = 0;
 handler.Mode = "openai";
 var openai = new VoiceTranscription(null, null, "test-key", http);
@@ -96,15 +126,25 @@ Console.WriteLine("voice transcription, backchannel and reply offline tests pass
 sealed class MockHandler : HttpMessageHandler {
     public string Mode = "";
     public int Calls;
+    public bool FailBoth;
+    public HttpStatusCode GeminiStatus = HttpStatusCode.NotFound;
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
         Calls++;
         if (Mode == "gemini") {
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
-            var part = json.RootElement.GetProperty("contents")[0].GetProperty("parts")[1].GetProperty("inline_data");
+            string expected = Calls == 1 ? "gemini-transcribe-1:generateContent" : "gemini-3.5-transcribe:generateContent";
+            if (!request.RequestUri!.AbsolutePath.EndsWith(expected, StringComparison.Ordinal))
+                throw new Exception("incorrect transcription model");
+            var part = json.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("inline_data");
+            var config = json.RootElement.GetProperty("generationConfig").GetProperty("audioTranscriptionConfig");
+            if (config.GetProperty("languageCodes")[0].GetString() != "ja-JP" ||
+                !config.GetProperty("customVocabulary").EnumerateArray().Any(v => v.GetString() == "BOT") ||
+                !config.GetProperty("customVocabulary").EnumerateArray().Any(v => v.GetString() == "立川君"))
+                throw new Exception("transcription hints missing");
             if (part.GetProperty("mime_type").GetString() != "audio/wav" ||
                 Convert.FromBase64String(part.GetProperty("data").GetString()!).Length <= 44)
                 throw new Exception("invalid Gemini audio request");
-            if (Calls == 1) return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") };
+            if (Calls == 1 || FailBoth) return new HttpResponseMessage(GeminiStatus) { Content = new StringContent("{}") };
             return new HttpResponseMessage(HttpStatusCode.OK) {
                 Content = new StringContent("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"テスト\"}]}}]}", Encoding.UTF8, "application/json")
             };

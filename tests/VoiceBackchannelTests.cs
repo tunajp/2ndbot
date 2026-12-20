@@ -222,9 +222,31 @@ internal static class BackchannelTests {
     private static async Task TestClassifiersAsync() {
         var handler = new ClassifierHandler();
         using var http = new HttpClient(handler);
-        var gemini = new VoiceBackchannelClassifier("fake-key", null, "fake-key", null, http);
-        if (await gemini.ClassifyAsync("hello", CancellationToken.None) != "un" || handler.Calls != 2)
-            throw new Exception("Gemini classifier or fallback failed");
+        var gemini = new VoiceDecisionClient("fake-key", new[] { "BOT" }, http);
+        var decision = await gemini.DecideAsync("hello", CancellationToken.None);
+        if (decision.Backchannel != "un" || !decision.Addressed || decision.ShouldReply || handler.Calls != 2)
+            throw new Exception("Gemini decision or fallback failed");
+        handler.Calls = 0;
+        handler.DecisionStatus = HttpStatusCode.BadRequest;
+        try {
+            await gemini.DecideAsync("hello", CancellationToken.None);
+            throw new Exception("invalid decision HTTP status accepted");
+        } catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.BadRequest) { }
+        if (handler.Calls != 1) throw new Exception("decision retried non-fallback status");
+        foreach (var status in new[] { HttpStatusCode.TooManyRequests, HttpStatusCode.ServiceUnavailable }) {
+            handler.Calls = 0;
+            handler.DecisionStatus = status;
+            if ((await gemini.DecideAsync("hello", CancellationToken.None)).Backchannel != "un" || handler.Calls != 2)
+                throw new Exception("decision did not fall back on retryable status");
+        }
+        handler.Calls = 0;
+        handler.FailBoth = true;
+        try {
+            await gemini.DecideAsync("hello", CancellationToken.None);
+            throw new Exception("unavailable decision models accepted");
+        } catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.ServiceUnavailable) { }
+        if (handler.Calls != 2) throw new Exception("decision used a non-dedicated model");
+        handler.FailBoth = false;
         handler.Calls = 0;
         handler.OpenAi = true;
         var openai = new VoiceBackchannelClassifier(null, null, "fake-key", "custom-model", http);
@@ -249,6 +271,8 @@ internal static class BackchannelTests {
         public int Calls;
         public bool OpenAi;
         public bool Invalid;
+        public bool FailBoth;
+        public HttpStatusCode DecisionStatus = HttpStatusCode.NotFound;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
             Calls++;
@@ -267,11 +291,20 @@ internal static class BackchannelTests {
                 return Json(Invalid ? "{\"choices\":[{\"message\":{\"content\":\"un and hee\"}}]}" :
                     "{\"choices\":[{\"message\":{\"content\":\"hee\"}}]}");
             }
-            if (!request.RequestUri!.Host.Contains("googleapis.com") ||
-                body.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString() != "hello")
-                throw new Exception("invalid Gemini classifier request");
-            if (Calls == 1) return new HttpResponseMessage(HttpStatusCode.NotFound);
-            return Json("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"un\"}]}}]}");
+            string expected = Calls == 1 ? "gemini-decision-1" : "gemini-decision-2";
+            if (request.RequestUri!.AbsolutePath != "/v1beta/decisions" ||
+                body.RootElement.GetProperty("model").GetString() != expected)
+                throw new Exception("invalid Gemini decision request");
+            using var input = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
+            var questions = body.RootElement.GetProperty("questions");
+            if (input.RootElement.GetProperty("transcript").GetString() != "hello" ||
+                input.RootElement.GetProperty("bot_names")[0].GetString() != "BOT" ||
+                questions.GetProperty("backchannel").GetProperty("criteria").EnumerateObject().Count() != 7 ||
+                questions.GetProperty("addressed").GetProperty("type").GetString() != "noul" ||
+                questions.GetProperty("reply").GetProperty("type").GetString() != "noul")
+                throw new Exception("invalid Gemini decision questions");
+            if (Calls == 1 || FailBoth) return new HttpResponseMessage(DecisionStatus);
+            return Json("{\"answers\":{\"backchannel\":{\"choice\":\"un\"},\"addressed\":{\"noul\":0.9},\"reply\":{\"noul\":0.1}}}");
         }
 
         private static HttpResponseMessage Json(string content) => new HttpResponseMessage(HttpStatusCode.OK) {

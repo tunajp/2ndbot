@@ -25,7 +25,6 @@ namespace _2ndbot.Commands {
         private long signalFrames;
         private long speechFrames;
         private long segments;
-        private long apiCalls;
         private readonly object levelLock = new object();
         private int frameChannels;
         private double inputPeak;
@@ -115,11 +114,10 @@ namespace _2ndbot.Commands {
             try {
                 await foreach (var clip in clips.Reader.ReadAllAsync(cancellation.Token)) {
                     try {
-                        Interlocked.Increment(ref apiCalls);
                         Console.WriteLine("voice: transcription API request");
                         string text = await transcription.TranscribeAsync(clip, cancellation.Token);
                         if (!string.IsNullOrWhiteSpace(text)) {
-                            Console.WriteLine("voice: transcript: " + text.Replace('\r', ' ').Replace('\n', ' '));
+                            Console.WriteLine("voice: transcript received");
                             onTranscript?.Invoke(text, cancellation.Token);
                         }
                     } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
@@ -151,7 +149,7 @@ namespace _2ndbot.Commands {
                         " signal=" + Interlocked.Read(ref signalFrames) +
                         " speech=" + Interlocked.Read(ref speechFrames) +
                         " segments=" + Interlocked.Read(ref segments) +
-                        " api=" + Interlocked.Read(ref apiCalls) + levels;
+                        " api=" + transcription.ApiCalls + levels;
                 }
             }
         }
@@ -181,7 +179,7 @@ namespace _2ndbot.Commands {
             if (rate <= 0) throw new ArgumentOutOfRangeException(nameof(rate));
             this.rate = rate;
             maxSamples = rate * 15;
-            silenceLimit = rate * 8 / 10;
+            silenceLimit = rate;
             minVoice = rate / 5;
             preRoll = new short[Math.Max(1, rate / 4)];
         }

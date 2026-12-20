@@ -9,9 +9,13 @@ namespace _2ndbot.Commands {
         }
 
         public async Task HandleAsync(string text, bool addressed, bool allMode, bool enabled,
-            Func<string, bool, CancellationToken, Task> reply, CancellationToken token) {
+            Func<string, bool, CancellationToken, Task> reply, CancellationToken token, bool? decisionShouldReply = null) {
             if (token.IsCancellationRequested) {
                 Console.WriteLine("voice: reply cancelled");
+                return;
+            }
+            if (decisionShouldReply == false) {
+                Console.WriteLine("voice: reply skipped by decision");
                 return;
             }
             if (string.IsNullOrWhiteSpace(text) || !enabled || (!addressed && !allMode)) {

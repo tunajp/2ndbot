@@ -312,7 +312,8 @@ namespace SecondBot.Client {
                 this.voiceProbe?.Dispose();
                 this.voiceProbe = new _2ndbot.Commands.VoiceProbe(this.mclient, this.gemini_apikey, this.gemini_model,
                     this.openai_apikey, this.openai_model, this.botData.DirectoryPath,
-                    (text, token) => _ = this.HandleVoiceTranscriptAsync(text, token));
+                    this.nicknames.Append(this.mclient.Self.Name),
+                    (text, decision, token) => _ = this.HandleVoiceTranscriptAsync(text, decision, token));
                 this.voiceProbe.Start();
                 ConnectionStats.RecordLogin();
                 ClearLoginFailures();
@@ -446,13 +447,14 @@ namespace SecondBot.Client {
             return message.Split(' ').Any(word => this.nicknames.Contains(word.ToLower()));
         }
 
-        private async Task HandleVoiceTranscriptAsync(string text, CancellationToken token) {
+        private async Task HandleVoiceTranscriptAsync(string text, _2ndbot.Commands.VoiceDecision? decision, CancellationToken token) {
             try {
                 if (token.IsCancellationRequested) return;
                 Console.WriteLine("voice: reply transcript received");
                 this.lastPublicChatDateTime = DateTime.Now;
                 bool addressed = this.IsAddressedToBot(text, token) ||
-                    _2ndbot.Commands.VoiceAddressing.IsAddressed(text, this.nicknames, this.tagger, token);
+                    _2ndbot.Commands.VoiceAddressing.IsAddressed(text, this.nicknames, this.tagger, token) ||
+                    decision?.Addressed == true;
                 bool enabled = this.chatApi == ChatApi.gemini
                     ? !string.IsNullOrWhiteSpace(this.gemini_apikey)
                     : !string.IsNullOrWhiteSpace(this.openai_apikey);
@@ -461,7 +463,7 @@ namespace SecondBot.Client {
                         this.idletalkcommand.setKeys(this.chatApi, this.openai_apikey, this.gemini_apikey,
                             this.gemini_model, this.openai_model);
                         return this.idletalkcommand.ExecuteVoiceAsync(message, maySkip, ct);
-                    }, token);
+                    }, token, decision?.ShouldReply);
             } catch (OperationCanceledException) when (token.IsCancellationRequested) {
             } catch (Exception ex) {
                 Console.WriteLine("voice: reply setup failed: " + ex.GetType().Name);
