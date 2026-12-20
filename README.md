@@ -82,7 +82,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 相槌は文字起こしを別途 Gemini / ChatGPT に送って判定し、マイク入力を停止したままボイスに流します。本返答はテキストチャットのままです。BOTフォルダの `voice/` に `un.wav`（うん）、`unun.wav`（うんうん）、`uun.wav`（うーん？）、`hee.wav`（へぇー！）、`ahaha.wav`（あはは！）、`naruhodo.wav`（なるほどー）を置くと、それぞれ差し替えられます。ファイルごとに、BOTフォルダにない場合は実行ファイル横の `voice/` の同名ファイルを使います。既定ファイルを同梱する場合はリポジトリの `voice/` に置いてビルドしてください。WAV が一つもなければ判定・再生は行いません。不正なファイルはエラーを出し、別のファイルには置き換えません。対応形式は WAV（PCM など、SoundFlow / MiniAudio がデコードできる形式）です。再生は10秒以上間隔を空け、同じ種類を連続して再生しません。
 
 `voice: backchannel encoded frames=...` はエンコードされたフレーム数で、相手への到達や再生を保証するものではありません。
-発話中に出る `voice: capture` は、解析器に届いたフレーム、信号のあるフレーム、発話判定フレーム、切り出し数、文字起こし処理の開始数を順に示します。`voice: audio segment ready` と `voice: transcription API request` は切り出しと API 処理開始を示します。再生デバイスが停止した場合は、接続中に再初期化を試みます。
+発話中に出る `voice: capture` は、解析器に届いたフレーム、信号のあるフレーム、発話判定フレーム、切り出し数、文字起こし処理の開始数を順に示します。`channels` は実際の入力チャンネル数、`input_peak` と `mono_peak` は前回ログ以降の入力・モノラル変換後の最大振幅、`rms_max` はモノラル変換後のフレーム単位の最大 RMS です（いずれも正規化値）。`voice: audio segment ready` と `voice: transcription API request` は切り出しと API 処理開始を示します。再生デバイスが停止した場合は、接続中に再初期化を試みます。ボイス有効中は受聴位置が BOT のアバターを追従するようカメラ位置を更新します。
 
 ### friends.json（仲いい人リスト）
 

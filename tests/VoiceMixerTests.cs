@@ -1,4 +1,5 @@
 using _2ndbot.Commands;
+using LibreMetaverse;
 using SoundFlow.Abstracts;
 using SoundFlow.Components;
 using SoundFlow.Enums;
@@ -7,6 +8,9 @@ using SoundFlow.Structs;
 internal static class VoiceMixerTests {
     public static async Task RunAsync() {
         await TestPlaybackRecoveryAsync();
+        TestListenerPosition();
+        TestMixerReplacement();
+        await TestStereoCancellationAsync();
         var format = new AudioFormat { Format = SampleFormat.F32, Channels = 1, SampleRate = 48000 };
         var handler = new MockHandler { Mode = "openai" };
         using var http = new HttpClient(handler);
@@ -42,11 +46,65 @@ internal static class VoiceMixerTests {
             throw new Exception("mixer audio did not reach transcription");
 
         mixer.RemoveAnalyzer(capture);
-        string before = capture.Diagnostics;
+        long before = capture.ReceivedFrames;
         source.Speaking = true;
         mixer.Process(buffer, 1);
         await Task.Delay(20);
-        if (capture.Diagnostics != before) throw new Exception("removed analyzer still captured audio");
+        if (capture.ReceivedFrames != before) throw new Exception("removed analyzer still captured audio");
+    }
+
+    private static void TestListenerPosition() {
+        var camera = new AgentManager.AgentMovement.AgentCamera();
+        VoiceProbe.UpdateListenerPosition(camera, new Vector3(210, 180, 400));
+        if (camera.Position != new Vector3(210, 180, 401))
+            throw new Exception("voice listener did not move to avatar head");
+        VoiceProbe.UpdateListenerPosition(camera, new Vector3(30, 40, 50));
+        if (camera.Position != new Vector3(30, 40, 51))
+            throw new Exception("voice listener did not follow avatar");
+    }
+
+    private static void TestMixerReplacement() {
+        var format = new AudioFormat { Format = SampleFormat.F32, Channels = 1, SampleRate = 48000 };
+        using var first = new Mixer(null!, format, isMasterMixer: true);
+        using var second = new Mixer(null!, format, isMasterMixer: true);
+        using var third = new Mixer(null!, format, isMasterMixer: true);
+        using var probe = new VoiceProbe(new GridClient(), null, null, null, null, Path.GetTempPath(), (_, _) => { });
+        probe.SetCaptureMixer(first);
+        if (first.Analyzers.Count != 1) throw new Exception("capture was not attached");
+        var original = first.Analyzers[0];
+        probe.SetCaptureMixer(first);
+        if (first.Analyzers.Count != 1 || !ReferenceEquals(first.Analyzers[0], original))
+            throw new Exception("same mixer unnecessarily replaced capture");
+        probe.SetCaptureMixer(second);
+        if (first.Analyzers.Count != 0 || second.Analyzers.Count != 1 ||
+            ReferenceEquals(second.Analyzers[0], original))
+            throw new Exception("capture was not moved to replacement mixer");
+        second.Dispose();
+        probe.SetCaptureMixer(third);
+        if (third.Analyzers.Count != 1) throw new Exception("disposed mixer prevented capture replacement");
+        probe.Dispose();
+        if (third.Analyzers.Count != 0) throw new Exception("capture remained attached after disposal");
+    }
+
+    private static async Task TestStereoCancellationAsync() {
+        var format = new AudioFormat { Format = SampleFormat.F32, Channels = 2, SampleRate = 48000 };
+        var handler = new MockHandler { Mode = "openai" };
+        using var http = new HttpClient(handler);
+        using var capture = new VoiceCapture(format, new VoiceTranscription(null, null, "test-key", http));
+        for (int i = 0; i < 50; i++) {
+            var stereo = new float[1920];
+            for (int j = 0; j < stereo.Length; j += 2) {
+                stereo[j] = 0.1f;
+                stereo[j + 1] = -0.1f;
+            }
+            capture.Process(stereo, 2);
+            await Task.Delay(2);
+        }
+        await Task.Delay(200);
+        string diagnostics = capture.Diagnostics;
+        if (handler.Calls != 0 || !diagnostics.Contains("speech=0 segments=0 api=0", StringComparison.Ordinal) ||
+            !diagnostics.Contains("channels=2 input_peak=0.1 mono_peak=0 rms_max=0", StringComparison.Ordinal))
+            throw new Exception("stereo cancellation was not visible in capture diagnostics");
     }
 
     private static async Task TestPlaybackRecoveryAsync() {

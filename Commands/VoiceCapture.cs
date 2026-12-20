@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using SoundFlow.Abstracts;
@@ -25,6 +26,11 @@ namespace _2ndbot.Commands {
         private long speechFrames;
         private long segments;
         private long apiCalls;
+        private readonly object levelLock = new object();
+        private int frameChannels;
+        private double inputPeak;
+        private double monoPeak;
+        private double maxRms;
 
         public VoiceCapture(AudioFormat format, VoiceTranscription transcription,
             Action<string, CancellationToken>? onTranscript = null) : base(format) {
@@ -57,11 +63,26 @@ namespace _2ndbot.Commands {
                         segmenter.Reset();
                     }
                     try {
-                        foreach (float sample in frame.Samples) {
-                            if (sample != 0f) {
-                                Interlocked.Increment(ref signalFrames);
-                                break;
+                        double inputMax = 0, monoMax = 0, sumSquares = 0;
+                        int count = 0;
+                        for (int i = 0; i + frame.Channels <= frame.Samples.Length; i += frame.Channels) {
+                            double sum = 0;
+                            for (int channel = 0; channel < frame.Channels; channel++) {
+                                float sample = frame.Samples[i + channel];
+                                inputMax = Math.Max(inputMax, Math.Abs(sample));
+                                sum += sample;
                             }
+                            double mono = sum / frame.Channels;
+                            monoMax = Math.Max(monoMax, Math.Abs(mono));
+                            sumSquares += mono * mono;
+                            count++;
+                        }
+                        if (inputMax > 0) Interlocked.Increment(ref signalFrames);
+                        lock (levelLock) {
+                            frameChannels = frame.Channels;
+                            inputPeak = Math.Max(inputPeak, inputMax);
+                            monoPeak = Math.Max(monoPeak, monoMax);
+                            if (count > 0) maxRms = Math.Max(maxRms, Math.Sqrt(sumSquares / count));
                         }
                         detector.Process(frame.Samples, frame.Channels);
                         if (detector.IsVoiceActive) Interlocked.Increment(ref speechFrames);
@@ -118,12 +139,24 @@ namespace _2ndbot.Commands {
             }
         }
 
-        internal string Diagnostics =>
-            "frames=" + Interlocked.Read(ref receivedFrames) +
-            " signal=" + Interlocked.Read(ref signalFrames) +
-            " speech=" + Interlocked.Read(ref speechFrames) +
-            " segments=" + Interlocked.Read(ref segments) +
-            " api=" + Interlocked.Read(ref apiCalls);
+        internal string Diagnostics {
+            get {
+                lock (levelLock) {
+                    string levels = " channels=" + frameChannels +
+                        " input_peak=" + inputPeak.ToString("G5", CultureInfo.InvariantCulture) +
+                        " mono_peak=" + monoPeak.ToString("G5", CultureInfo.InvariantCulture) +
+                        " rms_max=" + maxRms.ToString("G5", CultureInfo.InvariantCulture);
+                    inputPeak = monoPeak = maxRms = 0;
+                    return "frames=" + Interlocked.Read(ref receivedFrames) +
+                        " signal=" + Interlocked.Read(ref signalFrames) +
+                        " speech=" + Interlocked.Read(ref speechFrames) +
+                        " segments=" + Interlocked.Read(ref segments) +
+                        " api=" + Interlocked.Read(ref apiCalls) + levels;
+                }
+            }
+        }
+
+        internal long ReceivedFrames => Interlocked.Read(ref receivedFrames);
 
         public void Dispose() {
             if (Interlocked.Exchange(ref disposed, 1) != 0) return;

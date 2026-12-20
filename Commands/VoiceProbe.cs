@@ -15,6 +15,7 @@ namespace _2ndbot.Commands {
         private readonly VoiceBackchannel backchannel;
         private readonly Action<string, CancellationToken> onTranscript;
         private readonly object captureLock = new object();
+        private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private Mixer? mixer;
         private VoiceCapture? capture;
         private volatile bool disposed;
@@ -123,6 +124,7 @@ namespace _2ndbot.Commands {
                     Task<bool> connecting;
                     lock (captureLock) {
                         if (disposed) return;
+                        _ = TrackListenerAsync(lifetime.Token);
                         connecting = voice.ConnectPrimaryRegionAsync();
                     }
                     bool joined = await connecting;
@@ -141,6 +143,26 @@ namespace _2ndbot.Commands {
                     if (disposed) voice?.Disconnect();
                 }
             });
+        }
+
+        private async Task TrackListenerAsync(CancellationToken cancellationToken) {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+            try {
+                do {
+                    lock (captureLock) {
+                        if (disposed) return;
+                        if (client.Network.CurrentSim != null)
+                            UpdateListenerPosition(client.Self.Movement.Camera, client.Self.SimPosition);
+                    }
+                } while (await timer.WaitForNextTickAsync(cancellationToken));
+            } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            } catch (Exception ex) {
+                Console.WriteLine("voice: listener tracking failed: " + ex.GetType().Name);
+            }
+        }
+
+        internal static void UpdateListenerPosition(AgentManager.AgentMovement.AgentCamera camera, Vector3 position) {
+            camera.Position = position + new Vector3(0, 0, 1);
         }
 
         private void EnsureTranscriptionPlayback() {
@@ -205,12 +227,17 @@ namespace _2ndbot.Commands {
             lock (captureLock) {
                 if (disposed) return;
                 var nextMixer = active ? voice?.AudioDevice.EndPoint?.PlaybackDevice?.MasterMixer : null;
-                if (nextMixer != null && ReferenceEquals(mixer, nextMixer)) return;
-                DetachCapture();
-                if (active && nextMixer == null) {
+                if (active && nextMixer == null)
                     Console.WriteLine("voice: transcription unavailable (no playback device)");
-                    return;
-                }
+                SetCaptureMixer(nextMixer);
+            }
+        }
+
+        internal void SetCaptureMixer(Mixer? nextMixer) {
+            lock (captureLock) {
+                if (disposed) return;
+                if (nextMixer != null && !nextMixer.IsDisposed && ReferenceEquals(mixer, nextMixer)) return;
+                DetachCapture();
                 if (nextMixer != null) {
                     try {
                         capture = new VoiceCapture(nextMixer.Format, transcription, (text, token) => {
@@ -220,7 +247,8 @@ namespace _2ndbot.Commands {
                         });
                         nextMixer.AddAnalyzer(capture);
                         mixer = nextMixer;
-                        Console.WriteLine("voice: transcription listening");
+                        Console.WriteLine("voice: transcription listening rate=" + nextMixer.Format.SampleRate +
+                            " channels=" + nextMixer.Format.Channels + " samples=float32");
                     } catch (Exception ex) {
                         capture?.Dispose();
                         capture = null;
@@ -244,9 +272,11 @@ namespace _2ndbot.Commands {
             lock (captureLock) {
                 if (disposed) return;
                 disposed = true;
+                lifetime.Cancel();
                 DetachCapture();
             }
             voice?.Disconnect();
+            lifetime.Dispose();
         }
 
         internal static bool RestrictToOpus(IAudioSource source) {
