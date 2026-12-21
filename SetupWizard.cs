@@ -9,10 +9,15 @@ namespace SecondBot.Client {
             Console.WriteLine("質問に答えると .settings.xml を作ります。空欄でEnterすると既定値になります。");
             Console.WriteLine();
             string firstname = Ask("BOTのfirstname (Second Lifeのアカウント名)", "");
-            string lastname = Ask("BOTのlastname", "Resident");
+            // 最近作ったアカウントはlastnameを選ぶ場面がなく "Resident" 扱い。
+            // 名前にlastnameが付いていない人は空欄でEnterしてもらう。
+            string lastname = Ask("BOTのlastname (名前にlastnameが無い最近のアカウントは空欄でEnter)", "Resident");
             string password = AskPassword("BOTのパスワード");
             string nickname = Ask("呼び名 nickname (話しかけるときの名前)", firstname.ToLower());
-            string owner = Ask("あなたの名前 (オーナー。強い操作ができる人)", "");
+            // ownerは発言者名 ("Firstname Lastname") と比較されるので分けて聞く。
+            string ownerFirst = Ask("あなたのfirstname (オーナー。強い操作ができる人)", "");
+            string ownerLast = Ask("あなたのlastname (名前にlastnameが無い最近のアカウントは空欄でEnter)", "Resident");
+            string owner = (ownerFirst + " " + ownerLast).Trim();
             string firstPerson = Ask("一人称", "ボク");
             Console.WriteLine("Gemini APIキーは Google AI Studio (https://aistudio.google.com/apikey) で無料発行できます。");
             string geminiKey = Ask("Gemini APIキー (無ければ空欄)", "");
