@@ -3,6 +3,9 @@
 // 通常の門番 (dotnet run --project tests/2ndbot.Tests.csproj -- -trait- "Category=Integration") からは外す。
 public class UnitTests {
     [Fact]
+    public void BotSettings() => BotSettingsTests.Run();
+
+    [Fact]
     public void NameMemory() => NameMemoryTests.Run();
 
     [Fact]

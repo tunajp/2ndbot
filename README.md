@@ -203,7 +203,11 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 ## 複数BOT運用とデータフォルダ
 
 `.settings.xml` に `<bot>` を複数書くと、複数BOTを同時に運用できます
-(`settings_sample.xml` 参照)。BOTごとのデータは既定で
+(`settings_sample.xml` 参照)。起動中に `.settings.xml` を書き換えると、
+再起動なしで反映されます。`<bot>` を追加するとそのBOTだけログインし、
+削除するとそのBOTだけログアウトして止まり（データフォルダは残ります）、
+内容を変えるとそのBOTだけ再起動します。編集途中の壊れた内容や
+必須項目の欠けた内容では、現状を維持してログに残します。BOTごとのデータは既定で
 `bots/<firstname>_<lastname>/` に分離され、`<data_dir>` で変更できます。
 フォルダ内には `friends.json` (仲いい人)、`patrol.json` (巡回)、
 `dances.json` (ダンス一覧、`dances_sample.json` 参照)、`prompt.txt`

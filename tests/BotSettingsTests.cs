@@ -1,0 +1,64 @@
+using SecondBot.Client;
+
+// .settings.xml の解析と差分判定 (BOT動的追加・削除・更新) のテスト。
+public static class BotSettingsTests {
+    private static string Xml(params string[] bots) =>
+        "<settings>" + string.Concat(bots) + "</settings>";
+
+    private static string Bot(string first, string last, string password = "pw",
+            string nickname = "nick", string extra = "") =>
+        "<bot><firstname>" + first + "</firstname><lastname>" + last + "</lastname>"
+        + "<password>" + password + "</password><nickname>" + nickname + "</nickname>"
+        + "<owner>owner-uuid</owner>" + extra + "</bot>";
+
+    private static void Assert(bool condition, string message) {
+        if (!condition) throw new Exception("BotSettingsTests: " + message);
+    }
+
+    private static void AssertThrows(string xml, string message) {
+        try {
+            BotSettings.Parse(xml);
+        } catch {
+            return;
+        }
+        throw new Exception("BotSettingsTests: 例外が投げられなかった: " + message);
+    }
+
+    public static void Run() {
+        // 基本の解析と既定値
+        var one = BotSettings.Parse(Xml(Bot("Alpha", "Resident")));
+        Assert(one.Count == 1 && one[0].Start == "last", "既定のstartはlast");
+        Assert(one[0].Key == "alpha_resident", "キーは小文字化");
+
+        // 追加・削除・変更・無変更の差分
+        var before = BotSettings.Parse(Xml(
+            Bot("Alpha", "Resident"), Bot("Beta", "Resident"), Bot("Gamma", "Resident")));
+        var after = BotSettings.Parse(Xml(
+            Bot("Alpha", "Resident"),
+            Bot("Beta", "Resident", password: "new-pw"),
+            Bot("Delta", "Resident")));
+        var diff = BotSettings.Diff(before, after);
+        Assert(diff.Added.Count == 1 && diff.Added[0].Firstname == "Delta", "追加はDelta");
+        Assert(diff.Removed.Count == 1 && diff.Removed[0].Firstname == "Gamma", "削除はGamma");
+        Assert(diff.Changed.Count == 1 && diff.Changed[0].Firstname == "Beta", "変更はBeta");
+
+        // 同じ内容なら差分なし
+        var same = BotSettings.Diff(before, BotSettings.Parse(Xml(
+            Bot("Alpha", "Resident"), Bot("Beta", "Resident"), Bot("Gamma", "Resident"))));
+        Assert(same.Added.Count == 0 && same.Removed.Count == 0 && same.Changed.Count == 0,
+            "同一内容は差分なし");
+
+        // ニックネーム変更も変更として検出
+        var nickDiff = BotSettings.Diff(one,
+            BotSettings.Parse(Xml(Bot("Alpha", "Resident", nickname: "other"))));
+        Assert(nickDiff.Changed.Count == 1, "ニックネーム変更を検出");
+
+        // 壊れたXML・必須項目欠け・重複は例外 (呼び出し側で現状維持)
+        AssertThrows("<settings><bot>", "壊れたXML");
+        AssertThrows(Xml("<bot><firstname>Alpha</firstname></bot>"), "必須項目欠け");
+        AssertThrows(Xml(Bot("Alpha", "Resident"), Bot("alpha", "RESIDENT")), "重複BOT");
+
+        // 空 (全BOT削除) は正当な設定として通る
+        Assert(BotSettings.Parse(Xml()).Count == 0, "空の設定は通る");
+    }
+}
