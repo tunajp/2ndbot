@@ -142,6 +142,7 @@ namespace SecondBot.Client {
 
         // 現在いるべき場所。なければ null。
         public PatrolPlace TargetPlace(DateTime utcNow) {
+            this.ReloadConfig();
             DateTime jst = utcNow.AddHours(9);
             int nowMin = jst.Hour * 60 + jst.Minute;
             string today = jst.DayOfWeek.ToString().Substring(0, 3); // Mon..Sun

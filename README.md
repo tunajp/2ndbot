@@ -216,3 +216,18 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 
 `examples.txt` は会話の見本で、1行1発言、`user: ...` / `assistant: ...`
 の形式です (`examples_sample.txt` 参照)。置かなければ汎用の見本が使われます。
+
+## テスト
+
+単体テストは `tests/` に分離してあります（xUnit v3、実行ファイルとして直接回します）。
+PRを出す前に、単体テストが通ることを確認してください。PR時にもGitHub Actionsで同じテストが回ります。
+
+```bash
+dotnet run --project tests/2ndbot.Tests.csproj -c Release -- -trait- "Category=Integration"
+```
+
+環境依存の統合テスト（WebRTCループバック等）は `Category=Integration` として分離してあり、
+上のコマンドでは実行されません。全部回す場合は `-trait-` を外してください。
+
+テストはカバレッジ率ではなく、過去に壊れたところと壊れると困るところ
+（伝言・ブラックリストの可否、巡回スケジュール、名前の整形、ボイス判定など）から固めます。
