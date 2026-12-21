@@ -6,10 +6,13 @@
 <settings>
   <bot>
     <firstname>Example</firstname>
+    <!-- 最近作ったアカウントはlastnameがなくResident扱い。名前にlastnameが
+         付いていない人はこのままResidentにしておくこと -->
     <lastname>Resident</lastname>
     <password>dummy-password</password>
     <nickname>example</nickname>
-    <owner>owner-uuid-or-name</owner>
+    <!-- オーナーは "Firstname Lastname" 形式。lastnameが無い人は "Firstname Resident" -->
+    <owner>OwnerFirstname OwnerLastname</owner>
     <!-- 任意: <data_dir>bots/Example_Resident</data_dir> -->
     <!-- 任意: <first_person>ボク</first_person> -->
     <!-- 任意: <active_group>GroupName</active_group> -->

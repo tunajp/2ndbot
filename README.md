@@ -73,7 +73,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 
 | 項目 | 説明 |
 | --- | --- |
-| `firstname` / `lastname` / `password` | Second Life のアカウント |
+| `firstname` / `lastname` / `password` | Second Life のアカウント。最近作ったアカウントは lastname を選ぶ場面がなく `Resident` 扱いなので、名前に lastname が付いていない人は `Resident` のままにしてください |
 | `start` | ログイン位置（`last` で前回の場所） |
 | `nickname` | 呼びかけに反応する名前（複数可） |
 | `home` | 帰宅先 `Sim名/X/Y/Z` |
@@ -83,7 +83,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 | `openai_apikey` | OpenAI / ChatGPT を使う場合 |
 | `openai_model` | ChatGPT のモデル名（任意。指定するとそのモデルを先に試します。未指定時は `gpt-4o-mini` → `gpt-4o` の順に試し、枠切れ・モデルなし・サーバーエラーのときだけ次のモデルへ切り替えます） |
 | `active_group` | ログイン時に自動でアクティブにするグループ名（未指定・空・`none` なら設定しません） |
-| `owner` | オーナーの名前（終了・巡回停止などの強い操作はオーナーのみ） |
+| `owner` | オーナーの名前（`Firstname Lastname` 形式。終了・巡回停止などの強い操作はオーナーのみ） |
 | `data_dir` | BOTデータフォルダ（既定 `bots/<firstname>_<lastname>/`） |
 | `first_person` | 一人称（既定「ボク」） |
 
