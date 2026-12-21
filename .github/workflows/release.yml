@@ -14,6 +14,10 @@ jobs:
             rid: linux-x64
           - os: windows-latest
             rid: win-x64
+          - os: macos-latest
+            rid: osx-arm64
+          - os: macos-latest
+            rid: osx-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -22,8 +26,8 @@ jobs:
           dotnet-version: "11.0.x"
       - name: publish
         run: dotnet publish -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
-      - name: zip (linux)
-        if: runner.os == 'Linux'
+      - name: zip (linux/macos)
+        if: runner.os != 'Windows'
         run: cd publish && zip -r ../2ndbot-${{ matrix.rid }}.zip .
       - name: zip (windows)
         if: runner.os == 'Windows'
