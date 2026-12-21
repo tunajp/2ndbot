@@ -297,7 +297,7 @@ namespace SecondBot.Client {
                     Console.WriteLine("build: permissions set (next owner/everyone modify copy transfer move)");
                     this.mclient.Objects.SetDescription(sim, prim.LocalID,
                         "Made by " + this.botName + " in a sandbox. Will disappear within 30 minutes.");
-                    this.EmbedScript(prim, template);
+                    this.EmbedScript(sim, prim, template);
                 } catch (Exception ex) {
                     Console.WriteLine("build: watch failed: " + ex.Message);
                 }
@@ -331,7 +331,7 @@ namespace SecondBot.Client {
             }
         }
 
-        private async void EmbedScript(Primitive prim, Template template) {
+        private async void EmbedScript(Simulator sim, Primitive prim, Template template) {
             try {
                 byte[] scriptData = Encoding.UTF8.GetBytes(template.Script);
                 InventoryItem item = await this.mclient.Inventory.CreateItemAsync(
@@ -353,11 +353,53 @@ namespace SecondBot.Client {
                 UUID taskItemId = this.mclient.Inventory.CopyScriptToTask(
                     prim.LocalID, item, true);
                 Console.WriteLine("build: script copied to task item=" + taskItemId);
+                // 診断: コピー直後はタスク内インベントリにまだ現れていない可能性が
+                // ある (2026-12-21 サンドボックス初日、最終段が404 NotFoundで6/6失敗)。
+                // タスク内インベントリを実際に取得して中身をログに残し、
+                // コピーしたアイテムが見つかるまで少し待ってからアップロードする。
+                // 見つかったアイテムのUUIDがコピー時の戻り値と違えば、そちらを使う。
+                UUID uploadItemId = taskItemId;
+                for (int attempt = 1; attempt <= 5; attempt++) {
+                    await Task.Delay(2000);
+                    try {
+                        var taskItems = await this.mclient.Inventory.GetTaskInventoryAsync(
+                            prim.ID, prim.LocalID, sim, CancellationToken.None);
+                        Console.WriteLine("build: task inventory attempt=" + attempt
+                            + " items=" + (taskItems?.Count ?? -1));
+                        if (taskItems != null) {
+                            foreach (var taskItem in taskItems) {
+                                Console.WriteLine("build: task item name=" + taskItem.Name
+                                    + " uuid=" + taskItem.UUID
+                                    + " type=" + taskItem.GetType().Name);
+                            }
+                            var found = taskItems.Find(t => t.UUID == taskItemId)
+                                ?? taskItems.Find(t => t.Name == item.Name);
+                            if (found != null) {
+                                uploadItemId = found.UUID;
+                                Console.WriteLine("build: task script item found uuid="
+                                    + uploadItemId + " attempt=" + attempt);
+                                break;
+                            }
+                        }
+                    } catch (Exception ex) {
+                        Console.WriteLine("build: task inventory fetch failed attempt="
+                            + attempt + ": " + ex.Message);
+                    }
+                }
                 var upload = await this.mclient.Inventory.RequestUpdateScriptTaskAsync(
-                    scriptData, taskItemId, prim.ID, true, true);
+                    scriptData, uploadItemId, prim.ID, true, true);
                 Console.WriteLine("build: script upload success="
                     + upload.Item1 + " status=" + upload.Item2
                     + " running=" + upload.Item3);
+                if (!upload.Item1) {
+                    // 1回だけ待って再試行する
+                    await Task.Delay(5000);
+                    upload = await this.mclient.Inventory.RequestUpdateScriptTaskAsync(
+                        scriptData, uploadItemId, prim.ID, true, true);
+                    Console.WriteLine("build: script upload retry success="
+                        + upload.Item1 + " status=" + upload.Item2
+                        + " running=" + upload.Item3);
+                }
             } catch (Exception ex) {
                 Console.WriteLine("build: embed script failed: " + ex.Message);
             }
