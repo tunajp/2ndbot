@@ -1,4 +1,4 @@
-﻿using System.Xml.Linq;
+using System.Security.Cryptography;
 
 namespace SecondBot.Client {
 
@@ -6,6 +6,15 @@ namespace SecondBot.Client {
 
         public static int myAppCount = 0;
         public static List<MyApplication> apps = new List<MyApplication>();
+
+        // 設定ファイルの監視でBOTを動的に追加・削除・更新するための状態。
+        private static readonly object settingsLock = new object();
+        private static Dictionary<string, (BotConfig Config, MyApplication App)> running =
+            new Dictionary<string, (BotConfig, MyApplication)>();
+        private static string lastSettingsHash = "";
+        private static System.Timers.Timer? reloadTimer;
+        // ローカル変数だとGCに回収されて監視が止まるため静的に保持する。
+        private static FileSystemWatcher? settingsWatcher;
 
         static void Main(string[] args) {
             if (args.Contains("--setup")) { SetupWizard.Run(); return; }
@@ -19,52 +28,19 @@ namespace SecondBot.Client {
             Console.CancelKeyPress += Console_CancelKeyPress;
 
             try {
-                XElement xml = XElement.Load(Constants.SETTING_XML_FILENAME);
-                IEnumerable<XElement> bots = from item in xml.Elements("bot") select item;
-                int botNums = bots.Count<XElement>();
-                Console.WriteLine("Bots:" + botNums);
-                foreach(XElement bot in bots) {
-                    String? fistname = bot.Element("firstname")?.Value;
-                    String? lastname = bot.Element("lastname")?.Value;
-                    String? password = bot.Element("password")?.Value;
-                    String? start = bot.Element("start")?.Value;
-                    IEnumerable<XElement> nicknameElement = from item in bot.Elements("nickname") select item;
-                    List<string> nicknames = new List<string>();
-                    foreach(XElement nickname in nicknameElement) {
-                        nicknames.Add(nickname.Value.ToLower());
-                    }
-                    String? home = bot.Element("home")?.Value;
-                    String? bed = bot.Element("bed")?.Value;
-                    String? openai_apikey = bot.Element("openai_apikey")?.Value;
-                    String? gemini_apikey = bot.Element("gemini_apikey")?.Value;
-                    String? gemini_model = bot.Element("gemini_model")?.Value;
-                    String? openai_model = bot.Element("openai_model")?.Value;
-                    String? script = bot.Element("script")?.Value;
-                    String? active_group = bot.Element("active_group")?.Value;
-                    String? owner = bot.Element("owner")?.Value;
-                    String? data_dir = bot.Element("data_dir")?.Value;
-                    String? first_person = bot.Element("first_person")?.Value;
-                    if (fistname == null || fistname.Length == 0
-                        || lastname == null || lastname.Length == 0
-                        || password == null || password.Length == 0
-                        || nicknames.Count == 0
-                        || owner == null || owner.Length == 0
-                        ) {
-                        Console.WriteLine("Required fields are not set(fistname,lastname,password,nickname,owner in .settings.xml)");
-                        Environment.Exit(0);
-                        return;
-                    }
-                    if (start == null) start = "last";
-
-                    Console.WriteLine(fistname + " " + lastname + " " + nicknames[0] +" ...starting");
-                    apps.Add(new MyApplication(fistname, lastname, password, start, nicknames, home, bed, openai_apikey, gemini_apikey, gemini_model, openai_model, script, active_group, owner, data_dir, first_person));
-                    // アプリケーション数が0になったら終了する
-                    myAppCount += 1;
+                string text = ReadSettingsText();
+                lastSettingsHash = Hash(text);
+                List<BotConfig> configs = BotSettings.Parse(text);
+                Console.WriteLine("Bots:" + configs.Count);
+                lock (settingsLock) {
+                    foreach (BotConfig config in configs) StartBot(config);
                 }
-            } catch(Exception e) {
+            } catch (Exception e) {
                 Console.WriteLine(e.Message);
                 Environment.Exit(0);
             }
+
+            WatchSettings();
 
             // 一旦終了させない
             using (ManualResetEvent manualResetEvent = new ManualResetEvent(false))
@@ -73,9 +49,117 @@ namespace SecondBot.Client {
             }
         }
 
+        private static MyApplication StartBot(BotConfig config) {
+            Console.WriteLine(config.DisplayName + " " + config.NicknameList[0] + " ...starting");
+            var app = new MyApplication(
+                config.Firstname, config.Lastname, config.Password, config.Start,
+                config.NicknameList, config.Home, config.Bed,
+                config.OpenaiApikey, config.GeminiApikey, config.GeminiModel,
+                config.OpenaiModel, config.Script, config.ActiveGroup,
+                config.Owner, config.DataDir, config.FirstPerson);
+            running[config.Key] = (config, app);
+            apps.Add(app);
+            myAppCount += 1;
+            return app;
+        }
+
+        private static void StopBot(BotConfig config) {
+            if (!running.TryGetValue(config.Key, out var entry)) return;
+            running.Remove(config.Key);
+            apps.Remove(entry.App);
+            myAppCount -= 1;
+            Console.WriteLine(config.DisplayName + " ...stopping (settings changed)");
+            try {
+                entry.App.StopForSettingsChange();
+            } catch (Exception ex) {
+                Console.WriteLine(ex.Message);
+            }
+        }
+
+        // .settings.xml の変更を監視し、再起動なしでBOTの追加・削除・
+        // 更新を反映する。編集途中の壊れた内容では現状維持する。
+        private static void WatchSettings() {
+            string fullPath = Path.GetFullPath(Constants.SETTING_XML_FILENAME);
+            string dir = Path.GetDirectoryName(fullPath) ?? ".";
+            var watcher = settingsWatcher =
+                new FileSystemWatcher(dir, Path.GetFileName(fullPath));
+            watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size
+                | NotifyFilters.FileName | NotifyFilters.CreationTime;
+            // 変更が落ち着いてから読む (デバウンス2秒)。
+            reloadTimer = new System.Timers.Timer(2000) { AutoReset = false };
+            reloadTimer.Elapsed += (_, _) => ReloadSettings();
+            FileSystemEventHandler onChanged = (_, _) => {
+                reloadTimer.Stop();
+                reloadTimer.Start();
+            };
+            watcher.Changed += onChanged;
+            watcher.Created += onChanged;
+            watcher.Renamed += (_, _) => onChanged(null, null!);
+            watcher.EnableRaisingEvents = true;
+            Console.WriteLine("settings: watching " + Constants.SETTING_XML_FILENAME
+                + " (botの追加・削除・更新は再起動なしで反映されます)");
+        }
+
+        private static void ReloadSettings() {
+            lock (settingsLock) {
+                string text;
+                try {
+                    text = ReadSettingsText();
+                } catch (Exception ex) {
+                    Console.WriteLine("settings: 読み取れないため現状維持します: " + ex.Message);
+                    return;
+                }
+                string hash = Hash(text);
+                if (hash == lastSettingsHash) return;
+                List<BotConfig> configs;
+                try {
+                    configs = BotSettings.Parse(text);
+                } catch (Exception ex) {
+                    // 編集途中の壊れたXMLで全員落とさない。
+                    Console.WriteLine("settings: 内容が不正なため現状維持します: " + ex.Message);
+                    return;
+                }
+                lastSettingsHash = hash;
+                var oldConfigs = running.Values.Select(v => v.Config).ToList();
+                SettingsDiff diff = BotSettings.Diff(oldConfigs, configs);
+                foreach (BotConfig removed in diff.Removed) StopBot(removed);
+                foreach (BotConfig changed in diff.Changed) {
+                    // どの項目が変わったかはログに出さない。
+                    Console.WriteLine("settings: " + changed.DisplayName + " の設定が変わったため再起動します");
+                    StopBot(changed);
+                    StartBot(changed);
+                }
+                foreach (BotConfig added in diff.Added) {
+                    Console.WriteLine("settings: " + added.DisplayName + " を追加します");
+                    StartBot(added);
+                }
+                if (diff.Removed.Count + diff.Changed.Count + diff.Added.Count == 0) {
+                    Console.WriteLine("settings: 変更はありませんでした");
+                }
+            }
+        }
+
+        // 編集ソフトがロックしている間は少し待って再試行する。
+        private static string ReadSettingsText() {
+            for (int attempt = 0; ; attempt++) {
+                try {
+                    using var stream = new FileStream(
+                        Constants.SETTING_XML_FILENAME, FileMode.Open,
+                        FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var reader = new StreamReader(stream);
+                    return reader.ReadToEnd();
+                } catch (IOException) when (attempt < 5) {
+                    Thread.Sleep(500);
+                }
+            }
+        }
+
+        private static string Hash(string text) =>
+            Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+
         static void Console_CancelKeyPress(Object? sender, ConsoleCancelEventArgs e) {
             Console.WriteLine("Ctrl+C");
-            foreach(var app in apps) {
+            foreach(var app in apps.ToList()) {
                 try {
                     app.exitApp();
                 } catch (Exception ex) {

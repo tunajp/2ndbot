@@ -262,7 +262,16 @@ namespace SecondBot.Client {
             this.voiceProbe?.Dispose();
             this.loiter = false;
             this.stopDance();
+            this.updateTimer?.Stop();
             this.mclient.Network.Logout();
+        }
+
+        // 設定ファイルの変更でこのBOTだけ止める場合。プロセス全体は
+        // 終了させず、再追加・再起動を待てるようにする。
+        public bool ManagedStop { get; private set; } = false;
+        public void StopForSettingsChange() {
+            this.ManagedStop = true;
+            this.exitApp();
         }
 
         void MethodInvokedOnSigTerm(AssemblyLoadContext sender) {
@@ -346,6 +355,7 @@ namespace SecondBot.Client {
             }
             else if (e.Status == LoginStatus.Failed) {
                 Console.WriteLine("Login Failed: " + e.Message);
+                if (this.ManagedStop) return;
                 Program.myAppCount -= 1;
                 lock (this.tagger) this.tagger.Dispose();
                 if (Program.myAppCount == 0) {
@@ -371,6 +381,12 @@ namespace SecondBot.Client {
             this.voiceProbe = null;
             Console.WriteLine("Disconnected");
             ConnectionStats.RecordDisconnect();
+            // 設定変更による停止はProgram側で数えているので、
+            // ここでは減らさずプロセスも終了させない。
+            if (this.ManagedStop) {
+                lock (this.tagger) this.tagger.Dispose();
+                return;
+            }
             Program.myAppCount -= 1;
             lock (this.tagger) this.tagger.Dispose();
             Console.WriteLine("残り:" + Program.myAppCount);
