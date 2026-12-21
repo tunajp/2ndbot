@@ -26,6 +26,9 @@ namespace SecondBot.Client {
     public class FriendEntry {
         public string Uuid { get; set; } = "";
         public string Name { get; set; } = "";
+        // 任意: 名前の読み方と呼び方 (運用者設定。本人の申告が優先)
+        public string Reading { get; set; } = "";
+        public string CallName { get; set; } = "";
     }
 
     public class SharedNote {
@@ -185,6 +188,14 @@ namespace SecondBot.Client {
                 string key = uuid.ToString();
                 var entry = this.friends.FirstOrDefault(f => string.Equals(f.Uuid, key, StringComparison.OrdinalIgnoreCase));
                 return entry?.Name;
+            }
+        }
+
+        public FriendEntry? FriendEntryFor(UUID uuid) {
+            lock (this.lockObject) {
+                this.ReloadLocked();
+                string key = uuid.ToString();
+                return this.friends.FirstOrDefault(f => string.Equals(f.Uuid, key, StringComparison.OrdinalIgnoreCase));
             }
         }
 
