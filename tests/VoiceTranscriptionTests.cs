@@ -117,6 +117,7 @@ using (var capture = new VoiceCapture(AudioFormat.Broadcast, openai, (text, toke
     while (Volatile.Read(ref notified) == 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
     if (handler.Calls != 1 || notified != 1) throw new Exception("speech did not reach transcription callback");
 }
+NameMemoryTests.Run();
 await BackchannelTests.RunAsync(wav);
 await VoiceReplyTests.RunAsync();
 await VoiceTransportTests.RunAsync();

@@ -70,6 +70,7 @@ namespace SecondBot.Client {
             this.voiceTyping = voiceTyping;
             this.memory = new ChatMemoryStore(botData.MemoryDirectory);
             this.shared = new SharedMemoryStore(botData.DirectoryPath);
+            this.nameMemory = new NameMemoryStore(botData.MemoryDirectory);
             this.chatApi = ChatApi.gemini;
         }
         public void setKeys(ChatApi chatApi, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model = null) {
@@ -121,6 +122,9 @@ namespace SecondBot.Client {
         // 伝言板・共有メモ・ブラックリスト (仲いい人だけの明示共有)
         private SharedMemoryStore shared;
 
+        // 本人が教えてくれた名前の読み方・呼び方 (UUIDごと)
+        private readonly NameMemoryStore nameMemory;
+
         // 取扱説明書の版。内容を大きく変えたら上げる。
         // 仲いい人が話しかけてきたときに、新しい版の案内を1回だけIMする。
         private const int ManualVersion = 2;
@@ -143,6 +147,61 @@ namespace SecondBot.Client {
                 this.mclient.Say(fromUUID,
                     "はじめまして、" + this.firstPerson + this.displayName + "だよ。Second Lifeの住人で、BOTなんだ。おしゃべりもできるし、取扱説明書もあるよ。よかったら「" + this.displayName + "マニュアル」って言ってね。ノートカードで渡すよ。",
                     0, 1);
+            }
+        }
+
+        // 本人の申告を優先し、なければ friends.json の運用者設定を使う。
+        private NameEntry? EffectiveNameEntry(UUID fromUUID) {
+            var declared = this.nameMemory.Get(fromUUID);
+            var friend = this.shared.FriendEntryFor(fromUUID);
+            string reading = declared?.Reading ?? "";
+            string callName = declared?.CallName ?? "";
+            if (reading.Length == 0 && friend != null) reading = NameMemoryStore.SanitizeName(friend.Reading);
+            if (callName.Length == 0 && friend != null) callName = NameMemoryStore.SanitizeName(friend.CallName);
+            if (reading.Length == 0 && callName.Length == 0) return null;
+            return new NameEntry { Reading = reading, CallName = callName };
+        }
+
+        // 「私のことは○○って呼んで」等の自己申告を処理したら true。
+        private bool TryHandleNameCommand(UUID fromUUID, string fromName, string message, int type) {
+            var (kind, value) = NameCommandParser.Parse(message);
+            switch (kind) {
+                case NameCommandParser.Kind.SetCallName: {
+                    string cleaned = NameMemoryStore.SanitizeName(value);
+                    bool ok = cleaned.Length > 0 && this.nameMemory.SetCallName(fromUUID, fromName, cleaned);
+                    this.mclient.Say(fromUUID, ok
+                        ? "わかった、これからは「" + cleaned + "」って呼ぶね。"
+                        : "ごめん、その呼び方は覚えられないんだ。短い名前で教えてくれる？", 0, type);
+                    return true;
+                }
+                case NameCommandParser.Kind.SetReading: {
+                    string cleaned = NameMemoryStore.SanitizeName(value);
+                    bool ok = cleaned.Length > 0 && this.nameMemory.SetReading(fromUUID, fromName, cleaned);
+                    this.mclient.Say(fromUUID, ok
+                        ? "わかった、名前は「" + cleaned + "」って読むんだね。覚えたよ。"
+                        : "ごめん、その読み方は覚えられないんだ。短く教えてくれる？", 0, type);
+                    return true;
+                }
+                case NameCommandParser.Kind.Forget: {
+                    bool removed = this.nameMemory.Clear(fromUUID);
+                    this.mclient.Say(fromUUID, removed
+                        ? "わかった、呼び方と読み方は忘れたよ。"
+                        : "呼び方も読み方も、まだ覚えてなかったよ。", 0, type);
+                    return true;
+                }
+                case NameCommandParser.Kind.Ask: {
+                    var entry = this.EffectiveNameEntry(fromUUID);
+                    string reply;
+                    if (entry == null) reply = "まだ呼び方を聞いてないよ。「私のことは○○って呼んで」って教えてくれたら覚えるね。";
+                    else if (entry.CallName.Length > 0 && entry.Reading.Length > 0)
+                        reply = "「" + entry.CallName + "」って呼んでるよ。名前の読み方は「" + entry.Reading + "」だよね。";
+                    else if (entry.CallName.Length > 0) reply = "「" + entry.CallName + "」って呼んでるよ。";
+                    else reply = "名前の読み方は「" + entry.Reading + "」って覚えてるよ。";
+                    this.mclient.Say(fromUUID, reply, 0, type);
+                    return true;
+                }
+                default:
+                    return false;
             }
         }
 
@@ -423,6 +482,10 @@ namespace SecondBot.Client {
                 this.LastChatAt = DateTime.Now;
                 return;
             }
+            if (this.TryHandleNameCommand(fromUUID, fromName, message, type)) {
+                this.LastChatAt = DateTime.Now;
+                return;
+            }
             this.DeliverPendingMessages(fromUUID);
             this.MaybeOfferManual(fromUUID);
 
@@ -513,7 +576,7 @@ namespace SecondBot.Client {
                 // 名前を覚えている相手は仲いい人として「さん」付けしない
                 bool isClose = !isVoice && this.shared.IsFriend(fromUUID);
                 string name = isVoice ? "" : this.shared.FriendName(fromUUID) ?? fromName;
-                string callName = isClose ? name : name + "さん";
+                string callName = isVoice ? "" : this.EffectiveNameEntry(fromUUID)?.CallName is { Length: > 0 } declared ? declared : (isClose ? name : name + "さん");
                 var messages = new List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage>();
                 if (!isVoice) {
                     foreach (var ex in this.botData.LoadExamples(this.displayName, this.firstPerson, callName, name ?? "")) {
@@ -608,6 +671,7 @@ namespace SecondBot.Client {
             string context = isVoice
                 ? "\n入力は話者不明の「近くの声」の文字起こしです。発言ごとに話者が違う可能性があります。話者の名前や同一性を推測したり名前で呼んだりしないでください。"
                 : (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。")
+                    + NameMemoryStore.Instruction(this.EffectiveNameEntry(fromUUID))
                     + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0)
                     + this.CommandGuideInstruction();
             return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + TimeInstruction()
@@ -650,7 +714,7 @@ namespace SecondBot.Client {
                 // 名前を覚えている相手は仲いい人として「さん」付けしない
                 bool isClose = !isVoice && this.shared.IsFriend(fromUUID);
                 string name = isVoice ? "" : this.shared.FriendName(fromUUID) ?? fromName;
-                string callName = isClose ? name : name + "さん";
+                string callName = isVoice ? "" : this.EffectiveNameEntry(fromUUID)?.CallName is { Length: > 0 } declared ? declared : (isClose ? name : name + "さん");
 
                 // Gemini APIのcontents形式 (role: user / model)
                 var contents = new List<object>();
