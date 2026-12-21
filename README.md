@@ -14,14 +14,28 @@ Second Life の住人として暮らす BOT です。[LibreMetaverse](https://gi
 ## 動作環境
 
 - .NET 11 SDK（ビルド時）／ .NET 11 ランタイム（実行時。自己完結型で発行すればランタイム不要）
-- Linux（Ubuntu 24.04 で動作確認）。Second Life への UDP 接続ができるネットワークが必要です
+- Linux（Ubuntu 24.04 で動作確認）／ Windows。macOS版バイナリもありますが未検証です（下記）。Second Life への UDP 接続ができるネットワークが必要です
   （クラウド VM で動かす場合は、送信 UDP が制限されていない環境を選んでください）
 
 主な依存パッケージ: LibreMetaverse / Betalgo.Ranul.OpenAI / LibNMeCab.IpaDicBin / GalMoji
 
 ## インストール
 
-ビルド済みバイナリ（Linux / Windows）が GitHub Releases にあります。ダウンロードして展開し、`./2ndbot --setup` から始めるのが一番簡単です。自分でビルドする場合は以下。
+ビルド済みバイナリ（Linux / Windows / macOS）が GitHub Releases にあります。ダウンロードして展開し、`./2ndbot --setup` から始めるのが一番簡単です。自分でビルドする場合は以下。
+
+### macOS版について（未検証）
+
+macOS版（Apple Silicon向け `osx-arm64` / Intel向け `osx-x64`）はビルドのみ確認済みで、実機での動作は未検証です。ボイスまわりのネイティブライブラリが動かない可能性があります。
+
+また、署名・公証をしていないため、そのままではGatekeeperに止められます。使う場合は展開後にターミナルで次を実行してください。
+
+```bash
+chmod +x 2ndbot
+xattr -dr com.apple.quarantine ./2ndbot
+./2ndbot --setup
+```
+
+それでも止められたら「システム設定 → プライバシーとセキュリティ」で「このまま開く」を選んでください。
 
 
 ```bash
