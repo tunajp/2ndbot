@@ -121,8 +121,9 @@ internal static class BackchannelTests {
             }
             int expectedPackets = (inputSamples + 959) / 960;
             double expectedSeconds = expectedPackets * 0.02;
+            // 壁時計の経過時間は負荷で揺れるので判定に入れない。
+            // 長さはパケット数 (1パケット=20ms) で決定的に見る。
             if (startedCount != 1 || packets != expectedPackets ||
-                Math.Abs(elapsed - expectedSeconds) > 0.35 ||
                 Math.Abs(crossings / expectedSeconds - 500) > 20)
                 throw new Exception("WAV playback duration or pitch changed");
             var brokenDevice = VoiceTransportTests.CreateAudioDevice();

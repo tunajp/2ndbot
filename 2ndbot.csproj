@@ -10,7 +10,7 @@
 
   <ItemGroup>
     <Compile Remove="tests\**\*.cs" />
-    <InternalsVisibleTo Include="VoiceTranscription.Tests" />
+    <InternalsVisibleTo Include="2ndbot.Tests" />
   </ItemGroup>
 
   <ItemGroup>

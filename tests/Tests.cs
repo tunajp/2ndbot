@@ -1,0 +1,33 @@
+// xUnit の入口。既存テスト本体はそのまま使い、ここで1件ずつ実行できる形にする。
+// 環境依存のもの (実ネットワークのループバック等) は Category=Integration とし、
+// 通常の門番 (dotnet run --project tests/2ndbot.Tests.csproj -- -trait- "Category=Integration") からは外す。
+public class UnitTests {
+    [Fact]
+    public void NameMemory() => NameMemoryTests.Run();
+
+    [Fact]
+    public void TopicNudge() => TopicNudgeTests.Run();
+
+    [Fact]
+    public void SharedMemory() => CoreTests.RunSharedMemory();
+
+    [Fact]
+    public void Patrol() => CoreTests.RunPatrol();
+
+    [Fact]
+    public async Task VoiceTranscription() => await VoiceTranscriptionTests.RunAsync();
+
+    [Fact]
+    public async Task VoiceBackchannel() =>
+        await BackchannelTests.RunAsync(VoiceTranscriptionTests.MakeWav());
+
+    [Fact]
+    public async Task VoiceReply() => await VoiceReplyTests.RunAsync();
+
+    [Fact]
+    public async Task VoiceMixer() => await VoiceMixerTests.RunAsync();
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task VoiceTransportLoopback() => await VoiceTransportTests.RunAsync();
+}

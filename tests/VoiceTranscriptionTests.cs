@@ -6,6 +6,16 @@ using _2ndbot.Commands;
 using SoundFlow.Components;
 using SoundFlow.Structs;
 
+internal static class VoiceTranscriptionTests {
+    // テスト用のWAV (1秒の発話) を作る
+    internal static byte[] MakeWav() {
+        var segmenter = new VoiceSegmenter(48000);
+        segmenter.Add(Enumerable.Repeat(0.1f, 48000).ToArray(), 1, true);
+        return segmenter.Add(new float[48000], 1, false).First();
+    }
+
+    public static async Task RunAsync() {
+
 const int rate = 48000;
 var segmenter = new VoiceSegmenter(rate);
 var silence = new float[rate];
@@ -117,13 +127,8 @@ using (var capture = new VoiceCapture(AudioFormat.Broadcast, openai, (text, toke
     while (Volatile.Read(ref notified) == 0 && DateTime.UtcNow < deadline) await Task.Delay(10);
     if (handler.Calls != 1 || notified != 1) throw new Exception("speech did not reach transcription callback");
 }
-NameMemoryTests.Run();
-TopicNudgeTests.Run();
-await BackchannelTests.RunAsync(wav);
-await VoiceReplyTests.RunAsync();
-await VoiceTransportTests.RunAsync();
-await VoiceMixerTests.RunAsync();
-Console.WriteLine("voice transcription, backchannel and reply offline tests passed");
+}
+}
 
 sealed class MockHandler : HttpMessageHandler {
     public string Mode = "";
