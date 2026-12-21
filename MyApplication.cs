@@ -82,6 +82,16 @@ namespace SecondBot.Client {
         string? activeGroupName;
         string owner;
 
+        // SLのユーザー名は大文字小文字を区別せず、違いだけの別アカウントは
+        // 作れない。設定に小文字で書かれていてもオーナー判定が落ちないよう
+        // 区別なしで比較する。
+        internal static bool IsOwnerName(string? fromName, string? owner) {
+            return !string.IsNullOrEmpty(fromName) && !string.IsNullOrEmpty(owner)
+                && string.Equals(fromName.Trim(), owner.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        bool IsOwner(string fromName) => IsOwnerName(fromName, this.owner);
+
         MeCabIpaDicTagger tagger;
 
         private Dictionary<string, List<string>> commandDic = new Dictionary<string, List<string>>();
@@ -679,7 +689,7 @@ namespace SecondBot.Client {
             teleportcommand.Execute(fromUUID, fromName, message, type);
         }
         void exitCommand(UUID fromUUID, string fromName, string message ,int type) {
-            if (fromName != this.owner) {
+            if (!IsOwner(fromName)) {
                 string mes = "Exit order revoked.";
                 this.mclient.Say(fromUUID, mes, 0, type);
                 return;
@@ -890,12 +900,12 @@ namespace SecondBot.Client {
             movecommand.Left();
         }
         void patrolPauseCommand(UUID fromUUID, string fromName, string message ,int type) {
-            if (fromName != this.owner) return;
+            if (!IsOwner(fromName)) return;
             this.patrol.Pause();
             this.mclient.Say(fromUUID, "巡回を止めたよ", 0, type);
         }
         void patrolResumeCommand(UUID fromUUID, string fromName, string message ,int type) {
-            if (fromName != this.owner) return;
+            if (!IsOwner(fromName)) return;
             this.patrol.Resume();
             this.mclient.Say(fromUUID, "巡回を再開するよ", 0, type);
         }
@@ -1015,7 +1025,7 @@ namespace SecondBot.Client {
             }
         }
         void attachCommand(UUID fromUUID, string fromName, string message ,int type) {
-            if (fromName != this.owner) {
+            if (!IsOwner(fromName)) {
                 string mes = "attach order revoked." + fromName + "," + this.owner;
                 this.mclient.Say(fromUUID, mes, 0, type);
                 return;

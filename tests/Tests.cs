@@ -6,6 +6,17 @@ public class UnitTests {
     public void BotSettings() => BotSettingsTests.Run();
 
     [Fact]
+    public void OwnerName() {
+        // 大文字小文字違い・前後空白は同一人物として扱う。
+        Assert.True(SecondBot.Client.MyApplication.IsOwnerName("Taro Resident", "taro resident"));
+        Assert.True(SecondBot.Client.MyApplication.IsOwnerName("taro resident", " Taro Resident "));
+        Assert.False(SecondBot.Client.MyApplication.IsOwnerName("Hanako Resident", "Taro Resident"));
+        Assert.False(SecondBot.Client.MyApplication.IsOwnerName("", "Taro Resident"));
+        Assert.False(SecondBot.Client.MyApplication.IsOwnerName("Taro Resident", ""));
+        Assert.False(SecondBot.Client.MyApplication.IsOwnerName(null, null));
+    }
+
+    [Fact]
     public void NameMemory() => NameMemoryTests.Run();
 
     [Fact]
