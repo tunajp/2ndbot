@@ -31,6 +31,8 @@ namespace SecondBot.Client {
         public bool MaySkipReply;
         // ランダム発言で流した記事を覚えて重複を避ける。
         private readonly RandomSpeechPicker randomSpeech = new RandomSpeechPicker();
+        // 会話が途切れたら軽く話題を振る判定 (公開チャットのみ)。
+        private readonly TopicNudge topicNudge = new TopicNudge();
         public DateTime LastChatAt = DateTime.Now;
         public DateTime LastIncomingAt = DateTime.MinValue;
         public List<string> RecentChatLines = new List<string>();
@@ -368,7 +370,9 @@ namespace SecondBot.Client {
         }
 
         // 会話を記憶に残し、増えすぎたら裏で要約する (返答は遅らせない)
-        private void RecordTurn(UUID fromUUID, string fromName, string message, string answer) {
+        private void RecordTurn(UUID fromUUID, string fromName, string message, string answer, int type) {
+            // 話題振りの対象は公開チャットで返答し合った相手だけ。
+            if (type == 0) this.topicNudge.RecordTurn(fromUUID, fromName, message, DateTime.Now);
             bool needsCompaction = this.memory.AddTurn(fromUUID, fromName, message, answer);
             if (needsCompaction) {
                 _ = this.CompactMemoryAsync(fromUUID, fromName);
@@ -620,7 +624,7 @@ namespace SecondBot.Client {
                 if (!isVoice) Console.WriteLine(cleaned);
                 this.SendReply(fromUUID, cleaned, type, isVoice);
                 if (isVoice) this.RecordVoiceTurn(message, cleaned);
-                else this.RecordTurn(fromUUID, fromName, message, cleaned);
+                else this.RecordTurn(fromUUID, fromName, message, cleaned, type);
                 if (naturalAction != null) {
                     Console.WriteLine("natural action: " + naturalAction + " (invited by " + fromName + ")");
                     this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
@@ -786,7 +790,7 @@ namespace SecondBot.Client {
                         this.SendReply(fromUUID, cleaned, type, isVoice);
 
                         if (isVoice) this.RecordVoiceTurn(message, cleaned);
-                        else this.RecordTurn(fromUUID, fromName, message, cleaned);
+                        else this.RecordTurn(fromUUID, fromName, message, cleaned, type);
                         if (naturalAction != null) {
                             Console.WriteLine("natural action: " + naturalAction + " (invited by " + fromName + ")");
                             this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
@@ -804,6 +808,23 @@ namespace SecondBot.Client {
             } finally {
                 this.SetTyping(isVoice, false);
             }
+        }
+
+        // 話題振りの相手候補 (近くにいるか確認するため)。
+        public UUID TopicNudgePartner => this.topicNudge.Partner;
+
+        // 会話が途切れていたら1回だけ軽く話題を振る。振ったら true。
+        // nearby: 相手がまだ会話距離にいるか。blocked: 混雑・サンドボックス等で
+        // 喋るべきでない状況か。lastPublicChatAt: 周囲の公開チャットの最終時刻。
+        public bool TryTopicNudge(DateTime lastPublicChatAt, bool nearby, bool blocked) {
+            var nudge = this.topicNudge.TryNudge(DateTime.Now, lastPublicChatAt, nearby, blocked);
+            if (nudge == null) return false;
+            Console.WriteLine(nudge.Value.Diagnostic);
+            string mes = nudge.Value.Topic;
+            if (this.mclient.galMojiMode) mes = this.mclient.GetGalMoji(mes);
+            this.mclient.Say(nudge.Value.Partner, mes, 0, 0);
+            this.LastChatAt = DateTime.Now;
+            return true;
         }
 
         // ランダム発言: togetter／はてなブックマークのホットエントリーから

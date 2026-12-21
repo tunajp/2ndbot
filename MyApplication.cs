@@ -1309,6 +1309,31 @@ namespace SecondBot.Client {
             bool placeAllowsRandom = currentPlace == null
                 || (currentPlace.AllowRandomChat
                     && !string.Equals(currentPlace.Kind, "sandbox", StringComparison.OrdinalIgnoreCase));
+            // 会話が途切れたら軽く話題を振る (公開チャットで話していた相手が
+            // まだ10m以内にいて、周りも静かなときだけ1回)。
+            // 混雑・サンドボックス・ランダム発言OFF・ダンス中・追従中は振らない。
+            try {
+                bool nudgeBlocked = !this.randomChat || this.quietMode
+                    || !placeAllowsRandom || this.dancing || this.followTarget != null
+                    || !this.mclient.Network.Connected;
+                bool partnerNearby = false;
+                UUID nudgePartner = this.idletalkcommand.TopicNudgePartner;
+                var sim = this.mclient.Network.CurrentSim;
+                if (!nudgeBlocked && nudgePartner != UUID.Zero && sim != null) {
+                    var partnerAvatar = sim.ObjectsAvatars.Values
+                        .FirstOrDefault(av => av.ID == nudgePartner);
+                    partnerNearby = partnerAvatar != null
+                        && Vector3.Distance(partnerAvatar.Position,
+                            this.mclient.Self.SimPosition) <= 10f;
+                }
+                if (this.idletalkcommand.TryTopicNudge(
+                        this.lastPublicChatDateTime, partnerNearby, nudgeBlocked)) {
+                    // 直後にランダム発言を連投しない。
+                    this.lastChatDateTime = DateTime.Now;
+                }
+            } catch (Exception ex) {
+                Console.WriteLine("topic nudge: " + ex.Message);
+            }
             if (this.randomChat && !this.quietMode && placeAllowsRandom) {
                 TimeSpan d = DateTime.Now - this.lastChatDateTime;
                 if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER
