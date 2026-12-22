@@ -97,7 +97,7 @@
     "backup": "Moved the existing settings to {0}.",
     "bot_dir": "Created the BOT folder {0}/ with sample files.",
     "done": "Created .settings.xml. Start the BOT with ./2ndbot.",
-    "edit_hint": "Edit patrol.json / friends.json in there as you like.",
+    "edit_hint": "Edit patrol.json / friends.json in there as you like. The friends.json sample contains dummies; replace them with your close friends' account names and UUIDs (see README).",
     "first_person": "First-person pronoun (e.g. me, we)",
     "first_person_default": "I",
     "firstname": "BOT firstname (Second Life account name, e.g. tuna)",

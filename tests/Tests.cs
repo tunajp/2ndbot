@@ -94,6 +94,29 @@ public class UnitTests {
     }
 
     [Fact]
+    public void SampleFilesParse() {
+        // 同梱サンプルが壊れたJSON/XMLになっていないこと。
+        // 実行ファイルの場所から上へ辿ってリポジトリのルートを探す。
+        string? dir = AppContext.BaseDirectory;
+        while (dir != null && !File.Exists(Path.Combine(dir, "friends_sample.json")))
+            dir = Directory.GetParent(dir)?.FullName;
+        Assert.NotNull(dir);
+        foreach (string name in new[] {
+                "friends_sample.json", "patrol_sample.json", "dances_sample.json",
+                "gestures_sample.json", "random-speech_sample.json" }) {
+            using var doc = System.Text.Json.JsonDocument.Parse(
+                File.ReadAllText(Path.Combine(dir!, name)));
+        }
+        System.Xml.Linq.XDocument.Load(Path.Combine(dir!, "settings_sample.xml"));
+        // friends サンプルは FriendEntry として読める形であること
+        var friends = System.Text.Json.JsonSerializer.Deserialize<
+            List<SecondBot.Client.FriendEntry>>(
+            File.ReadAllText(Path.Combine(dir!, "friends_sample.json")));
+        Assert.NotNull(friends);
+        Assert.All(friends!, f => Assert.False(string.IsNullOrEmpty(f.Name)));
+    }
+
+    [Fact]
     [Trait("Category", "Integration")]
     public async Task VoiceTransportLoopback() => await VoiceTransportTests.RunAsync();
 }
