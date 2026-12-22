@@ -56,7 +56,7 @@ namespace SecondBot.Client {
                 config.NicknameList, config.Home, config.Bed,
                 config.OpenaiApikey, config.GeminiApikey, config.GeminiModel,
                 config.OpenaiModel, config.Script, config.ActiveGroup,
-                config.Owner, config.DataDir, config.FirstPerson);
+                config.Owner, config.DataDir, config.FirstPerson, config.Language);
             running[config.Key] = (config, app);
             apps.Add(app);
             myAppCount += 1;

@@ -19,6 +19,7 @@ namespace SecondBot.Client {
     public class MyApplication {
         MyClient mclient;
         private BotData botData;
+        private Lang lang;
         private string firstname;
         private string firstPerson = "ボク";
         LoginParams ClientLogin;
@@ -121,13 +122,14 @@ namespace SecondBot.Client {
         private Gestures gestures;
         private readonly PraiseReaction praiseReaction = new PraiseReaction();
 
-        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null) {
+        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null, string? language = null) {
 
             AssemblyLoadContext.Default.Unloading += MethodInvokedOnSigTerm;
 
             this.firstname = firstname;
             if (!string.IsNullOrWhiteSpace(first_person)) this.firstPerson = first_person;
             this.botData = new BotData(firstname, lastname, data_dir);
+            this.lang = Lang.Load(language, this.botData.DirectoryPath);
             this.patrol = new Patrol(this.botData.PatrolPath);
             this.gestures = new Gestures(this.botData.GesturesPath);
             this.memoryWatch = new MemoryWatch(
@@ -151,7 +153,9 @@ namespace SecondBot.Client {
             this.lastLoiterDateTime = DateTime.Now;
             this.lastChatDateTime = DateTime.Now;
 
-            this.nicknames = nicknames;
+            // firstname とフルネームは設定に無くても常に呼び名として扱う
+            // (BotConfig.NicknameList でも補完されるが、ここでも保証する)。
+            this.nicknames = BotConfig.BuildNicknameList(firstname, lastname, nicknames);
             this.home = home;
             this.bed = bed;
             this.openai_apikey = openai_apikey;
@@ -164,45 +168,49 @@ namespace SecondBot.Client {
 
             this.tagger = MeCabIpaDicTagger.Create();
 
-            commandDic.Add("helpCommand", new List<string>(){"コマンド", "ヘルプ", "一覧", "commands"});
-            commandDic.Add("manualCommand", new List<string>(){"マニュアル", "manual"});
-            commandDic.Add("galmojiConvCommand", new List<string>(){"ギャル文字変換", "galmojiconv"});
-            commandDic.Add("galmojiCommand", new List<string>(){"ギャル文字", "galmoji"});
-            commandDic.Add("sitCommand", new List<string>(){"座って", "sit"});
-            commandDic.Add("touchCommand", new List<string>(){"タッチ", "touch"});
-            commandDic.Add("restCommand", new List<string>(){"休憩", "rest"});
-            commandDic.Add("standCommand", new List<string>(){"立って", "stand"});
-            commandDic.Add("followCommand", new List<string>(){"おいで", "follow me"});
-            commandDic.Add("stopCommand", new List<string>(){"止まれ", "止まって", "stop"});
-            commandDic.Add("teleportCommand", new List<string>(){"テレポ", "teleport"});
-            commandDic.Add("exitCommand", new List<string>(){"終了", "exit"});
-            commandDic.Add("groupCommand", new List<string>(){"グループ", "group"});
-            commandDic.Add("gotoHomeCommand", new List<string>(){"帰って", "戻って", "goto home", "return home"});
-            //commandDic.Add("setHomeCommand", new List<string>(){"set home"});
-            commandDic.Add("chatModeCommand", new List<string>(){"チャットモード", "chatmode", "chat mode"});
-            commandDic.Add("whereCommand", new List<string>(){"どこ", "where"});
-            commandDic.Add("channelChatCommand", new List<string>(){"チャンネルチャット", "channnel chat"});
-            commandDic.Add("buttonClickCommand", new List<string>(){"ボタンクリック", "button click"});
-            commandDic.Add("forwardCommand", new List<string>(){"前へ", "to forward"});
-            commandDic.Add("backCommand", new List<string>(){"後ろへ", "to back"});
-            commandDic.Add("rightCommand", new List<string>(){"右へ", "to right"});
-            commandDic.Add("leftCommand", new List<string>(){"左へ", "to left"});
-            commandDic.Add("loiterCommand", new List<string>(){"うろうろ", "loiter"});
-            commandDic.Add("patrolPauseCommand", new List<string>(){"巡回止めて", "巡回停止", "patrol pause"});
-            commandDic.Add("patrolResumeCommand", new List<string>(){"巡回再開", "patrol resume"});
-            commandDic.Add("randomCommand", new List<string>(){"ランダム発言", "random message"});
-            commandDic.Add("animListCommand", new List<string>(){"アニメリスト", "anim list"});
-            commandDic.Add("animCommand", new List<string>(){"アニメ", "anim"});
-            commandDic.Add("danceCommand", new List<string>(){"踊って", "dance"});
-            //commandDic.Add("secondLifeCommand", new List<string>(){"セカンドライフ", "Second Life", "SecondLife"}); // 立川くんにSecond Lifeについて語ってほしいのでコメントアウト
-            commandDic.Add("itemListCommand", new List<string>(){"アイテムリスト", "item list"});
-            commandDic.Add("attachCommand", new List<string>(){"attach"});
-            commandDic.Add("detachCommand", new List<string>(){"detach"});
-            commandDic.Add("inventoryCommand", new List<string>(){"インベントリ表示", "inventory"});
-            commandDic.Add("appearanceCommand", new List<string>(){"appearance"});
-            commandDic.Add("shootCommand", new List<string>(){"shoot"});
-            commandDic.Add("debugCommand", new List<string>(){"デバッグ", "debug"});
-            commandDic.Add("versionCommand", new List<string>(){"バージョン", "version"});
+            // コマンド判定キーワードは言語ファイル (lang/*.json の commands)。
+            // 日本語分と選択言語分がマージされるので両方効く。
+            commandDic.Add("helpCommand", this.lang.Keywords("helpCommand"));
+            // 説明書の言語明示要求は通常の manual より先に判定する
+            // ("manual in english" が manualCommand に吸われないように)。
+            commandDic.Add("manualJaCommand", this.lang.Keywords("manualJaCommand"));
+            commandDic.Add("manualEnCommand", this.lang.Keywords("manualEnCommand"));
+            commandDic.Add("manualCommand", this.lang.Keywords("manualCommand"));
+            commandDic.Add("galmojiConvCommand", this.lang.Keywords("galmojiConvCommand"));
+            commandDic.Add("galmojiCommand", this.lang.Keywords("galmojiCommand"));
+            commandDic.Add("sitCommand", this.lang.Keywords("sitCommand"));
+            commandDic.Add("touchCommand", this.lang.Keywords("touchCommand"));
+            commandDic.Add("restCommand", this.lang.Keywords("restCommand"));
+            commandDic.Add("standCommand", this.lang.Keywords("standCommand"));
+            commandDic.Add("followCommand", this.lang.Keywords("followCommand"));
+            commandDic.Add("stopCommand", this.lang.Keywords("stopCommand"));
+            commandDic.Add("teleportCommand", this.lang.Keywords("teleportCommand"));
+            commandDic.Add("exitCommand", this.lang.Keywords("exitCommand"));
+            commandDic.Add("groupCommand", this.lang.Keywords("groupCommand"));
+            commandDic.Add("gotoHomeCommand", this.lang.Keywords("gotoHomeCommand"));
+            commandDic.Add("chatModeCommand", this.lang.Keywords("chatModeCommand"));
+            commandDic.Add("whereCommand", this.lang.Keywords("whereCommand"));
+            commandDic.Add("channelChatCommand", this.lang.Keywords("channelChatCommand"));
+            commandDic.Add("buttonClickCommand", this.lang.Keywords("buttonClickCommand"));
+            commandDic.Add("forwardCommand", this.lang.Keywords("forwardCommand"));
+            commandDic.Add("backCommand", this.lang.Keywords("backCommand"));
+            commandDic.Add("rightCommand", this.lang.Keywords("rightCommand"));
+            commandDic.Add("leftCommand", this.lang.Keywords("leftCommand"));
+            commandDic.Add("loiterCommand", this.lang.Keywords("loiterCommand"));
+            commandDic.Add("patrolPauseCommand", this.lang.Keywords("patrolPauseCommand"));
+            commandDic.Add("patrolResumeCommand", this.lang.Keywords("patrolResumeCommand"));
+            commandDic.Add("randomCommand", this.lang.Keywords("randomCommand"));
+            commandDic.Add("animListCommand", this.lang.Keywords("animListCommand"));
+            commandDic.Add("animCommand", this.lang.Keywords("animCommand"));
+            commandDic.Add("danceCommand", this.lang.Keywords("danceCommand"));
+            commandDic.Add("itemListCommand", this.lang.Keywords("itemListCommand"));
+            commandDic.Add("attachCommand", this.lang.Keywords("attachCommand"));
+            commandDic.Add("detachCommand", this.lang.Keywords("detachCommand"));
+            commandDic.Add("inventoryCommand", this.lang.Keywords("inventoryCommand"));
+            commandDic.Add("appearanceCommand", this.lang.Keywords("appearanceCommand"));
+            commandDic.Add("shootCommand", this.lang.Keywords("shootCommand"));
+            commandDic.Add("debugCommand", this.lang.Keywords("debugCommand"));
+            commandDic.Add("versionCommand", this.lang.Keywords("versionCommand"));
 
             this.danceDic = this.botData.LoadDances();
 
@@ -246,7 +254,7 @@ namespace SecondBot.Client {
             updateTimer.Elapsed += new System.Timers.ElapsedEventHandler(updateTimer_Elapsed);
             updateTimer.Start();
 
-            this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson);
+            this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson, this.lang);
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, type) => {
                 // 自然な会話から拾った行動。ホワイトリスト検証はNaturalAction側で済んでいる。
                 switch (action) {
@@ -263,7 +271,7 @@ namespace SecondBot.Client {
             this.teleportcommand = new TeleportCommand(this.mclient);
             this.movecommand = new MoveCommand(this.mclient);
             this.animationcommand = new AnimationCommand(this.mclient);
-            this.createnotecardcommand = new CreateNotecardCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : this.firstname);
+            this.createnotecardcommand = new CreateNotecardCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : this.firstname, this.lang);
             this.inventorylistcommand = new InventoryListCommand(this.mclient);
 
         }
@@ -465,15 +473,39 @@ namespace SecondBot.Client {
             }
         }
 
+        // 空白で区切られた単語・空白を含む呼び名 (フルネーム等) の一致判定。
+        // 大文字小文字は区別せず、単語前後の句読点は取り除く
+        // ("Tachikawa, hello" でも反応する)。
+        internal static bool ContainsNickname(string message, IEnumerable<string> nicknames) {
+            var names = nicknames
+                .Select(n => n.Trim())
+                .Where(n => n.Length > 0)
+                .ToList();
+            foreach (string name in names) {
+                if (name.Contains(' ')
+                        && message.Contains(name, StringComparison.OrdinalIgnoreCase)) {
+                    return true;
+                }
+            }
+            var single = new HashSet<string>(
+                names.Where(n => !n.Contains(' ')), StringComparer.OrdinalIgnoreCase);
+            if (single.Count == 0) return false;
+            return message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                .Any(word => single.Contains(word.Trim(
+                    ',', '.', '!', '?', ':', ';', '(', ')', '[', ']', '"', '\'',
+                    '、', '。', '！', '？', '「', '」')));
+        }
+
         private bool IsAddressedToBot(string message, CancellationToken token = default) {
+            token.ThrowIfCancellationRequested();
+            if (ContainsNickname(message, this.nicknames)) return true;
             if (this.idletalkcommand.IsJapanese(message)) {
                 lock (this.tagger) {
                     token.ThrowIfCancellationRequested();
                     return this.tagger.Parse(message).Any(n => this.nicknames.Contains(n.Surface.ToLower()));
                 }
             }
-            token.ThrowIfCancellationRequested();
-            return message.Split(' ').Any(word => this.nicknames.Contains(word.ToLower()));
+            return false;
         }
 
         // 褒められたら組み込みアニメーション JUMP_FOR_JOY (喜んで跳ぶ) で喜ぶ。
@@ -603,6 +635,12 @@ namespace SecondBot.Client {
         }
         void manualCommand(UUID fromUUID, string fromName, string message ,int type) {
             createnotecardcommand.Execute(fromUUID, fromName, message, type);
+        }
+        void manualJaCommand(UUID fromUUID, string fromName, string message ,int type) {
+            createnotecardcommand.Execute(fromUUID, fromName, message, type, "ja");
+        }
+        void manualEnCommand(UUID fromUUID, string fromName, string message ,int type) {
+            createnotecardcommand.Execute(fromUUID, fromName, message, type, "en");
         }
         void galmojiConvCommand(UUID fromUUID, string fromName, string message ,int type) {
             var arr1 = message.Split(' ');
@@ -1226,8 +1264,8 @@ namespace SecondBot.Client {
         }
         void versionCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.mclient.Say(fromUUID,
-                this.firstPerson + "は2ndbot バージョン" + AppVersion.Version + "だよ。データの版は"
-                + this.botData.CurrentDataVersion + "だよ。", 0, type);
+                this.lang.Format("reply.version", this.firstPerson, AppVersion.Version,
+                    this.botData.CurrentDataVersion), 0, type);
         }
         void debugCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.randomDance();

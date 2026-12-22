@@ -1,0 +1,297 @@
+# 2ndbot
+
+A BOT that lives in Second Life as a resident. Built on
+[LibreMetaverse](https://github.com/cinderblocks/libremetaverse), it chats
+with people nearby using an LLM (Gemini by default).
+
+[日本語版 README](README.md)
+
+What it can do:
+
+- Conversation in local chat and IM, with per-person memory that survives restarts
+- Natural actions from conversation ("let's dance" → sits on a dance pad,
+  "dance for me" → dances solo, and so on)
+- Scheduled patrols to favorite places by time of day, plus autonomous
+  behavior per place (wander, sit, stand, idle)
+- Message board, shared notes and blacklists among close friends
+  (only what is explicitly entrusted is shared)
+- Hands out its manual as a notecard and kindly corrects vague requests
+- Auto-restart on unexpected disconnects or login failures (systemd),
+  log rotation, memory watch
+
+## Requirements
+
+- .NET 11 SDK to build / .NET 11 runtime to run (not needed for
+  self-contained publishes)
+- Linux (verified on Ubuntu 24.04) / Windows. macOS binaries exist but are
+  unverified (see below). The network must allow UDP connections to
+  Second Life (on a cloud VM, pick an environment that does not block
+  outbound UDP)
+
+Main dependencies: LibreMetaverse / Betalgo.Ranul.OpenAI /
+LibNMeCab.IpaDicBin / GalMoji
+
+## Install
+
+Prebuilt binaries (Linux / Windows / macOS) are on GitHub Releases.
+Download, extract, and start with `./2ndbot --setup`. To build it yourself:
+
+```bash
+git clone https://github.com/tunajp/2ndbot.git
+cd 2ndbot
+cp settings_sample.xml .settings.xml
+# edit .settings.xml with the account and API keys (see below)
+dotnet run
+```
+
+### macOS (unverified)
+
+The macOS builds (`osx-arm64` for Apple Silicon / `osx-x64` for Intel) are
+only verified to build; running them is unverified and the voice native
+libraries may not work. They are also unsigned, so Gatekeeper will block
+them. After extracting, run:
+
+```bash
+chmod +x 2ndbot
+xattr -dr com.apple.quarantine ./2ndbot
+./2ndbot --setup
+```
+
+If it is still blocked, choose "Open Anyway" in
+System Settings → Privacy & Security.
+
+## Quick start (minimal setup)
+
+1. Prepare a Second Life account for the BOT (separate from your main
+   account is recommended). See "Preparing a sub-account for the BOT"
+   below for account creation, appearance, Scripted Agent registration
+   and prohibited behavior.
+2. Run `./2ndbot --setup` and answer the questions (it creates
+   `.settings.xml` for you; you can choose English at the start).
+   Or copy `settings_sample.xml` and edit it by hand.
+3. A Gemini API key makes conversation easy (free from Google AI Studio).
+   Put it in `<gemini_apikey>` in `.settings.xml`. Without a key the BOT
+   still starts, but cannot hold a conversation.
+4. Start with `./2ndbot` (`2ndbot.exe` on Windows, `dotnet run` from
+   source). `Login success` in the console means it worked. Talk to the
+   BOT in-world.
+5. Patrols, the friends list, dances etc. are optional. `--setup` creates
+   a BOT folder (`bots/<firstname>_<lastname>/`) with sample files; edit
+   only the ones you want to use.
+
+## Preparing a sub-account for the BOT
+
+Running the BOT on a dedicated sub-account, separate from your everyday
+account, is recommended. Here is the preparation flow and the points to
+watch, for first-time users.
+
+### 1. Create the account
+
+- Create a new account at [secondlife.com](https://secondlife.com/).
+  The username (firstname) is hard to change later, so choose it as the
+  name people will call the BOT.
+- Recently created accounts never pick a lastname; internally they are
+  treated as `Resident`. If your name has no lastname, put `Resident`
+  in the lastname setting (in `--setup`, just press Enter for
+  `Resident`).
+- The password ends up in `.settings.xml` in plain text. Use a password
+  dedicated to the BOT, not shared with your main account or other
+  services. Keep `.settings.xml` at mode 600 and out of Git and shared
+  folders.
+- Accounts with two-factor authentication (MFA) enabled may not be able
+  to log in from this BOT. Be careful with MFA on the BOT account.
+- Creating many accounts in a short time can be flagged as spam. Create
+  only what you need.
+
+### 2. Set up the appearance
+
+- A default avatar screams "freshly made BOT" and makes people
+  suspicious. Log in once with a viewer, dress the avatar, and set up
+  hair and an AO (animation overrider) before running it as a BOT.
+- Complex mesh avatars and heavy clothing take long to load and can
+  make the connection unstable. Light gear is safer.
+- To use gestures, activate them in the viewer first. Inactive
+  gestures cannot be played from the BOT (gesture settings live in the
+  BOT folder's `gestures.json`).
+- Set the login location to a quiet place (your home or land), not a
+  crowded Welcome Area, for a stable connection.
+- If the account's maturity rating is General only, it cannot enter
+  Moderate or Adult regions. Check the setting on secondlife.com
+  against your patrol destinations. Some land also restricts entry
+  based on payment info on file.
+
+### 3. Identify it as a Scripted Agent (required)
+
+In Second Life, an account operated mainly by software is called a
+**Scripted Agent**, and you are required to identify it officially.
+
+1. Log in to [secondlife.com](https://secondlife.com/) with the BOT
+   account.
+2. Open **Account > Scripted Agent Status** in the account dashboard.
+3. Set the account as a Scripted Agent.
+
+Once identified, Second Life's systems recognize it correctly as a BOT,
+and estate owners can use the "restrict identified Scripted Agents"
+setting. Always set this before regular operation.
+
+Reference: [Trust & Safety Tuesdays: Scripted Agents and You](https://community.secondlife.com/news/featured-news/trust-safety-tuesdays-scripted-agents-and-you-r11368/)
+
+### 4. Prohibited behavior
+
+The official Scripted Agent policy mainly prohibits or restricts:
+
+- **Traffic inflation**: placing BOTs to artificially increase land or
+  region visitor counts, or to gain an unfair search advantage, is
+  prohibited. The BOT should be present for a legitimate purpose
+  (conversation partner, guide, etc.).
+- **Automated message limit**: automated sends from Scripted Agents
+  operated by the same user are capped at **5,000 per day in total**,
+  counting IMs, group messages, invitations, item offers, etc.
+- **Respecting privacy**: using the BOT to obtain information by
+  bypassing residents' privacy settings is prohibited.
+- **Automated Mainland purchases**: automatically buying Linden Lab
+  owned Mainland is prohibited.
+- **Respecting estate restrictions**: do not enter estates that
+  restrict identified Scripted Agents.
+- The usual Second Life rules (Terms of Service, Community Standards)
+  also apply, of course. Do not bother other residents (following
+  them around, indiscriminate solicitation, etc.).
+
+### 5. Operational notes
+
+- While logged in to the BOT account with a viewer, the BOT program
+  cannot log in (and vice versa). Stop the BOT before entering with a
+  viewer to adjust appearance, and quit the viewer before starting the
+  BOT again.
+- Check in on where the BOT is and what it is doing from time to time.
+  Making sure it is not stuck somewhere unintended or bothering people
+  is the operator's responsibility.
+
+## Configuration
+
+`.settings.xml` lives next to the executable. Per-BOT files
+(friends.json etc.) live in the BOT folder. Keep files containing
+credentials at permission 600 and out of Git (already in `.gitignore`).
+
+### .settings.xml (required)
+
+Copy `settings_sample.xml` and edit. Main fields:
+
+| Field | Description |
+| --- | --- |
+| `firstname` / `lastname` / `password` | The Second Life account. Newer accounts have no lastname and are treated as `Resident`; if your name has no lastname, keep `Resident` |
+| `start` | Login location (`last` for the previous place) |
+| `nickname` | Names the BOT reacts to when called. Multiple elements allowed. The firstname (account name) and the full name (when the lastname is not Resident) always work as nicknames even if not listed, so e.g. English speakers can call the BOT by its account name even when the configured nicknames are Japanese only |
+| `home` | Home destination `Sim/X/Y/Z` |
+| `bed` | UUID of the object to sit on for "rest" |
+| `gemini_apikey` | If set, conversation uses Gemini from startup |
+| `gemini_model` | Gemini model name (optional; tried first when set) |
+| `openai_apikey` | For OpenAI / ChatGPT |
+| `openai_model` | ChatGPT model name (optional; tried first when set) |
+| `active_group` | Group to activate on login (unset/empty/`none` = none) |
+| `owner` | The owner's name (`Firstname Lastname`; strong operations like exit and patrol stop are owner-only) |
+| `data_dir` | BOT data folder (default `bots/<firstname>_<lastname>/`) |
+| `first_person` | First-person pronoun (default 「ボク」; set `I` for English) |
+| `language` | Language `ja` / `en` (default `ja`); written by `--setup` |
+
+The conversation API is Gemini if a Gemini key is present, otherwise
+ChatGPT. The BOT replies in the language the other person is speaking.
+
+### Language files (lang/*.json)
+
+Setup questions, canned replies (apology on error, manual offers,
+version reply, etc.) and command keywords live in JSON language files,
+`lang/ja.json` (default) and `lang/en.json` (.resx is not used because
+it does not fit single-file publishing). Switch with
+`<language>ja|en</language>` in `.settings.xml` (Japanese if absent).
+
+- Put `lang/<language>.json` in the BOT folder to override the bundled
+  file, add translations or change wording (same style as
+  gestures.json)
+- Missing keys fall back to Japanese. For a new language, add e.g.
+  `lang/fr.json` and set `<language>fr</language>`
+- Command keywords (the `commands` arrays) are merged between Japanese
+  and the selected language, so Japanese commands keep working in
+  English mode (and vice versa)
+- Logs stay in Japanese; they are for the operator
+
+The manual notecard is handed out in the requester's language: if the
+request contains hiragana, katakana or kanji, the Japanese version is
+given, otherwise the English version. The Japanese version is the BOT
+folder's `notecard.txt` (or the bundled `notecard_sample.txt`), the
+English version is the BOT folder's `notecard.en.txt` (or the bundled
+`notecard_sample.en.txt`); if neither file exists for the wanted
+language, the other language is given instead. A language can also be
+requested explicitly with "{nickname} manual in japanese" /
+"（nickname）日本語の説明書" or "{nickname} manual in english" /
+"（nickname）英語の説明書" (each version says so at the end).
+
+### friends.json (close friends)
+
+Copy `friends_sample.json` into the BOT folder as `friends.json` and edit.
+Without the file the list is empty (messages etc. unavailable). Edits are
+picked up without a restart.
+
+Only close friends can use the message board, shared notes and
+blacklists. Nothing is shared with people outside the list.
+
+### patrol.json (patrols and autonomous behavior)
+
+Copy `patrol_sample.json` into the BOT folder as `patrol.json` and edit.
+Edits are picked up without a restart. Times are judged in Japan time
+(JST). See the Japanese README for the full field reference; the sample
+file shows the structure (`Places` with `From`/`To` time ranges and
+`Actions` such as `loiter`, `sit_pad`, `sit_chair`, `build`, `stand`,
+`idle`).
+
+## Conversation and actions
+
+- Per-person conversation memory in
+  `bots/<firstname>_<lastname>/memory/<UUID>.json`, summarized and folded
+  after 24 turns. Saying 「関係を解消」 erases that person's memory
+- Natural actions: invited in local chat, the BOT may choose to act
+  (sit on a dance pad, dance solo, wander, stand, stop, rest). Not in IM,
+  and strong operations like teleport or exit never run from natural text
+- Fixed commands (prefix with the nickname, e.g. "{nickname} manual"):
+  loiter, dance, rest, stand, stop, follow me, teleport, goto home,
+  group, random message ON/OFF, patrol stop/resume, exit (owner only),
+  and more. Many commands accept English; see the manual notecard
+- Vague requests get one kind correction with the right phrasing,
+  instead of pretending to comply
+
+## Multiple BOTs and data folders
+
+Multiple `<bot>` entries in `.settings.xml` run multiple BOTs at once.
+Editing `.settings.xml` while running applies without a restart: adding
+a `<bot>` logs that BOT in, removing one logs only that BOT out (its
+data folder stays), changing one restarts only that BOT. Broken or
+incomplete edits keep the current state and are logged.
+
+Per-BOT data lives in `bots/<firstname>_<lastname>/` by default
+(changeable with `<data_dir>`): `friends.json`, `patrol.json`,
+`dances.json`, `prompt.txt` (system prompt, `{name}` substitution),
+`examples.txt` (conversation examples), `notecard.txt` (manual),
+`gestures.json`, `memory/`, `log/`. Missing files fall back to generic
+defaults. English samples are `prompt_sample.en.txt`,
+`examples_sample.en.txt` and `notecard_sample.en.txt`; `--setup` in
+English places them for you.
+
+Placeholders in `prompt.txt` / `examples.txt`:
+
+- `{name}`: the BOT's nickname (first one)
+- `{first_person}`: first-person pronoun from `<first_person>`
+- `{call_name}` / `{call_name_raw}`: how to address the other person /
+  their raw name (`examples.txt` only)
+
+## Tests
+
+Unit tests live in `tests/` (xUnit v3, run directly as an executable).
+Make sure they pass before opening a PR; GitHub Actions runs the same
+tests on PRs.
+
+```bash
+dotnet run --project tests/2ndbot.Tests.csproj -c Release -- -trait- "Category=Integration"
+```
+
+Environment-dependent integration tests are separated as
+`Category=Integration` and excluded by the command above.

@@ -1,0 +1,62 @@
+using SecondBot.Client;
+
+// 言語ファイル基盤: 読み込み・日本語フォールバック・キー欠け・
+// コマンドキーワードの和集合。
+public static class LangTests {
+    public static void Run() {
+        string ja = """{"setup":{"intro":"質問に答えてね"},"reply":{"version":"{0}はバージョン{1}だよ"},"commands":{"exitCommand":["終了","exit"]}}""";
+        string en = """{"setup":{"intro":"Answer the questions"},"commands":{"exitCommand":["quit"]}}""";
+
+        // 英語選択: 英語キー優先、欠けたキーは日本語へフォールバック
+        var langEn = Lang.FromJson("en", ja, en);
+        Assert.Equal("Answer the questions", langEn.Get("setup.intro"));
+        Assert.Equal("ボクはバージョン2.0.0だよ", langEn.Format("reply.version", "ボク", "2.0.0"));
+
+        // キーがどこにも無ければキー自体を返す
+        Assert.Equal("reply.nothing", langEn.Get("reply.nothing"));
+
+        // コマンドキーワードは和集合 (英語設定でも日本語が効く)
+        var exit = langEn.Keywords("exitCommand");
+        Assert.Contains("終了", exit);
+        Assert.Contains("exit", exit);
+        Assert.Contains("quit", exit);
+        Assert.Empty(langEn.Keywords("noSuchCommand"));
+
+        // 言語コード正規化
+        Assert.Equal("ja", Lang.Normalize(null));
+        Assert.Equal("ja", Lang.Normalize(""));
+        Assert.Equal("ja", Lang.Normalize("日本語"));
+        Assert.Equal("en", Lang.Normalize("EN"));
+        Assert.Equal("en", Lang.Normalize("english"));
+        Assert.Equal("fr", Lang.Normalize("fr"));
+
+        // 同梱ファイルが実際に読めて、主要キーが揃っている
+        var bundled = Lang.Load("en", null);
+        Assert.Equal("Answer the questions to create .settings.xml. Press Enter for the default value.",
+            bundled.Get("setup.intro"));
+        Assert.Contains("終了", bundled.Keywords("exitCommand"));
+        Assert.Contains("quit", bundled.Keywords("exitCommand"));
+        Assert.Contains("巡回再開", bundled.Keywords("patrolResumeCommand"));
+        Assert.Contains("patrol start", bundled.Keywords("patrolResumeCommand"));
+
+        // 日本語既定の文面は従来どおり
+        var bundledJa = Lang.Load(null, null);
+        Assert.Equal("ごめん、今ちょっと考えがまとまらないや。もう一回言ってくれる？",
+            bundledJa.Get("reply.apology"));
+
+        // BOTフォルダの lang/<言語>.json が同梱版より優先される
+        string dir = Path.Combine(Path.GetTempPath(), "2ndbot-lang-test-" + Guid.NewGuid().ToString("N"));
+        try {
+            Directory.CreateDirectory(Path.Combine(dir, "lang"));
+            File.WriteAllText(Path.Combine(dir, "lang", "en.json"),
+                """{"reply":{"apology":"custom sorry"}}""");
+            var overridden = Lang.Load("en", dir);
+            Assert.Equal("custom sorry", overridden.Get("reply.apology"));
+            // 上書きファイルに無いキーは同梱英語のまま
+            Assert.Equal("Answer the questions to create .settings.xml. Press Enter for the default value.",
+                overridden.Get("setup.intro"));
+        } finally {
+            Directory.Delete(dir, true);
+        }
+    }
+}

@@ -19,12 +19,35 @@ namespace SecondBot.Client {
         string? ActiveGroup,
         string Owner,
         string? DataDir,
-        string? FirstPerson) {
+        string? FirstPerson,
+        string Language = "ja") {
         // 同一BOTの判定キー。名前を変えたら「削除+追加」になる。
         public string Key => (this.Firstname + "_" + this.Lastname).ToLowerInvariant();
         public string DisplayName => this.Firstname + " " + this.Lastname;
+        // 設定された呼び名に加え、firstname (アカウント名) と
+        // フルネーム (lastnameがResidentでない場合) は常に呼び名として扱う。
+        // オーナーが日本語の呼び名だけ設定していても、英語話者が
+        // アカウント名で呼べば反応するため。先頭は設定の先頭のまま
+        // (表示・説明書の {name} 等に使われる)。
         public List<string> NicknameList =>
-            this.Nicknames.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+            BuildNicknameList(this.Firstname, this.Lastname,
+                this.Nicknames.Split(',', StringSplitOptions.RemoveEmptyEntries));
+
+        internal static List<string> BuildNicknameList(
+                string firstname, string lastname, IEnumerable<string> configured) {
+            var result = new List<string>();
+            void Add(string? name) {
+                string n = (name ?? "").Trim().ToLowerInvariant();
+                if (n.Length > 0 && !result.Contains(n)) result.Add(n);
+            }
+            foreach (string name in configured) Add(name);
+            Add(firstname);
+            if (!string.IsNullOrWhiteSpace(lastname)
+                    && !lastname.Equals("Resident", StringComparison.OrdinalIgnoreCase)) {
+                Add(firstname + " " + lastname);
+            }
+            return result;
+        }
     }
 
     public record SettingsDiff(
@@ -46,7 +69,7 @@ namespace SecondBot.Client {
                 string? password = bot.Element("password")?.Value;
                 string? owner = bot.Element("owner")?.Value;
                 var nicknames = bot.Elements("nickname")
-                    .Select(n => n.Value.ToLowerInvariant())
+                    .Select(n => n.Value.Trim().ToLowerInvariant())
                     .Where(n => n.Length > 0)
                     .ToList();
                 if (string.IsNullOrEmpty(firstname) || string.IsNullOrEmpty(lastname)
@@ -69,7 +92,8 @@ namespace SecondBot.Client {
                     bot.Element("active_group")?.Value,
                     owner,
                     bot.Element("data_dir")?.Value,
-                    bot.Element("first_person")?.Value);
+                    bot.Element("first_person")?.Value,
+                    Lang.Normalize(bot.Element("language")?.Value));
                 if (!seen.Add(config.Key)) {
                     throw new InvalidDataException(
                         "Duplicate bot in .settings.xml: " + config.DisplayName);

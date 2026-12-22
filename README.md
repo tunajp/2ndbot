@@ -2,6 +2,8 @@
 
 Second Life の住人として暮らす BOT です。[LibreMetaverse](https://github.com/cinderblocks/libremetaverse) を使い、LLM（既定は Gemini）で周囲の人と会話します。
 
+[English README](README.en.md)
+
 できることの概要:
 
 - 公開チャット・IM での会話（相手ごとの会話記憶つき、再起動しても残ります）
@@ -123,7 +125,7 @@ Second Life では、主にソフトウェアで操作されるアカウント�
 | --- | --- |
 | `firstname` / `lastname` / `password` | Second Life のアカウント。最近作ったアカウントは lastname を選ぶ場面がなく `Resident` 扱いなので、名前に lastname が付いていない人は `Resident` のままにしてください |
 | `start` | ログイン位置（`last` で前回の場所） |
-| `nickname` | 呼びかけに反応する名前（複数可） |
+| `nickname` | 呼びかけに反応する名前。要素を複数書けます。firstname（アカウント名）とフルネーム（lastnameがResidentでない場合）は書かなくても常に呼び名として扱われるので、例えば呼び名が日本語だけでも英語話者がアカウント名で呼べば反応します |
 | `home` | 帰宅先 `Sim名/X/Y/Z` |
 | `bed` | 「休憩」で座るオブジェクトの UUID |
 | `gemini_apikey` | 設定すると起動時から Gemini で会話します |
@@ -134,8 +136,20 @@ Second Life では、主にソフトウェアで操作されるアカウント�
 | `owner` | オーナーの名前（`Firstname Lastname` 形式。終了・巡回停止などの強い操作はオーナーのみ） |
 | `data_dir` | BOTデータフォルダ（既定 `bots/<firstname>_<lastname>/`） |
 | `first_person` | 一人称（既定「ボク」） |
+| `language` | 言語 `ja` / `en`（既定 `ja`）。セットアップで選んだ言語が書かれます |
 
 会話 API は、Gemini のキーがあれば Gemini、なければ ChatGPT を使います。
+
+### 言語ファイル (lang/*.json)
+
+セットアップの質問文、定型の返答文（エラー時の謝罪文・説明書案内・バージョン応答など）、コマンド判定キーワードは、JSON言語ファイル `lang/ja.json`（既定）と `lang/en.json` で管理しています（.resx は単一ファイル発行と相性が悪いため使いません）。言語は `.settings.xml` の `<language>ja|en</language>` で切り替えます（無ければ日本語）。
+
+- BOTフォルダに `lang/<言語>.json` を置くと同梱版より優先されます。翻訳を足したり文面を変えたりできます（gestures.json 等と同じ流儀です）
+- 欠けたキーは日本語へフォールバックします。新しい言語は `lang/fr.json` のようにファイルを足して `<language>fr</language>` と書けば使えます
+- コマンドキーワード（`commands` の配列）は日本語分と選択言語分が合わさるので、英語設定でも日本語コマンドが効きます（逆も同様です）
+- ログは運用者向けなので日本語のままです
+
+説明書ノートカードは相手の言語で振り分けます。要求した発言にひらがな・カタカナ・漢字があれば日本語版、それ以外は英語版を渡します。日本語版はBOTフォルダの `notecard.txt`（無ければ同梱 `notecard_sample.txt`）、英語版はBOTフォルダの `notecard.en.txt`（無ければ同梱 `notecard_sample.en.txt`）で、希望言語のファイルがどちらにも無い場合はもう一方の言語で代替します。「（nickname）日本語の説明書」/ "manual in japanese"、「（nickname）英語の説明書」/ "manual in english" で言語を明示して要求もできます（各版の末尾にも案内を書いてあります）。
 
 公開チャットで2往復以上話した相手との会話が5分以上途切れ、相手がまだ10m以内にいて周りも静かなときは、1回だけ軽い話題を振ります（定型の話題プールから選び、会話内容や記憶は引用しません）。IMやボイスでは振らず、混雑時・サンドボックス滞在中・ランダム発言OFFのときも振りません。相手の最後の発言が別れ際の挨拶だった場合も引き止めません。
 

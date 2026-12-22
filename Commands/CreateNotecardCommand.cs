@@ -6,17 +6,40 @@ namespace SecondBot.Client {
 
         private readonly BotData botData;
         private readonly string displayName;
+        private readonly Lang? lang;
 
-        public CreateNotecardCommand(MyClient mclient, BotData botData, string displayName) {
+        public CreateNotecardCommand(MyClient mclient, BotData botData, string displayName, Lang? lang = null) {
             this.mclient = mclient;
             this.botData = botData;
             this.displayName = displayName;
+            this.lang = lang;
         }
 
-        public override async void Execute(UUID fromUUID, string fromName, string message, int type)
+        public override void Execute(UUID fromUUID, string fromName, string message, int type)
         {
-            string notecardPath = File.Exists(this.botData.NotecardPath) ? this.botData.NotecardPath : "notecard_sample.txt";
-            if (!File.Exists(notecardPath)) {
+            this.Execute(fromUUID, fromName, message, type, null);
+        }
+
+        // requestedLanguage があれば明示要求 (「日本語の説明書」等) として優先し、
+        // 無ければ発言から言語判別する (日本語文字があれば日本語版、それ以外は英語版)。
+        public async void Execute(UUID fromUUID, string fromName, string message, int type,
+                string? requestedLanguage)
+        {
+            string? requested = requestedLanguage ?? (this.lang == null ? null
+                : NotecardLanguage.Requested(message,
+                    this.lang.Keywords("manualJaCommand"),
+                    this.lang.Keywords("manualEnCommand")));
+            string language = requested
+                ?? NotecardLanguage.Detect(message, this.displayName);
+            var (notecardPath, delivered, fromBotFolder) = NotecardLanguage.ResolvePath(
+                language, this.botData.DirectoryPath,
+                new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() });
+            // 診断ログ: 相手の名前・UUIDは出さない。
+            Console.WriteLine("notecard: language=" + delivered
+                + " source=" + (requested != null ? "requested" : "detected")
+                + " file=" + (fromBotFolder ? "bot" : "bundled")
+                + (delivered != language ? " fallbackFrom=" + language : ""));
+            if (notecardPath == null) {
                     string mes = "Notecardのファイルが見つかりません。";
                     this.mclient.Say(fromUUID, mes, 0, type);
                     return;

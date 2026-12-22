@@ -40,6 +40,7 @@ namespace SecondBot.Client {
         private readonly BotData botData;
         private readonly string displayName;
         private readonly string firstPerson;
+        private readonly Lang lang;
         private readonly Func<HttpClient>? voiceHttpClient;
         private readonly Action<string>? voiceOutput;
         private readonly Action<bool>? voiceTyping;
@@ -58,15 +59,17 @@ namespace SecondBot.Client {
             }
         }
 
-        public IdleTalkCommand(MyClient mclient, BotData botData, string displayName, string firstPerson = "ボク")
-            : this(mclient, botData, displayName, firstPerson, null, null, null) { }
+        public IdleTalkCommand(MyClient mclient, BotData botData, string displayName, string firstPerson = "ボク", Lang? lang = null)
+            : this(mclient, botData, displayName, firstPerson, null, null, null, lang) { }
 
         internal IdleTalkCommand(MyClient mclient, BotData botData, string displayName, string firstPerson,
-            Func<HttpClient>? voiceHttpClient, Action<string>? voiceOutput, Action<bool>? voiceTyping) {
+            Func<HttpClient>? voiceHttpClient, Action<string>? voiceOutput, Action<bool>? voiceTyping,
+            Lang? lang = null) {
             this.mclient = mclient;
             this.botData = botData;
             this.displayName = displayName;
             this.firstPerson = firstPerson;
+            this.lang = lang ?? Lang.Load("ja", botData.DirectoryPath);
             this.voiceHttpClient = voiceHttpClient;
             this.voiceOutput = voiceOutput;
             this.voiceTyping = voiceTyping;
@@ -137,7 +140,7 @@ namespace SecondBot.Client {
                 // 仲いい人には、説明書が新しくなったときに1回だけ案内する
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);
                 this.mclient.Say(fromUUID,
-                    "" + this.displayName + "の取扱説明書が新しくなったよ。伝言とか共有メモの使い方も載ってるから、よかったら「" + this.displayName + "マニュアル」って言ってね。ノートカードで渡すよ。",
+                    this.lang.Format("reply.manual_updated", this.displayName),
                     0, 1);
                 return;
             }
@@ -147,7 +150,7 @@ namespace SecondBot.Client {
                 && this.memory.GetSummary(fromUUID).Trim().Length == 0) {
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);
                 this.mclient.Say(fromUUID,
-                    "はじめまして、" + this.firstPerson + this.displayName + "だよ。Second Lifeの住人で、BOTなんだ。おしゃべりもできるし、取扱説明書もあるよ。よかったら「" + this.displayName + "マニュアル」って言ってね。ノートカードで渡すよ。",
+                    this.lang.Format("reply.manual_intro", this.firstPerson, this.displayName),
                     0, 1);
             }
         }
@@ -172,33 +175,33 @@ namespace SecondBot.Client {
                     string cleaned = NameMemoryStore.SanitizeName(value);
                     bool ok = cleaned.Length > 0 && this.nameMemory.SetCallName(fromUUID, fromName, cleaned);
                     this.mclient.Say(fromUUID, ok
-                        ? "わかった、これからは「" + cleaned + "」って呼ぶね。"
-                        : "ごめん、その呼び方は覚えられないんだ。短い名前で教えてくれる？", 0, type);
+                        ? this.lang.Format("reply.name_callname_set", cleaned)
+                        : this.lang.Get("reply.name_callname_reject"), 0, type);
                     return true;
                 }
                 case NameCommandParser.Kind.SetReading: {
                     string cleaned = NameMemoryStore.SanitizeName(value);
                     bool ok = cleaned.Length > 0 && this.nameMemory.SetReading(fromUUID, fromName, cleaned);
                     this.mclient.Say(fromUUID, ok
-                        ? "わかった、名前は「" + cleaned + "」って読むんだね。覚えたよ。"
-                        : "ごめん、その読み方は覚えられないんだ。短く教えてくれる？", 0, type);
+                        ? this.lang.Format("reply.name_reading_set", cleaned)
+                        : this.lang.Get("reply.name_reading_reject"), 0, type);
                     return true;
                 }
                 case NameCommandParser.Kind.Forget: {
                     bool removed = this.nameMemory.Clear(fromUUID);
                     this.mclient.Say(fromUUID, removed
-                        ? "わかった、呼び方と読み方は忘れたよ。"
-                        : "呼び方も読み方も、まだ覚えてなかったよ。", 0, type);
+                        ? this.lang.Get("reply.name_forgotten")
+                        : this.lang.Get("reply.name_not_learned"), 0, type);
                     return true;
                 }
                 case NameCommandParser.Kind.Ask: {
                     var entry = this.EffectiveNameEntry(fromUUID);
                     string reply;
-                    if (entry == null) reply = "まだ呼び方を聞いてないよ。「私のことは○○って呼んで」って教えてくれたら覚えるね。";
+                    if (entry == null) reply = this.lang.Get("reply.name_ask_none");
                     else if (entry.CallName.Length > 0 && entry.Reading.Length > 0)
-                        reply = "「" + entry.CallName + "」って呼んでるよ。名前の読み方は「" + entry.Reading + "」だよね。";
-                    else if (entry.CallName.Length > 0) reply = "「" + entry.CallName + "」って呼んでるよ。";
-                    else reply = "名前の読み方は「" + entry.Reading + "」って覚えてるよ。";
+                        reply = this.lang.Format("reply.name_ask_both", entry.CallName, entry.Reading);
+                    else if (entry.CallName.Length > 0) reply = this.lang.Format("reply.name_ask_callname", entry.CallName);
+                    else reply = this.lang.Format("reply.name_ask_reading", entry.Reading);
                     this.mclient.Say(fromUUID, reply, 0, type);
                     return true;
                 }
@@ -210,7 +213,7 @@ namespace SecondBot.Client {
         // 「何ができるの？」系を聞かれたら、説明書を直接渡す
         private bool TryHandleManualRequest(UUID fromUUID, string fromName, string message, int type) {
             if (!Regex.IsMatch(message, @"何ができる|使い方|できること|説明書|取扱説明")) return false;
-            this.mclient.Say(fromUUID, this.firstPerson + "の取扱説明書を渡すね。伝言とか共有メモの使い方も載ってるよ。", 0, type);
+            this.mclient.Say(fromUUID, this.lang.Format("reply.manual_give", this.firstPerson), 0, type);
             new CreateNotecardCommand(this.mclient, this.botData, this.displayName).Execute(fromUUID, fromName, message, type);
             if (this.shared.IsFriend(fromUUID)) {
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);
@@ -635,7 +638,7 @@ namespace SecondBot.Client {
             } catch (Exception e) {
                 Console.WriteLine(isVoice ? "voice: reply failed: " + e.GetType().Name : e.Message);
                 if (isVoice && cancellationToken.IsCancellationRequested) return;
-                this.SendReply(fromUUID, "ごめん、今ちょっと考えがまとまらないや。もう一回言ってくれる？", type, isVoice);
+                this.SendReply(fromUUID, this.lang.Get("reply.apology"), type, isVoice);
             } finally {
                 this.SetTyping(isVoice, false);
             }
@@ -672,12 +675,14 @@ namespace SecondBot.Client {
 
         private string ConversationInstruction(UUID fromUUID, int type, bool isClose, bool isVoice,
             bool maySkip, List<string> recentLines, string message) {
-            string context = isVoice
+            // 相手の言語で返答する (国際化 issue #125)。Gemini・ChatGPT共通。
+            string language = "\nReply in the same language the other person is speaking. 相手が話している言語で返答してください。";
+            string context = language + (isVoice
                 ? "\n入力は話者不明の「近くの声」の文字起こしです。発言ごとに話者が違う可能性があります。話者の名前や同一性を推測したり名前で呼んだりしないでください。"
                 : (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。")
                     + NameMemoryStore.Instruction(this.EffectiveNameEntry(fromUUID))
                     + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0)
-                    + this.CommandGuideInstruction();
+                    + this.CommandGuideInstruction());
             // 同じ質問の繰り返しなら、言い回しを変える固定指示を足す (issue #121)。
             // 発言内容はシステム指示へ引用せず、検知結果だけを診断ログに残す。
             var pastMessages = isVoice
@@ -816,7 +821,7 @@ namespace SecondBot.Client {
                 Console.WriteLine(isVoice ? "voice: reply failed: " + e.GetType().Name : e.Message);
                 if (isVoice && cancellationToken.IsCancellationRequested) return;
                 // エラーの中身はログにだけ残し、チャットでは普通に返す
-                this.SendReply(fromUUID, "ごめん、今ちょっと考えがまとまらないや。もう一回言ってくれる？", type, isVoice);
+                this.SendReply(fromUUID, this.lang.Get("reply.apology"), type, isVoice);
             } finally {
                 this.SetTyping(isVoice, false);
             }
