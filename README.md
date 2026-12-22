@@ -333,6 +333,7 @@ dotnet run --project tests/2ndbot.Tests.csproj -c Release -- -trait- "Category=I
 
 ## リリース
 
-バージョンは `2ndbot.csproj` の `<Version>` で一元管理します（`--version` 表示と
-「バージョン」コマンドの答えはここから読みます）。リリース時は `<Version>` を上げて
-コミットし、同じ番号のタグ `vX.Y.Z` を切ってください。
+開発中のバージョンは `2ndbot.csproj` の `<Version>` が目安です（`--version` 表示と
+「バージョン」コマンドの答えはここから読みます）。リリース時はタグ `vX.Y.Z` を切るだけで、
+ワークフローがタグ名からバージョンを注入するので、リリースバイナリは必ずタグと一致します。
+`<Version>` の上げ忘れがあってもリリースは遅れません。
