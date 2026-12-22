@@ -51,6 +51,15 @@
     ],
     "whereCommand": [
       "where are you"
+    ],
+    "linkCommand": [
+      "link please",
+      "send the link",
+      "send link",
+      "give me the link",
+      "url please",
+      "share the link",
+      "link?"
     ]
   },
   "reply": {

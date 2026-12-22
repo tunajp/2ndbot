@@ -47,6 +47,9 @@ public class UnitTests {
     }
 
     [Fact]
+    public void RandomSpeech() => RandomSpeechTests.Run();
+
+    [Fact]
     public void Lang() => LangTests.Run();
 
     [Fact]
