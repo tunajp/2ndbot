@@ -87,6 +87,13 @@ public class UnitTests {
     public async Task VoiceMixer() => await VoiceMixerTests.RunAsync();
 
     [Fact]
+    public void AppVersionFormat() {
+        // 版は csproj の <Version> から読む。形式が X.Y.Z で、ハッシュ等が混ざらないこと。
+        Assert.Matches(@"^\d+\.\d+\.\d+$", SecondBot.Client.AppVersion.Version);
+        Assert.Equal(1, SecondBot.Client.AppVersion.DataVersion);
+    }
+
+    [Fact]
     [Trait("Category", "Integration")]
     public async Task VoiceTransportLoopback() => await VoiceTransportTests.RunAsync();
 }

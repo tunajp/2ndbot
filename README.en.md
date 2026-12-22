@@ -332,3 +332,10 @@ dotnet run --project tests/2ndbot.Tests.csproj -c Release -- -trait- "Category=I
 
 Environment-dependent integration tests are separated as
 `Category=Integration` and excluded by the command above.
+
+## Releasing
+
+During development, `<Version>` in `2ndbot.csproj` is the version of record
+(the `--version` output and the in-world version reply read from it).
+To release, just tag `vX.Y.Z`: the workflow injects the version from the tag
+name, so release binaries always match the tag even if `<Version>` was not bumped.
