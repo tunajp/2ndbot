@@ -219,7 +219,7 @@
     "backup": "既存の設定を {0} に退避しました。",
     "bot_dir": "BOTフォルダ {0}/ を作り、サンプル一式を置きました。",
     "done": ".settings.xml を作りました。次はそのまま ./2ndbot で起動できます。",
-    "edit_hint": "巡回 (patrol.json) や友達リスト (friends.json) はその中を編集してください。",
+    "edit_hint": "巡回 (patrol.json) や友達リスト (friends.json) はその中を編集してください。friends.json のサンプルはダミーなので、仲いい人のアカウント名とUUIDに書き換えてください（書き方はREADME参照）。",
     "first_person": "一人称 (例: 私、わたし、俺)",
     "first_person_default": "ボク",
     "firstname": "BOTのfirstname (Second Lifeのアカウント名。例: tuna)",

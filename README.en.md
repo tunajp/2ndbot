@@ -235,6 +235,33 @@ picked up without a restart.
 Only close friends can use the message board, shared notes and
 blacklists. Nothing is shared with people outside the list.
 
+The file is an array with one entry per person. Replace the sample
+dummies (`Example Resident` etc.) with real close friends; add as many
+entries as you need.
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `Name` | yes | Account name (`firstname lastname`, not the display name). Used to resolve message recipients by name |
+| `Uuid` | yes | The person's UUID (avatar key). Identity is checked by this UUID, not by display name or `Name` |
+| `Reading` | optional | How to read the name |
+| `CallName` | optional | What to call them |
+
+If two entries share the same `Name`, resolving a recipient by that
+name fails as ambiguous (UUID identity checks are unaffected).
+
+Finding a UUID (where it is shown depends on the viewer and version):
+
+- Firestorm: open the person's profile; the UUID (key) may be shown
+  near the name, and the profile menu may have a "Copy Key" entry
+- Official viewer: the profile may not show the UUID. Search for the
+  person (People search), open their profile, and take the long string
+  after the last `/` in the profile URL
+- If neither works, asking the person is the surest way
+
+If the person themselves says how to call them or how their name is
+read, that takes priority over `Reading` / `CallName` and is stored
+per UUID in the BOT folder's `memory/names.json`.
+
 ### patrol.json (patrols and autonomous behavior)
 
 Copy `patrol_sample.json` into the BOT folder as `patrol.json` and edit.
@@ -278,8 +305,32 @@ picked up without a restart; without the file, defaults are used.
 Gestures are configured in the BOT folder's `gestures.json` (see
 `gestures_sample.json`): `Reactions` maps keywords to gesture UUIDs,
 and `Random` lists gesture UUIDs played occasionally instead of a
-random topic. Activate gestures in the viewer first. Edits are picked
-up without a restart.
+random topic. Replace the sample's all-zero UUID with your own gesture
+UUIDs (right-clicking a gesture in inventory may offer copying its
+UUID, depending on the viewer); with the zero UUID nothing plays.
+Activate gestures in the viewer first. Edits are picked up without a
+restart.
+
+### dances.json (solo dance list)
+
+The BOT folder's `dances.json` (see `dances_sample.json`) lists solo
+dance candidates. Each key is a song title (announced in chat when the
+dance starts) and each value is a three-element array:
+
+```json
+{
+  "Song title": ["dance item name in inventory", "chat command to start", "duration in milliseconds"]
+}
+```
+
+- First: the dance item's name in the BOT's inventory. Currently it is
+  looked up inside the `#LittlePierceDanceSet` folder (the sample is
+  written for that set)
+- Second: the command string said in local chat after attaching
+- Third: how long to dance, as a millisecond string (`"240000"` = 4 min)
+
+Without the file (or with an empty one) the BOT does not dance solo.
+Edits are picked up without a restart.
 
 ## Conversation and actions
 
