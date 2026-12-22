@@ -1,16 +1,27 @@
 {
-  "_comment": "自動受諾の可否を相手区分ごとに設定します。書かれていない項目は既定値のままです。既定値: friends（friends.jsonの仲いい人）は全部可。others（それ以外）は全部不可。オーナーは緊急回避のため常に全部可能です（設定できません）。trueにするとその区分からの要求を自動で受けます。replyOnDenyは拒否したときに相手へIMで一言返すかどうかです（既定true、判定基準は文面に含めません。同じ相手への返信は10分に1回まで）。",
+  "_comment": "自動受諾の可否を相手区分ごとに設定します。BOTフォルダへ security.json としてコピーして編集します。書かれていない項目は既定値のままです。オーナーは緊急回避のため常に全部可能です（設定できません）。編集は再起動なしで反映されます。",
+  "_comment_replyOnDeny": "拒否したときに相手へIMで一言返すかどうか（true=返す、false=無言で拒否）。既定はtrue。判定基準は文面に含めず、同じ相手への返信は10分に1回までです。",
   "replyOnDeny": true,
+  "_comment_friends": "friends.json に載っている仲いい人からの要求。trueにすると自動で受けます。既定は全部true（可）です。",
   "friends": {
+    "_comment_friendRequest": "フレンド要求を自動で受けるか",
     "friendRequest": true,
+    "_comment_groupInvitation": "グループ招待を自動で受けるか",
     "groupInvitation": true,
+    "_comment_inventoryOffer": "オブジェクトやノートカードなどのインベントリ受信を自動で受けるか",
     "inventoryOffer": true,
+    "_comment_teleportRequest": "テレポート要求（lure）を自動で受けるか",
     "teleportRequest": true
   },
+  "_comment_others": "仲いい人以外からの要求。trueにすると自動で受けます。既定は全部false（不可）です。知らない相手に全部trueにすると、誘拐（テレポート）や危険なオブジェクト受信の入口になります。",
   "others": {
+    "_comment_friendRequest": "フレンド要求を自動で受けるか",
     "friendRequest": false,
+    "_comment_groupInvitation": "グループ招待を自動で受けるか",
     "groupInvitation": false,
+    "_comment_inventoryOffer": "オブジェクトやノートカードなどのインベントリ受信を自動で受けるか",
     "inventoryOffer": false,
+    "_comment_teleportRequest": "テレポート要求（lure）を自動で受けるか",
     "teleportRequest": false
   }
 }

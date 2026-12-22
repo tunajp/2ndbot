@@ -115,6 +115,21 @@ public class UnitTests {
             File.ReadAllText(Path.Combine(dir!, "friends_sample.json")));
         Assert.NotNull(friends);
         Assert.All(friends!, f => Assert.False(string.IsNullOrEmpty(f.Name)));
+        // サンプルの _comment 系キーが設定として誤読されないこと。
+        // dances は曲名がキーなので、コメントがダンスにならないこと。
+        var dances = SecondBot.Client.BotData.ParseDances(
+            File.ReadAllText(Path.Combine(dir!, "dances_sample.json")));
+        Assert.NotEmpty(dances);
+        Assert.All(dances.Keys, k => Assert.False(k.StartsWith("_comment")));
+        Assert.All(dances.Values, v => Assert.Equal(3, v.Count));
+        // security サンプルは既定値どおりに読めること
+        var security = SecondBot.Client.SecuritySettings.FromJson(
+            File.ReadAllText(Path.Combine(dir!, "security_sample.json")));
+        Assert.True(security.ReplyOnDenyEnabled);
+        Assert.True(security.IsAllowed(SecondBot.Client.SecurityTier.Friend,
+            SecondBot.Client.SecurityAction.GroupInvitation));
+        Assert.False(security.IsAllowed(SecondBot.Client.SecurityTier.Other,
+            SecondBot.Client.SecurityAction.TeleportRequest));
     }
 
     [Fact]
