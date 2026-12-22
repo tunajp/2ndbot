@@ -17,6 +17,17 @@ public class UnitTests {
     }
 
     [Fact]
+    public void SetupLanguage() {
+        Assert.Equal("ja", SecondBot.Client.SetupWizard.NormalizeLanguage(""));
+        Assert.Equal("ja", SecondBot.Client.SetupWizard.NormalizeLanguage(null));
+        Assert.Equal("ja", SecondBot.Client.SetupWizard.NormalizeLanguage("ja"));
+        Assert.Equal("en", SecondBot.Client.SetupWizard.NormalizeLanguage("en"));
+        Assert.Equal("en", SecondBot.Client.SetupWizard.NormalizeLanguage(" English "));
+        Assert.True(SecondBot.Client.SetupWizard.SampleFiles("en").ContainsKey("prompt_sample.en.txt"));
+        Assert.True(SecondBot.Client.SetupWizard.SampleFiles("ja").ContainsKey("prompt_sample.txt"));
+    }
+
+    [Fact]
     public void NameMemory() => NameMemoryTests.Run();
 
     [Fact]

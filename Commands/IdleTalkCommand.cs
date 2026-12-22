@@ -672,12 +672,14 @@ namespace SecondBot.Client {
 
         private string ConversationInstruction(UUID fromUUID, int type, bool isClose, bool isVoice,
             bool maySkip, List<string> recentLines, string message) {
-            string context = isVoice
+            // 相手の言語で返答する (国際化 issue #125)。Gemini・ChatGPT共通。
+            string language = "\nReply in the same language the other person is speaking. 相手が話している言語で返答してください。";
+            string context = language + (isVoice
                 ? "\n入力は話者不明の「近くの声」の文字起こしです。発言ごとに話者が違う可能性があります。話者の名前や同一性を推測したり名前で呼んだりしないでください。"
                 : (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。")
                     + NameMemoryStore.Instruction(this.EffectiveNameEntry(fromUUID))
                     + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0)
-                    + this.CommandGuideInstruction();
+                    + this.CommandGuideInstruction());
             // 同じ質問の繰り返しなら、言い回しを変える固定指示を足す (issue #121)。
             // 発言内容はシステム指示へ引用せず、検知結果だけを診断ログに残す。
             var pastMessages = isVoice

@@ -2,6 +2,8 @@
 
 Second Life の住人として暮らす BOT です。[LibreMetaverse](https://github.com/cinderblocks/libremetaverse) を使い、LLM（既定は Gemini）で周囲の人と会話します。
 
+[English README](README.en.md)
+
 できることの概要:
 
 - 公開チャット・IM での会話（相手ごとの会話記憶つき、再起動しても残ります）
