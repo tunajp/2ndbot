@@ -23,6 +23,9 @@ public class UnitTests {
     public void TopicNudge() => TopicNudgeTests.Run();
 
     [Fact]
+    public void RepeatQuestion() => RepeatQuestionTests.Run();
+
+    [Fact]
     public void SharedMemory() => CoreTests.RunSharedMemory();
 
     [Fact]
