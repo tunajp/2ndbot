@@ -202,6 +202,7 @@
     "intro": "質問に答えると .settings.xml を作ります。空欄でEnterすると既定値になります。",
     "lastname": "BOTのlastname (名前にlastnameが無い最近のアカウントは空欄でEnter)",
     "nickname": "呼び名 nickname (話しかけるときの名前)",
+    "nickname_others": "ほかの呼び名 (カンマ区切り、任意。firstnameは書かなくても常に呼び名になります)",
     "owner_firstname": "あなたのfirstname (オーナー。強い操作ができる人)",
     "owner_lastname": "あなたのlastname (名前にlastnameが無い最近のアカウントは空欄でEnter)",
     "password": "BOTのパスワード",

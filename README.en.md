@@ -181,7 +181,7 @@ Copy `settings_sample.xml` and edit. Main fields:
 | --- | --- |
 | `firstname` / `lastname` / `password` | The Second Life account. Newer accounts have no lastname and are treated as `Resident`; if your name has no lastname, keep `Resident` |
 | `start` | Login location (`last` for the previous place) |
-| `nickname` | Names the BOT reacts to when called (multiple allowed) |
+| `nickname` | Names the BOT reacts to when called. Multiple elements allowed. The firstname (account name) and the full name (when the lastname is not Resident) always work as nicknames even if not listed, so e.g. English speakers can call the BOT by its account name even when the configured nicknames are Japanese only |
 | `home` | Home destination `Sim/X/Y/Z` |
 | `bed` | UUID of the object to sit on for "rest" |
 | `gemini_apikey` | If set, conversation uses Gemini from startup |

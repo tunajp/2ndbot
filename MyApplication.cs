@@ -153,7 +153,9 @@ namespace SecondBot.Client {
             this.lastLoiterDateTime = DateTime.Now;
             this.lastChatDateTime = DateTime.Now;
 
-            this.nicknames = nicknames;
+            // firstname とフルネームは設定に無くても常に呼び名として扱う
+            // (BotConfig.NicknameList でも補完されるが、ここでも保証する)。
+            this.nicknames = BotConfig.BuildNicknameList(firstname, lastname, nicknames);
             this.home = home;
             this.bed = bed;
             this.openai_apikey = openai_apikey;
@@ -471,15 +473,39 @@ namespace SecondBot.Client {
             }
         }
 
+        // 空白で区切られた単語・空白を含む呼び名 (フルネーム等) の一致判定。
+        // 大文字小文字は区別せず、単語前後の句読点は取り除く
+        // ("Tachikawa, hello" でも反応する)。
+        internal static bool ContainsNickname(string message, IEnumerable<string> nicknames) {
+            var names = nicknames
+                .Select(n => n.Trim())
+                .Where(n => n.Length > 0)
+                .ToList();
+            foreach (string name in names) {
+                if (name.Contains(' ')
+                        && message.Contains(name, StringComparison.OrdinalIgnoreCase)) {
+                    return true;
+                }
+            }
+            var single = new HashSet<string>(
+                names.Where(n => !n.Contains(' ')), StringComparer.OrdinalIgnoreCase);
+            if (single.Count == 0) return false;
+            return message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                .Any(word => single.Contains(word.Trim(
+                    ',', '.', '!', '?', ':', ';', '(', ')', '[', ']', '"', '\'',
+                    '、', '。', '！', '？', '「', '」')));
+        }
+
         private bool IsAddressedToBot(string message, CancellationToken token = default) {
+            token.ThrowIfCancellationRequested();
+            if (ContainsNickname(message, this.nicknames)) return true;
             if (this.idletalkcommand.IsJapanese(message)) {
                 lock (this.tagger) {
                     token.ThrowIfCancellationRequested();
                     return this.tagger.Parse(message).Any(n => this.nicknames.Contains(n.Surface.ToLower()));
                 }
             }
-            token.ThrowIfCancellationRequested();
-            return message.Split(' ').Any(word => this.nicknames.Contains(word.ToLower()));
+            return false;
         }
 
         // 褒められたら組み込みアニメーション JUMP_FOR_JOY (喜んで跳ぶ) で喜ぶ。

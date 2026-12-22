@@ -10,7 +10,10 @@
          付いていない人はこのままResidentにしておくこと -->
     <lastname>Resident</lastname>
     <password>dummy-password</password>
+    <!-- nicknameは複数書ける。firstnameとフルネーム (Resident除く) は
+         書かなくても常に呼び名として扱われる -->
     <nickname>example</nickname>
+    <!-- <nickname>example-chan</nickname> -->
     <!-- オーナーは "Firstname Lastname" 形式。lastnameが無い人は "Firstname Resident" -->
     <owner>OwnerFirstname OwnerLastname</owner>
     <!-- 任意: <data_dir>bots/Example_Resident</data_dir> -->

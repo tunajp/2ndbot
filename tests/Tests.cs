@@ -28,6 +28,25 @@ public class UnitTests {
     }
 
     [Fact]
+    public void NicknameMatching() {
+        // 日本語の呼び名だけ設定していても、firstname・フルネームで呼べる。
+        var names = SecondBot.Client.BotConfig.BuildNicknameList(
+            "Tuna", "Tachikawa", new[] { "立川君" });
+        Assert.True(SecondBot.Client.MyApplication.ContainsNickname("tuna manual", names));
+        Assert.True(SecondBot.Client.MyApplication.ContainsNickname("Tuna, hello!", names));
+        Assert.True(SecondBot.Client.MyApplication.ContainsNickname("hey TUNA TACHIKAWA", names));
+        Assert.False(SecondBot.Client.MyApplication.ContainsNickname("hello there", names));
+        Assert.False(SecondBot.Client.MyApplication.ContainsNickname("tunafish manual", names));
+
+        // ウィザードの複数呼び名 (カンマ区切り・重複除去)
+        var parsed = SecondBot.Client.SetupWizard.ParseNicknames(
+            "立川君", "たちかわ, tachikawa ,立川君,,");
+        Assert.Equal(new[] { "立川君", "たちかわ", "tachikawa" }, parsed);
+        Assert.Equal(new[] { "nick" },
+            SecondBot.Client.SetupWizard.ParseNicknames("nick", ""));
+    }
+
+    [Fact]
     public void Lang() => LangTests.Run();
 
     [Fact]

@@ -25,6 +25,21 @@ namespace SecondBot.Client {
             };
         }
 
+        // 主な呼び名＋ほかの呼び名 (カンマ区切り) を、重複を取り除いて並べる。
+        internal static List<string> ParseNicknames(string primary, string? others) {
+            var result = new List<string>();
+            void Add(string? name) {
+                string n = (name ?? "").Trim();
+                if (n.Length > 0
+                        && !result.Any(r => r.Equals(n, StringComparison.OrdinalIgnoreCase))) {
+                    result.Add(n);
+                }
+            }
+            Add(primary);
+            foreach (string name in (others ?? "").Split(',', '、')) Add(name);
+            return result;
+        }
+
         public static void Run() {
             Console.WriteLine("2ndbot setup / セットアップ");
             string language = NormalizeLanguage(Ask("Language / 言語 (ja=日本語, en=English)", "ja"));
@@ -40,6 +55,8 @@ namespace SecondBot.Client {
             string lastname = Ask(T("lastname"), "Resident");
             string password = AskPassword(T("password"), T("password_hidden"));
             string nickname = Ask(T("nickname"), firstname.ToLower());
+            string nicknameOthers = Ask(T("nickname_others"), "");
+            var nicknames = ParseNicknames(nickname, nicknameOthers);
             // ownerは発言者名 ("Firstname Lastname") と比較されるので分けて聞く。
             string ownerFirst = Ask(T("owner_firstname"), "");
             string ownerLast = Ask(T("owner_lastname"), "Resident");
@@ -52,7 +69,7 @@ namespace SecondBot.Client {
                 new XElement("firstname", firstname),
                 new XElement("lastname", lastname),
                 new XElement("password", password),
-                new XElement("nickname", nickname),
+                nicknames.Select(n => new XElement("nickname", n)),
                 new XElement("owner", owner),
                 new XElement("first_person", firstPerson),
                 new XElement("language", language));

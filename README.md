@@ -125,7 +125,7 @@ Second Life では、主にソフトウェアで操作されるアカウント�
 | --- | --- |
 | `firstname` / `lastname` / `password` | Second Life のアカウント。最近作ったアカウントは lastname を選ぶ場面がなく `Resident` 扱いなので、名前に lastname が付いていない人は `Resident` のままにしてください |
 | `start` | ログイン位置（`last` で前回の場所） |
-| `nickname` | 呼びかけに反応する名前（複数可） |
+| `nickname` | 呼びかけに反応する名前。要素を複数書けます。firstname（アカウント名）とフルネーム（lastnameがResidentでない場合）は書かなくても常に呼び名として扱われるので、例えば呼び名が日本語だけでも英語話者がアカウント名で呼べば反応します |
 | `home` | 帰宅先 `Sim名/X/Y/Z` |
 | `bed` | 「休憩」で座るオブジェクトの UUID |
 | `gemini_apikey` | 設定すると起動時から Gemini で会話します |

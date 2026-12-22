@@ -48,6 +48,25 @@ public static class BotSettingsTests {
         Assert(same.Added.Count == 0 && same.Removed.Count == 0 && same.Changed.Count == 0,
             "同一内容は差分なし");
 
+        // firstnameは設定に無くても常に呼び名 (先頭は設定の先頭のまま)
+        var jpOnly = BotSettings.Parse(Xml(Bot("Tuna", "Tachikawa", nickname: "立川君")));
+        Assert(jpOnly[0].NicknameList[0] == "立川君", "先頭は設定の呼び名");
+        Assert(jpOnly[0].NicknameList.Contains("tuna"), "firstnameが呼び名に入る");
+        Assert(jpOnly[0].NicknameList.Contains("tuna tachikawa"), "フルネームも呼び名に入る");
+
+        // lastnameがResidentならフルネームは入れない。重複もしない
+        var resident = BotSettings.Parse(Xml(Bot("Alpha", "Resident", nickname: "alpha")));
+        Assert(resident[0].NicknameList.Count == 1, "Residentはフルネームなし・重複なし");
+
+        // nickname要素は複数書ける (前後空白は取り除く)
+        var multi = BotSettings.Parse(Xml(
+            "<bot><firstname>Alpha</firstname><lastname>Resident</lastname>"
+            + "<password>pw</password><nickname> あるふぁ </nickname>"
+            + "<nickname>Al</nickname><owner>owner-uuid</owner></bot>"));
+        Assert(multi[0].NicknameList.Contains("あるふぁ")
+            && multi[0].NicknameList.Contains("al")
+            && multi[0].NicknameList.Contains("alpha"), "複数nickname＋firstname");
+
         // ニックネーム変更も変更として検出
         var nickDiff = BotSettings.Diff(one,
             BotSettings.Parse(Xml(Bot("Alpha", "Resident", nickname: "other"))));

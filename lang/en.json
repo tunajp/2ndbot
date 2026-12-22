@@ -83,6 +83,7 @@
     "intro": "Answer the questions to create .settings.xml. Press Enter for the default value.",
     "lastname": "BOT lastname (newer accounts have none; just press Enter)",
     "nickname": "Nickname (the name people call the BOT by)",
+    "nickname_others": "Other nicknames (comma-separated, optional; the firstname always works as a nickname)",
     "owner_firstname": "Your firstname (owner; can use strong operations)",
     "owner_lastname": "Your lastname (newer accounts have none; just press Enter)",
     "password": "BOT password",
