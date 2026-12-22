@@ -176,6 +176,8 @@ namespace SecondBot.Client {
             commandDic.Add("manualJaCommand", this.lang.Keywords("manualJaCommand"));
             commandDic.Add("manualEnCommand", this.lang.Keywords("manualEnCommand"));
             commandDic.Add("manualCommand", this.lang.Keywords("manualCommand"));
+            // 話題提供した記事のリンク要求 (「リンクちょうだい」等)。
+            commandDic.Add("linkCommand", this.lang.Keywords("linkCommand"));
             commandDic.Add("galmojiConvCommand", this.lang.Keywords("galmojiConvCommand"));
             commandDic.Add("galmojiCommand", this.lang.Keywords("galmojiCommand"));
             commandDic.Add("sitCommand", this.lang.Keywords("sitCommand"));
@@ -641,6 +643,9 @@ namespace SecondBot.Client {
         }
         void manualEnCommand(UUID fromUUID, string fromName, string message ,int type) {
             createnotecardcommand.Execute(fromUUID, fromName, message, type, "en");
+        }
+        void linkCommand(UUID fromUUID, string fromName, string message ,int type) {
+            idletalkcommand.ReplyRandomTopicLink(fromUUID, message, type);
         }
         void galmojiConvCommand(UUID fromUUID, string fromName, string message ,int type) {
             var arr1 = message.Split(' ');
@@ -1455,7 +1460,9 @@ namespace SecondBot.Client {
                         this.gestures.PlayRandom(this.mclient, ramdomGestureNum);
                         this.lastChatDateTime = DateTime.Now;
                     } else if (nextAction == 1) {
-                        idletalkcommand.rondomMessage();
+                        List<string> recentLines;
+                        lock (this.recentChatTimes) { recentLines = new List<string>(this.recentChatLines); }
+                        idletalkcommand.rondomMessage(recentLines, this.lastPublicChatDateTime);
                     }
                 }
             }

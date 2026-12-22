@@ -244,6 +244,43 @@ file shows the structure (`Places` with `From`/`To` time ranges and
 `Actions` such as `loiter`, `sit_pad`, `sit_chair`, `build`, `stand`,
 `idle`).
 
+### random-speech.json (random topics) and gestures.json
+
+When things are quiet, the BOT brings up one topic from an RSS feed.
+It does not post links into public chat; it only mentions the title
+with a short line. If someone is interested and says
+"{nickname} link please" (or 「リンクちょうだい」 in Japanese), the
+link is shared then (for topics offered within the last 2 hours).
+Topics are not repeated, and the BOT does not interrupt an ongoing
+conversation. Turn it off with "{nickname} random message OFF".
+
+Sources and message templates can be changed in the BOT folder's
+`random-speech.json` (see `random-speech_sample.json`). Edits are
+picked up without a restart; without the file, defaults are used.
+
+- `sources`: RSS sources per language (`name` / `url` / `weight`).
+  A plain array applies to both languages
+- `templates`: topic lines; `{title}`, `{link}` and `{source}` are
+  substituted (the defaults deliberately omit `{link}`)
+- `linkTemplates` / `linkNoneTemplates`: replies to link requests
+- Default sources are Hatena Bookmark and Togetter for Japanese, and
+  Hacker News and BBC World for English (Reddit RSS ended on
+  2026-11-13, so it is not included)
+- The source language follows the people around: if recent nearby
+  chat is mostly English, topics come from the international sources
+  in English; if mostly Japanese, from the Japanese sources. When
+  nobody is around or it cannot be told, the `<language>` default
+  is used
+- The BOT fetches the URLs written here, so do not load untrusted
+  config files. Non-http/https URLs and private-IP destinations are
+  rejected
+
+Gestures are configured in the BOT folder's `gestures.json` (see
+`gestures_sample.json`): `Reactions` maps keywords to gesture UUIDs,
+and `Random` lists gesture UUIDs played occasionally instead of a
+random topic. Activate gestures in the viewer first. Edits are picked
+up without a restart.
+
 ## Conversation and actions
 
 - Per-person conversation memory in
