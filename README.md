@@ -330,3 +330,9 @@ dotnet run --project tests/2ndbot.Tests.csproj -c Release -- -trait- "Category=I
 
 テストはカバレッジ率ではなく、過去に壊れたところと壊れると困るところ
 （伝言・ブラックリストの可否、巡回スケジュール、名前の整形、ボイス判定など）から固めます。
+
+## リリース
+
+バージョンは `2ndbot.csproj` の `<Version>` で一元管理します（`--version` 表示と
+「バージョン」コマンドの答えはここから読みます）。リリース時は `<Version>` を上げて
+コミットし、同じ番号のタグ `vX.Y.Z` を切ってください。
