@@ -52,6 +52,18 @@
     "whereCommand": [
       "where are you"
     ],
+    "forgetMeCommand": [
+      "forget me",
+      "delete my memory",
+      "erase my memory",
+      "forget everything about me"
+    ],
+    "manualAskCommand": [
+      "what can you do",
+      "how do i use you",
+      "how to use you",
+      "what are your commands"
+],
     "linkCommand": [
       "link please",
       "send the link",
@@ -77,7 +89,9 @@
     "name_not_learned": "I hadn't learned a call name or reading yet.",
     "name_reading_reject": "Sorry, I can't remember that reading. Could you keep it short?",
     "name_reading_set": "Got it, your name is read as \"{0}\". I'll remember that.",
-    "version": "{0} is running 2ndbot version {1}. Data version is {2}."
+    "version": "{0} is running 2ndbot version {1}. Data version is {2}.",
+    "memory_cleared": "Okay, I've erased my memory of our conversations. Let's get to know each other again.",
+    "no_api_key": "Sorry, I'm not set up to chat right now. Could you let my operator know?"
   },
   "setup": {
     "backup": "Moved the existing settings to {0}.",
