@@ -207,6 +207,21 @@ Second Life では、主にソフトウェアで操作されるアカウント�
 - 会話中・ダンス中・追従中は行動を切り替えません。手動テレポートの後は 30 分間巡回を止めます
 - 巡回先はチャットからは追加・変更できません（運用者がファイルを編集する形のみ）。「（nickname）巡回止めて」「（nickname）巡回再開」はオーナーのみ
 
+### random-speech.json（ランダム発言の話題提供）と gestures.json（ジェスチャー）
+
+周りが静かなとき、RSS の記事から話題を1つ提供します。public chat にリンクは流さず、タイトルに一言添えるだけです。興味を持った人が「（nickname）リンクちょうだい」（英語では "link please"）と言ったら、そのときだけリンクを出します（直近2時間以内に提供した話題が対象）。同じ記事は繰り返さず、会話が続いている間は割り込みません。「（nickname）ランダム発言 OFF」で止められます。
+
+取得元と発言テンプレートは、BOTフォルダの `random-speech.json`（`random-speech_sample.json` 参照）で変えられます。編集は再起動なしで反映され、ファイルが無ければ既定を使います。
+
+- `sources`: 言語別の RSS ソース一覧（`name` / `url` / `weight`）。配列で書くと両言語共通になります
+- `templates`: 話題提供の文面。`{title}` `{link}` `{source}` が差し替わります（既定には `{link}` を入れていません）
+- `linkTemplates` / `linkNoneTemplates`: リンク要求への返答文面
+- 既定ソースは日本語がはてなブックマーク・Togetter、英語が Hacker News・BBC World です（reddit の RSS は 2026-11-13 に終了したため入れていません）
+- ソースの言語は周りの話者で切り替わります。直近の周囲チャットが英語中心なら国際ソースから英語で、日本語中心なら日本語ソースから提供します。誰もいない・判別つかないときは `<language>` の既定です
+- 書かれた URL へ BOT がアクセスするので、信頼できない設定ファイルは読み込まないでください。http/https 以外とプライベートIP宛ては拒否します
+
+ジェスチャーは BOTフォルダの `gestures.json`（`gestures_sample.json` 参照）で設定します。`Reactions` はキーワードに反応して再生するジェスチャー（`Keyword` と `Gesture` の UUID）、`Random` はランダム発言の代わりにたまに出すジェスチャーの UUID 一覧です。使うジェスチャーは事前にビューワーでアクティブ化しておいてください。編集は再起動なしで反映されます。
+
 ## 会話と行動
 
 - 相手ごとの会話は `bots/<firstname>_<lastname>/memory/<UUID>.json` に保存されます。24 往復を超えると古い分は Gemini で要約して畳み込み、直近 10 往復を残します。「関係を解消」でその相手の記憶は消えます
@@ -278,7 +293,7 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 フォルダ内には `friends.json` (仲いい人)、`patrol.json` (巡回)、
 `dances.json` (ダンス一覧、`dances_sample.json` 参照)、`prompt.txt`
 (システムプロンプト、`{name}` 置換可、`prompt_sample.txt` 参照)、
-`notecard.txt` (取扱説明書)、`gestures.json` (キーワード反応・ランダムジェスチャー、`gestures_sample.json` 参照)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
+`notecard.txt` (取扱説明書)、`gestures.json` (キーワード反応・ランダムジェスチャー、`gestures_sample.json` 参照)、`random-speech.json` (ランダム発言の取得元・テンプレート、`random-speech_sample.json` 参照)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
 ファイルが無い項目は汎用の既定動作になります。
 サンプル類（`*_sample.*`）はルートに置いてあります。手動セットアップでは、
 使いたいものをBOTフォルダへコピーし、`_sample` を外した名前
