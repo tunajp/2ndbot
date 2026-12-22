@@ -45,6 +45,22 @@ namespace SecondBot.Client {
 
         public bool ReplyOnDenyEnabled => this.ReplyOnDeny ?? true;
 
+        // 同じ相手への返信間隔の下限 (秒)。既定10秒、0で無効。
+        // ボット同士の即レス往復でAPI枠を食い潰さないための歯止め。
+        public int? ReplyIntervalSeconds { get; set; }
+
+        public int ReplyIntervalSecondsValue =>
+            Math.Max(0, this.ReplyIntervalSeconds
+                ?? ReplyRateLimiter.DefaultIntervalSeconds);
+
+        // 1日あたりの会話返信API呼び出し上限。既定400回、0で無効。
+        // JST日付でリセットされる。
+        public int? DailyApiLimit { get; set; }
+
+        public int DailyApiLimitValue =>
+            Math.Max(0, this.DailyApiLimit
+                ?? ReplyRateLimiter.DefaultDailyApiLimit);
+
         internal static bool DefaultAllowed(SecurityTier tier, SecurityAction action) =>
             tier switch {
                 SecurityTier.Owner => true,

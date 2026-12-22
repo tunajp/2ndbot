@@ -302,6 +302,17 @@ JSON keeps the previous settings.
   the same person are limited to once per 10 minutes, and suppressed
   replies are logged too. Set `replyOnDeny` to false to turn the
   reply off entirely (default true)
+- So that two bots replying instantly to each other cannot burn through
+  the API quota, replies to the same person have a minimum interval
+  (`replyIntervalSeconds`, default 10 seconds, 0 disables it; the owner
+  is exempt). Bursts within the interval get a delayed reply to the
+  last message only, and if instant back-and-forth continues the
+  interval doubles each round (up to 300 seconds, resetting after
+  10 quiet minutes). Normal human-paced conversation is unaffected
+- Conversation-reply API calls also have a daily cap (`dailyApiLimit`,
+  default 400, 0 disables it; resets at midnight Japan time). Once
+  reached, the BOT stops replying. Throttling and cap hits are logged
+  as `rate limit:` lines
 
 ### random-speech.json (random topics) and gestures.json
 
