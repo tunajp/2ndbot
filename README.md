@@ -243,7 +243,7 @@ UUIDの調べ方（ビューアーやバージョンで表示場所が違いま�
 - オーナーは緊急回避のため常に全部可能です（設定でOFFにできません）。オーナー判定は `.settings.xml` の `<owner>` のアカウント名との照合です（表示名ではありません）
 - 仲いい人は `friends.json` のUUIDで判定します
 - 変えたい項目だけ `friends` / `others` の下に `friendRequest` / `teleportRequest` / `inventoryOffer` / `groupInvitation` を true/false で書いてください。例えば知らない人からのフレンド要求も受けたい場合は `others.friendRequest` を true にします
-- 拒否したときはログ（`security: action=... tier=... allowed=false`）にだけ残し、相手には理由を詳しく言いません
+- 拒否したときはログ（`security: action=... tier=... allowed=false`）に残し、相手には判定基準を明かさない一言だけIMで返します（例: テレポート要求なら「ごめん、今は行けないんだ。」。要求の文面で相手の言語が分かればその言語、無理ならBOTの言語）。同じ相手への返信は10分に1回までで、抑制したこともログに残ります。返信自体を止めたい場合は `replyOnDeny` を false にしてください（既定 true）
 
 ### random-speech.json（ランダム発言の話題提供）と gestures.json（ジェスチャー）
 

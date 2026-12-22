@@ -39,6 +39,12 @@ namespace SecondBot.Client {
         public TierSettings? Friends { get; set; }
         public TierSettings? Others { get; set; }
 
+        // 拒否したときに相手へIMで一言返すか。既定は返す。
+        // 判定基準 (friends.json 等) は文面に含めない。
+        public bool? ReplyOnDeny { get; set; }
+
+        public bool ReplyOnDenyEnabled => this.ReplyOnDeny ?? true;
+
         internal static bool DefaultAllowed(SecurityTier tier, SecurityAction action) =>
             tier switch {
                 SecurityTier.Owner => true,
@@ -56,6 +62,39 @@ namespace SecondBot.Client {
             var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
             return JsonSerializer.Deserialize<SecuritySettings>(json, options)
                 ?? new SecuritySettings();
+        }
+    }
+
+    // 拒否返信の連投対策。同じ相手への一言は一定時間に1回まで
+    // (項目を問わず共通)。要求を連投されても返信は連投しない。
+    public class SecurityDenyReplyLimiter {
+        public static readonly TimeSpan DefaultInterval = TimeSpan.FromMinutes(10);
+
+        private readonly TimeSpan interval;
+        private readonly Dictionary<string, DateTime> lastReplyAt = new();
+        private readonly object gate = new();
+
+        public SecurityDenyReplyLimiter(TimeSpan? interval = null) {
+            this.interval = interval ?? DefaultInterval;
+        }
+
+        // 返してよければ記録して true、抑制するなら false。
+        public bool TryAcquire(string key, DateTime now) {
+            lock (this.gate) {
+                if (this.lastReplyAt.TryGetValue(key, out DateTime last)
+                        && now - last < this.interval) {
+                    return false;
+                }
+                this.lastReplyAt[key] = now;
+                // 古い記録は掃除して無限に増やさない。
+                if (this.lastReplyAt.Count > 256) {
+                    var stale = this.lastReplyAt
+                        .Where(kv => now - kv.Value >= this.interval)
+                        .Select(kv => kv.Key).ToList();
+                    foreach (string k in stale) this.lastReplyAt.Remove(k);
+                }
+                return true;
+            }
         }
     }
 

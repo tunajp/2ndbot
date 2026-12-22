@@ -159,6 +159,27 @@ public class UnitTests {
         } finally {
             Directory.Delete(dir, true);
         }
+        // 拒否返信: 既定ON、replyOnDeny=falseでOFF、部分指定でも他は既定
+        Assert.True(defaults.ReplyOnDenyEnabled);
+        Assert.False(SecondBot.Client.SecuritySettings.FromJson(
+            "{\"replyOnDeny\":false}").ReplyOnDenyEnabled);
+        Assert.True(SecondBot.Client.SecuritySettings.FromJson(
+            "{\"others\":{\"friendRequest\":true}}").ReplyOnDenyEnabled);
+        // 拒否返信のレート制限: 同じ相手は10分に1回、別人・時間経過後は可
+        var limiter = new SecondBot.Client.SecurityDenyReplyLimiter();
+        var t0 = new DateTime(2026, 12, 23, 7, 0, 0, DateTimeKind.Utc);
+        Assert.True(limiter.TryAcquire("person-a", t0));
+        Assert.False(limiter.TryAcquire("person-a", t0.AddMinutes(1)));
+        Assert.False(limiter.TryAcquire("person-a", t0.AddMinutes(9)));
+        Assert.True(limiter.TryAcquire("person-b", t0.AddMinutes(1)));
+        Assert.True(limiter.TryAcquire("person-a", t0.AddMinutes(10)));
+        Assert.False(limiter.TryAcquire("person-a", t0.AddMinutes(11)));
+        // 要求文面からの言語推定: 日本語→ja、英字→en、判別不可→null
+        Assert.Equal("ja", SecondBot.Client.MyApplication.DetectMessageLanguage("こっち来て"));
+        Assert.Equal("en", SecondBot.Client.MyApplication.DetectMessageLanguage("come here"));
+        Assert.Null(SecondBot.Client.MyApplication.DetectMessageLanguage(""));
+        Assert.Null(SecondBot.Client.MyApplication.DetectMessageLanguage(null));
+        Assert.Null(SecondBot.Client.MyApplication.DetectMessageLanguage("123 !!!"));
     }
 
     [Fact]

@@ -294,8 +294,14 @@ JSON keeps the previous settings.
   `others` as `friendRequest` / `teleportRequest` / `inventoryOffer` /
   `groupInvitation` true/false. For example, to accept friend requests
   from anyone, set `others.friendRequest` to true
-- Refusals are only logged (`security: action=... tier=...
-  allowed=false`); the sender is not told the reason in detail
+- Refusals are logged (`security: action=... tier=...
+  allowed=false`) and the sender gets a short IM reply that does not
+  reveal the criteria (e.g. "Sorry, I can't come right now." for a
+  teleport request; in the sender's language when it can be detected
+  from the request message, otherwise the BOT's language). Replies to
+  the same person are limited to once per 10 minutes, and suppressed
+  replies are logged too. Set `replyOnDeny` to false to turn the
+  reply off entirely (default true)
 
 ### random-speech.json (random topics) and gestures.json
 
