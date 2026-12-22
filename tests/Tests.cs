@@ -26,6 +26,9 @@ public class UnitTests {
     public void RepeatQuestion() => RepeatQuestionTests.Run();
 
     [Fact]
+    public void PraiseReaction() => PraiseReactionTests.Run();
+
+    [Fact]
     public void SharedMemory() => CoreTests.RunSharedMemory();
 
     [Fact]

@@ -119,6 +119,7 @@ namespace SecondBot.Client {
         private InventoryListCommand inventorylistcommand;
 
         private Gestures gestures;
+        private readonly PraiseReaction praiseReaction = new PraiseReaction();
 
         public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null) {
 
@@ -442,6 +443,8 @@ namespace SecondBot.Client {
 
                 bool found = this.IsAddressedToBot(message);
                 if (found) {
+                    // 名前を呼ばれて褒められたら、返事に加えて体でも喜ぶ。
+                    this.TryPraiseReaction(message, addressed: true, channel: "public");
                     message = message.Replace("　", " ");
                     this.command(e.SourceID, e.FromName, message, 0);
                 } else {
@@ -471,6 +474,33 @@ namespace SecondBot.Client {
             }
             token.ThrowIfCancellationRequested();
             return message.Split(' ').Any(word => this.nicknames.Contains(word.ToLower()));
+        }
+
+        // 褒められたら組み込みアニメーション JUMP_FOR_JOY (喜んで跳ぶ) で喜ぶ。
+        // 座っている・踊っている・おとなしくモード中は邪魔をしない。
+        // 発動は診断ログに残し、実地で確認できるようにする。
+        private void TryPraiseReaction(string message, bool addressed, string channel) {
+            try {
+                bool blocked = this.dancing || this.quietMode
+                    || this.mclient.Self.SittingOn != 0;
+                string? word = this.praiseReaction.TryReact(
+                    message, addressed, blocked, DateTime.Now);
+                if (word == null) return;
+                Console.WriteLine(
+                    $"praise reaction: word={word} channel={channel} anim=JUMP_FOR_JOY");
+                this.mclient.Self.AnimationStart(Animations.JUMP_FOR_JOY, true);
+                // 跳びっぱなしにならないよう、少し待って止める。
+                _ = Task.Run(async () => {
+                    await Task.Delay(3000);
+                    try {
+                        this.mclient.Self.AnimationStop(Animations.JUMP_FOR_JOY, true);
+                    } catch (Exception ex) {
+                        Console.WriteLine("praise reaction stop failed: " + ex.Message);
+                    }
+                });
+            } catch (Exception ex) {
+                Console.WriteLine("praise reaction failed: " + ex.Message);
+            }
         }
 
         private async Task HandleVoiceTranscriptAsync(string text, _2ndbot.Commands.VoiceDecision? decision, CancellationToken token) {
@@ -519,6 +549,8 @@ namespace SecondBot.Client {
                     Console.WriteLine(e.IM.FromAgentID + " " + e.IM.FromAgentName + " " + e.IM.Message);
                     if (e.IM.Message.Trim().Length > 0 && !e.IM.Message.Contains("typing")) {
                         this.logger.IMLog(e.IM.FromAgentName, e.IM.Message);
+                        // IMは自分宛てなので、褒められたら体でも喜ぶ。
+                        this.TryPraiseReaction(message, addressed: true, channel: "im");
                         this.command(e.IM.FromAgentID, e.IM.FromAgentName, message, 1);
                     }
                     break;
