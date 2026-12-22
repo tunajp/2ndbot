@@ -10,12 +10,17 @@ namespace SecondBot.Client {
         public string Language { get; }
         private readonly Dictionary<string, string> strings;
         private readonly Dictionary<string, List<string>> arrays;
+        // 言語ごとの文字列。相手の発言言語で返したい定型文
+        // (記憶消去の返答等) を GetFor で引くために持つ。
+        private readonly Dictionary<string, Dictionary<string, string>> byLanguage;
 
         private Lang(string language, Dictionary<string, string> strings,
-                Dictionary<string, List<string>> arrays) {
+                Dictionary<string, List<string>> arrays,
+                Dictionary<string, Dictionary<string, string>>? byLanguage = null) {
             this.Language = language;
             this.strings = strings;
             this.arrays = arrays;
+            this.byLanguage = byLanguage ?? new();
         }
 
         // 言語コードの正規化。不明・空は日本語。将来の言語追加に備え
@@ -35,14 +40,33 @@ namespace SecondBot.Client {
             string lang = Normalize(language);
             var strings = new Dictionary<string, string>();
             var arrays = new Dictionary<string, List<string>>();
-            // 弱い順に上書き: 同梱ja → BOTフォルダja → 同梱選択言語 → BOTフォルダ選択言語
-            foreach (string code in new[] { "ja", lang }.Distinct()) {
+            var byLanguage = new Dictionary<string, Dictionary<string, string>>();
+            // 相手言語で返す定型文のため、選択言語が日本語でも英語分は読む。
+            // 既定表示 (strings) への上書きは ja → 選択言語の順だけ。
+            foreach (string code in new[] { "ja", "en", lang }.Distinct()) {
+                var own = new Dictionary<string, string>();
+                var ownArrays = new Dictionary<string, List<string>>();
+                // 弱い順に上書き: 同梱 → BOTフォルダ
                 foreach (string? path in CandidatePaths(code, botDir)) {
                     if (path == null) continue;
-                    Merge(path, strings, arrays);
+                    Merge(path, own, ownArrays);
+                }
+                byLanguage[code] = own;
+                if (code == "ja" || code == lang) {
+                    foreach (var kv in own) strings[kv.Key] = kv.Value;
+                }
+                // キーワードは全言語の和集合 (英語話者にも日本語BOTで効く)
+                foreach (var kv in ownArrays) {
+                    if (!arrays.TryGetValue(kv.Key, out var list)) {
+                        list = new List<string>();
+                        arrays[kv.Key] = list;
+                    }
+                    foreach (string v in kv.Value) {
+                        if (!list.Contains(v)) list.Add(v);
+                    }
                 }
             }
-            return new Lang(lang, strings, arrays);
+            return new Lang(lang, strings, arrays, byLanguage);
         }
 
         private static IEnumerable<string?> CandidatePaths(string code, string? botDir) {
@@ -57,8 +81,19 @@ namespace SecondBot.Client {
         internal static Lang FromJson(string language, params string[] jsonTexts) {
             var strings = new Dictionary<string, string>();
             var arrays = new Dictionary<string, List<string>>();
-            foreach (string text in jsonTexts) MergeText(text, strings, arrays);
-            return new Lang(Normalize(language), strings, arrays);
+            var byLanguage = new Dictionary<string, Dictionary<string, string>>();
+            string lang = Normalize(language);
+            // 1つ目を日本語、2つ目以降を選択言語として扱う (テスト用)。
+            for (int i = 0; i < jsonTexts.Length; i++) {
+                string code = i == 0 ? "ja" : lang;
+                if (!byLanguage.TryGetValue(code, out var own)) {
+                    own = new Dictionary<string, string>();
+                    byLanguage[code] = own;
+                }
+                MergeText(jsonTexts[i], own, arrays);
+                foreach (var kv in own) strings[kv.Key] = kv.Value;
+            }
+            return new Lang(lang, strings, arrays, byLanguage);
         }
 
         private static void Merge(string path, Dictionary<string, string> strings,
@@ -112,6 +147,24 @@ namespace SecondBot.Client {
         // キーが無ければキー自体を返す (欠けが目に見える形)。
         public string Get(string key) =>
             this.strings.TryGetValue(key, out string? value) ? value : key;
+
+        // 指定言語の文面。無ければ選択言語→日本語→キー自体の順に落とす。
+        // 相手の発言言語に合わせて返したい定型文用。
+        public string GetFor(string? language, string key) {
+            string code = Normalize(language);
+            if (this.byLanguage.TryGetValue(code, out var own)
+                && own.TryGetValue(key, out string? value)) return value;
+            return this.Get(key);
+        }
+
+        public string FormatFor(string? language, string key, params object[] args) {
+            string template = this.GetFor(language, key);
+            try {
+                return string.Format(template, args);
+            } catch (FormatException) {
+                return template;
+            }
+        }
 
         public string Format(string key, params object[] args) {
             string template = this.Get(key);

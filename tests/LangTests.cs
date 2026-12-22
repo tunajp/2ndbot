@@ -44,6 +44,31 @@ public static class LangTests {
         Assert.Equal("ごめん、今ちょっと考えがまとまらないや。もう一回言ってくれる？",
             bundledJa.Get("reply.apology"));
 
+        // 入口判定キーワード (issue #130): 日本語BOTでも英語が効く和集合
+        Assert.Contains("関係を解消", bundledJa.Keywords("forgetMeCommand"));
+        Assert.Contains("forget me", bundledJa.Keywords("forgetMeCommand"));
+        Assert.Contains("何ができる", bundledJa.Keywords("manualAskCommand"));
+        Assert.Contains("what can you do", bundledJa.Keywords("manualAskCommand"));
+        Assert.True(IdleTalkCommand.ContainsKeyword(
+            "Tachikawa, please forget me", bundledJa.Keywords("forgetMeCommand")));
+        Assert.True(IdleTalkCommand.ContainsKeyword(
+            "立川君、関係を解消して", bundledJa.Keywords("forgetMeCommand")));
+        Assert.True(IdleTalkCommand.ContainsKeyword(
+            "What can you do?", bundledJa.Keywords("manualAskCommand")));
+        Assert.True(IdleTalkCommand.ContainsKeyword(
+            "何ができるの？", bundledJa.Keywords("manualAskCommand")));
+        Assert.False(IdleTalkCommand.ContainsKeyword(
+            "hello, nice weather", bundledJa.Keywords("forgetMeCommand")));
+        Assert.False(IdleTalkCommand.ContainsKeyword(
+            "こんにちは", bundledJa.Keywords("manualAskCommand")));
+
+        // 相手言語で返す定型文 (選択言語が日本語でも英語分が引ける)
+        Assert.Contains("記憶は消した", bundledJa.GetFor("ja", "reply.memory_cleared"));
+        Assert.Contains("erased my memory", bundledJa.GetFor("en", "reply.memory_cleared"));
+        Assert.Contains("会話の準備", bundledJa.GetFor("ja", "reply.no_api_key"));
+        Assert.Contains("not set up to chat", bundledJa.GetFor("en", "reply.no_api_key"));
+        Assert.DoesNotContain("apikey", bundledJa.GetFor("en", "reply.no_api_key"));
+
         // BOTフォルダの lang/<言語>.json が同梱版より優先される
         string dir = Path.Combine(Path.GetTempPath(), "2ndbot-lang-test-" + Guid.NewGuid().ToString("N"));
         try {

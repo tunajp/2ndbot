@@ -87,12 +87,26 @@ namespace SecondBot.Client {
             this.openai_model = openai_model;
         }
 
-        // 「関係を解消」で記憶を消したら true
+        // キーワード判定 (言語ファイルの commands、日英和集合)。
+        // 英語の句は大文字小文字を区別しない。
+        internal static bool ContainsKeyword(string? message, IEnumerable<string> keywords) {
+            string text = message ?? "";
+            foreach (string k in keywords) {
+                if (k.Length > 0 && text.Contains(k, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        // 「関係を解消」/ "forget me" 等で記憶を消したら true
         private bool ClearMemoryIfRequested(UUID fromUUID, string message) {
-            if (!message.Contains("関係を解消")) return false;
+            if (!ContainsKeyword(message, this.lang.Keywords("forgetMeCommand"))) return false;
             this.memory.Clear(fromUUID);
             return true;
         }
+
+        // 相手の発言言語 (説明書の振り分けと同じ判別)。
+        private string ReplyLanguage(string message) =>
+            NotecardLanguage.Detect(message, this.displayName);
 
         // 要約をプロンプトへ入れるための文。記憶がなければ空文字。
         private string SummaryInstruction(UUID fromUUID) {
@@ -212,8 +226,8 @@ namespace SecondBot.Client {
 
         // 「何ができるの？」系を聞かれたら、説明書を直接渡す
         private bool TryHandleManualRequest(UUID fromUUID, string fromName, string message, int type) {
-            if (!Regex.IsMatch(message, @"何ができる|使い方|できること|説明書|取扱説明")) return false;
-            this.mclient.Say(fromUUID, this.lang.Format("reply.manual_give", this.firstPerson), 0, type);
+            if (!ContainsKeyword(message, this.lang.Keywords("manualAskCommand"))) return false;
+            this.mclient.Say(fromUUID, this.lang.FormatFor(this.ReplyLanguage(message), "reply.manual_give", this.firstPerson), 0, type);
             new CreateNotecardCommand(this.mclient, this.botData, this.displayName).Execute(fromUUID, fromName, message, type);
             if (this.shared.IsFriend(fromUUID)) {
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);
@@ -570,7 +584,7 @@ namespace SecondBot.Client {
             this.SetTyping(isVoice, true);
 
             if (this.openai_apikey == null || this.openai_apikey.Length == 0) {
-                this.SendReply(fromUUID, "openai_apikey null", type, isVoice);
+                this.SendReply(fromUUID, this.lang.GetFor(this.ReplyLanguage(message), "reply.no_api_key"), type, isVoice);
 
                 this.SetTyping(isVoice, false);
                 return;
@@ -578,7 +592,8 @@ namespace SecondBot.Client {
 
             try {
                 if (!isVoice && this.ClearMemoryIfRequested(fromUUID, message)) {
-                    throw new Exception("記憶を消しました");
+                    this.SendReply(fromUUID, this.lang.GetFor(this.ReplyLanguage(message), "reply.memory_cleared"), type, isVoice);
+                    return;
                 }
                 // 名前を覚えている相手は仲いい人として「さん」付けしない
                 bool isClose = !isVoice && this.shared.IsFriend(fromUUID);
@@ -721,7 +736,7 @@ namespace SecondBot.Client {
             this.SetTyping(isVoice, true);
 
             if (this.gemini_apikey == null || this.gemini_apikey.Length == 0) {
-                this.SendReply(fromUUID, "gemini_apikey null", type, isVoice);
+                this.SendReply(fromUUID, this.lang.GetFor(this.ReplyLanguage(message), "reply.no_api_key"), type, isVoice);
 
                 this.SetTyping(isVoice, false);
                 return;
@@ -729,7 +744,8 @@ namespace SecondBot.Client {
 
             try {
                 if (!isVoice && this.ClearMemoryIfRequested(fromUUID, message)) {
-                    throw new Exception("記憶を消しました");
+                    this.SendReply(fromUUID, this.lang.GetFor(this.ReplyLanguage(message), "reply.memory_cleared"), type, isVoice);
+                    return;
                 }
 
                 // 名前を覚えている相手は仲いい人として「さん」付けしない
