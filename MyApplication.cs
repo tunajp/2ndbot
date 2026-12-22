@@ -320,6 +320,7 @@ namespace SecondBot.Client {
             updateTimer.Start();
 
             this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson, this.lang);
+            this.idletalkcommand.OwnerName = this.owner;
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, type) => {
                 // 自然な会話から拾った行動。ホワイトリスト検証はNaturalAction側で済んでいる。
                 switch (action) {

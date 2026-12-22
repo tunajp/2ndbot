@@ -244,6 +244,8 @@ UUIDの調べ方（ビューアーやバージョンで表示場所が違いま�
 - 仲いい人は `friends.json` のUUIDで判定します
 - 変えたい項目だけ `friends` / `others` の下に `friendRequest` / `teleportRequest` / `inventoryOffer` / `groupInvitation` を true/false で書いてください。例えば知らない人からのフレンド要求も受けたい場合は `others.friendRequest` を true にします
 - 拒否したときはログ（`security: action=... tier=... allowed=false`）に残し、相手には判定基準を明かさない一言だけIMで返します（例: テレポート要求なら「ごめん、今は行けないんだ。」。要求の文面で相手の言語が分かればその言語、無理ならBOTの言語）。同じ相手への返信は10分に1回までで、抑制したこともログに残ります。返信自体を止めたい場合は `replyOnDeny` を false にしてください（既定 true）
+- ボット同士の即レス往復でAPI枠を食い潰さないよう、同じ相手への返信間隔に下限があります（`replyIntervalSeconds`、既定10秒、0で無効。オーナーは対象外）。間隔内の連投は最後の1件だけに遅らせて返し、即レス往復が続くと間隔は倍々に伸びます（上限300秒、10分空けばリセット）。人間が考えて返す普通の会話では伸びません
+- 1日あたりの会話返信API呼び出しにも上限があります（`dailyApiLimit`、既定400回、0で無効。日本時間の日付でリセット）。超えると返信しなくなります。抑制や上限到達は `rate limit:` ログに残ります
 
 ### random-speech.json（ランダム発言の話題提供）と gestures.json（ジェスチャー）
 

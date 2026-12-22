@@ -2,6 +2,10 @@
   "_comment": "自動受諾の可否を相手区分ごとに設定します。BOTフォルダへ security.json としてコピーして編集します。書かれていない項目は既定値のままです。オーナーは緊急回避のため常に全部可能です（設定できません）。編集は再起動なしで反映されます。",
   "_comment_replyOnDeny": "拒否したときに相手へIMで一言返すかどうか（true=返す、false=無言で拒否）。既定はtrue。判定基準は文面に含めず、同じ相手への返信は10分に1回までです。",
   "replyOnDeny": true,
+  "_comment_replyIntervalSeconds": "同じ相手への返信間隔の下限（秒）。既定は10。ボット同士の即レス往復が続くと間隔は倍々に伸びます（上限300秒）。間隔内の連投は最後の1件だけに返します。0で無効。オーナーは対象外です。",
+  "replyIntervalSeconds": 10,
+  "_comment_dailyApiLimit": "1日あたりの会話返信API呼び出し上限（回）。既定は400。日本時間の日付でリセットされ、超えると返信しなくなります。0で無効。",
+  "dailyApiLimit": 400,
   "_comment_friends": "friends.json に載っている仲いい人からの要求。trueにすると自動で受けます。既定は全部true（可）です。",
   "friends": {
     "_comment_friendRequest": "フレンド要求を自動で受けるか",

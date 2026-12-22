@@ -220,6 +220,9 @@ public class UnitTests {
     }
 
     [Fact]
+    public void ReplyRateLimit() => ReplyRateLimitTests.Run();
+
+    [Fact]
     [Trait("Category", "Integration")]
     public async Task VoiceTransportLoopback() => await VoiceTransportTests.RunAsync();
 }

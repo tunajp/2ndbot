@@ -29,6 +29,13 @@ namespace SecondBot.Client {
 
         // 全レスモードで名前を呼ばれていないとき true。自分宛てでない会話なら黙る。
         public bool MaySkipReply;
+        // オーナーのアカウント名。返信間隔の制限から外す (MyApplicationが設定)。
+        public string? OwnerName;
+        // ボット同士の無限会話対策 (issue #138)。設定は security.json。
+        private readonly ReplyRateLimiter replyRateLimiter = new();
+        private readonly SecuritySettingsStore securitySettings;
+        private readonly Dictionary<string, CancellationTokenSource> pendingReplies = new();
+        private readonly object pendingGate = new();
         // ランダム発言で流した記事を覚えて重複を避ける。
         private readonly RandomSpeechPicker randomSpeech = new RandomSpeechPicker();
         // ランダム発言の設定 (BOTフォルダ random-speech.json、無ければ既定)。
@@ -78,6 +85,7 @@ namespace SecondBot.Client {
             this.voiceOutput = voiceOutput;
             this.voiceTyping = voiceTyping;
             this.randomSpeechConfig = new RandomSpeechConfigStore(botData.RandomSpeechPath);
+            this.securitySettings = new SecuritySettingsStore(botData.SecurityPath);
             this.memory = new ChatMemoryStore(botData.MemoryDirectory);
             this.shared = new SharedMemoryStore(botData.DirectoryPath);
             this.nameMemory = new NameMemoryStore(botData.MemoryDirectory);
@@ -516,9 +524,80 @@ namespace SecondBot.Client {
             this.MaybeOfferManual(fromUUID);
 
             bool maySkip = this.MaySkipReply && type == 0;
+            this.DispatchReply(fromUUID, fromName, message, type, maySkip);
+            this.LastChatAt = DateTime.Now;
+        }
+
+        // 返信間隔・日次上限の歯止めを通してからAPIへ回す (issue #138)。
+        // 間隔内の連投は最後の1件だけに遅らせて返し、それ以外は捨てる。
+        private void DispatchReply(UUID fromUUID, string fromName, string message,
+                int type, bool maySkip) {
+            var settings = this.securitySettings.Current;
+            int intervalSeconds = MyApplication.IsOwnerName(fromName, this.OwnerName)
+                ? 0 : settings.ReplyIntervalSecondsValue;
+            int dailyLimit = settings.DailyApiLimitValue;
+            string key = fromUUID.ToString();
+            var incomingAt = DateTime.UtcNow;
+            var plan = this.replyRateLimiter.MakePlan(
+                key, incomingAt, intervalSeconds, dailyLimit);
+            if (plan.DailyLimitReached) {
+                Console.WriteLine("rate limit: daily api limit reached ("
+                    + dailyLimit + ") from=" + fromName);
+                return;
+            }
+            // 前の保留があれば捨てて、最後の発言にだけ返す。
+            CancellationTokenSource? pending = null;
+            lock (this.pendingGate) {
+                if (this.pendingReplies.TryGetValue(key, out var old)) {
+                    old.Cancel();
+                    this.pendingReplies.Remove(key);
+                    Console.WriteLine("rate limit: coalesced burst from=" + fromName);
+                }
+                if (plan.Delay > TimeSpan.Zero) {
+                    pending = new CancellationTokenSource();
+                    this.pendingReplies[key] = pending;
+                }
+            }
+            if (pending == null) {
+                this.CommitAndReply(key, fromUUID, fromName, message, type,
+                    maySkip, incomingAt, intervalSeconds, dailyLimit);
+                return;
+            }
+            Console.WriteLine("rate limit: delaying reply "
+                + plan.Delay.TotalSeconds.ToString("F0") + "s streak=" + plan.Streak
+                + " interval=" + plan.Interval.TotalSeconds.ToString("F0")
+                + "s from=" + fromName);
+            var token = pending.Token;
+            _ = Task.Run(async () => {
+                try {
+                    await Task.Delay(plan.Delay, token);
+                } catch (OperationCanceledException) {
+                    return;
+                }
+                lock (this.pendingGate) {
+                    if (this.pendingReplies.TryGetValue(key, out var current)
+                            && current == pending) {
+                        this.pendingReplies.Remove(key);
+                    } else {
+                        return; // 新しい発言に置き換わった
+                    }
+                }
+                this.CommitAndReply(key, fromUUID, fromName, message, type,
+                    maySkip, incomingAt, intervalSeconds, dailyLimit);
+            });
+        }
+
+        private void CommitAndReply(string key, UUID fromUUID, string fromName,
+                string message, int type, bool maySkip, DateTime incomingAt,
+                int intervalSeconds, int dailyLimit) {
+            if (!this.replyRateLimiter.Commit(key, DateTime.UtcNow, incomingAt,
+                    intervalSeconds, dailyLimit)) {
+                Console.WriteLine("rate limit: daily api limit reached ("
+                    + dailyLimit + ") from=" + fromName);
+                return;
+            }
             if (this.chatApi == ChatApi.chatgpt) _ = this.chatgpt(fromUUID, fromName, message, type, maySkip);
             if (this.chatApi == ChatApi.gemini) _ = this.gemini(fromUUID, fromName, message, type, maySkip);
-            this.LastChatAt = DateTime.Now;
         }
 
         internal Task ExecuteVoiceAsync(string message, bool maySkip, CancellationToken cancellationToken) {
@@ -528,6 +607,13 @@ namespace SecondBot.Client {
             this.LastChatAt = DateTime.Now;
             if (message.Contains("User not online")) {
                 Console.WriteLine("voice: reply unavailable (filtered transcript)");
+                return Task.CompletedTask;
+            }
+            // ボイス返答も日次上限に数える (間隔制限はボイス側のクールダウンに任せる)。
+            int dailyLimit = this.securitySettings.Current.DailyApiLimitValue;
+            if (!this.replyRateLimiter.TryCountDaily(DateTime.UtcNow, dailyLimit)) {
+                Console.WriteLine("rate limit: daily api limit reached ("
+                    + dailyLimit + ") channel=voice");
                 return Task.CompletedTask;
             }
             return this.chatApi == ChatApi.chatgpt

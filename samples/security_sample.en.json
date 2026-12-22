@@ -2,6 +2,10 @@
   "_comment": "Controls which requests are accepted automatically, per sender category. Copy this into the BOT folder as security.json and edit it. Fields you do not write keep their defaults. The owner can always do everything, as an emergency escape hatch (not configurable). Edits are picked up without a restart.",
   "_comment_replyOnDeny": "Whether to send a one-line IM reply when a request is denied (true = reply, false = deny silently). Default is true. The reply does not reveal the criteria, and replies to the same person are limited to once per 10 minutes.",
   "replyOnDeny": true,
+  "_comment_replyIntervalSeconds": "Minimum seconds between replies to the same person. Default is 10. If a bot keeps replying instantly, the interval doubles each round (up to 300 seconds). Bursts within the interval get a reply to the last message only. 0 disables it. The owner is exempt.",
+  "replyIntervalSeconds": 10,
+  "_comment_dailyApiLimit": "Maximum conversation-reply API calls per day. Default is 400. Resets at midnight Japan time; once reached, the BOT stops replying. 0 disables it.",
+  "dailyApiLimit": 400,
   "_comment_friends": "Requests from close friends listed in friends.json. true accepts them automatically. The default is all true (allowed).",
   "friends": {
     "_comment_friendRequest": "Automatically accept friend requests",
