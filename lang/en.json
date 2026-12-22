@@ -63,6 +63,15 @@
       "how do i use you",
       "how to use you",
       "what are your commands"
+],
+    "linkCommand": [
+      "link please",
+      "send the link",
+      "send link",
+      "give me the link",
+      "url please",
+      "share the link",
+      "link?"
     ]
   },
   "reply": {

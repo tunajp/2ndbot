@@ -31,6 +31,10 @@ namespace SecondBot.Client {
         public bool MaySkipReply;
         // ランダム発言で流した記事を覚えて重複を避ける。
         private readonly RandomSpeechPicker randomSpeech = new RandomSpeechPicker();
+        // ランダム発言の設定 (BOTフォルダ random-speech.json、無ければ既定)。
+        private readonly RandomSpeechConfigStore randomSpeechConfig;
+        // 直近に話題提供した記事 (リンク要求が来たら出す)。
+        private readonly LastRandomTopic lastRandomTopic = new LastRandomTopic();
         // 会話が途切れたら軽く話題を振る判定 (公開チャットのみ)。
         private readonly TopicNudge topicNudge = new TopicNudge();
         public DateTime LastChatAt = DateTime.Now;
@@ -73,6 +77,7 @@ namespace SecondBot.Client {
             this.voiceHttpClient = voiceHttpClient;
             this.voiceOutput = voiceOutput;
             this.voiceTyping = voiceTyping;
+            this.randomSpeechConfig = new RandomSpeechConfigStore(botData.RandomSpeechPath);
             this.memory = new ChatMemoryStore(botData.MemoryDirectory);
             this.shared = new SharedMemoryStore(botData.DirectoryPath);
             this.nameMemory = new NameMemoryStore(botData.MemoryDirectory);
@@ -860,45 +865,46 @@ namespace SecondBot.Client {
             return true;
         }
 
-        // ランダム発言: togetter／はてなブックマークのホットエントリーから
-        // まだ流していない記事を1件選んで流す (割合は従来どおり
-        // togetter 2割・はてぶ 8割)。取得に失敗したら近くのチャットでは
-        // 喋らず、ログにだけ残す。
-        public async void rondomMessage() {
+        // ランダム発言: 設定されたRSSソースからまだ流していない記事を
+        // 1件選び、リンクなしの話題提供として一言だけ流す。リンクは
+        // 相手が興味を示して要求したときにだけ出す (linkCommand)。
+        // ソースの言語は周りの話者で切り替える: 直近の周囲チャットが
+        // 英語中心なら国際ソースから英語で、日本語中心なら日本語
+        // ソースから。判別つかないときはBOTの言語設定の既定。
+        // 取得に失敗したら近くのチャットでは喋らず、ログにだけ残す。
+        public async void rondomMessage(IReadOnlyList<string>? recentLines = null,
+                DateTime lastPublicChat = default) {
             this.mclient.Self.Chat(string.Empty, 0, ChatType.StartTyping);
             this.mclient.Self.AnimationStart(Animations.TYPE, false);
             try {
-                bool togetter = new System.Random().Next(0, 50) < 10;
-                string source = togetter ? "togetter" : "hatena";
-                string url = togetter
-                    ? "https://togetter.com/rss/hot"
-                    : "https://b.hatena.ne.jp/hotentry/general.rss";
-                List<RandomSpeechItem> items;
-                using (var client = new HttpClient()) {
-                    client.Timeout = TimeSpan.FromSeconds(15);
-                    var response = await client.GetAsync(url);
-                    if (!response.IsSuccessStatusCode) {
-                        Console.WriteLine("random speech: " + source
-                            + " fetch failed: HTTP " + (int)response.StatusCode);
-                        return;
-                    }
-                    string body = await response.Content.ReadAsStringAsync();
-                    items = ParseFeedItems(body, togetter);
+                var random = new System.Random();
+                string language = RandomSpeechAudience.DetectLanguage(
+                    recentLines, lastPublicChat, DateTime.Now, this.lang.Language);
+                var config = this.randomSpeechConfig.Current;
+                var source = config.PickSource(language, random);
+                string? body = await RandomSpeechFeed.FetchAsync(source.Url);
+                if (body == null) {
+                    Console.WriteLine("random speech: language=" + language
+                        + " source=" + source.Name + " fetch failed");
+                    return;
                 }
+                var items = RandomSpeechFeed.ParseFeedItems(body);
                 RandomSpeechItem? picked = this.randomSpeech.Pick(items);
                 if (picked == null) {
-                    Console.WriteLine("random speech: " + source
+                    Console.WriteLine("random speech: language=" + language
+                        + " source=" + source.Name
                         + " has no usable items (items=" + items.Count + ")");
                     return;
                 }
-                // 実データの確認用: 件数と覚えている数、選んだ記事を残す。
-                Console.WriteLine("random speech: " + source
+                // 実データの確認用: 言語・ソース・件数・選んだ記事を残す。
+                Console.WriteLine("random speech: language=" + language
+                    + " source=" + source.Name
                     + " items=" + items.Count
                     + " remembered=" + this.randomSpeech.PostedCount
                     + " title=" + picked.Title);
-                string mes = picked.Title;
+                this.lastRandomTopic.Offer(picked, source.Name, language, DateTime.Now);
+                string mes = config.BuildMessage(language, picked, source.Name, random);
                 if (this.mclient.galMojiMode) mes = this.mclient.GetGalMoji(mes);
-                mes += " " + picked.Link;
                 this.mclient.Say(UUID.Zero, mes, 0, 0, false);
             } catch (Exception e) {
                 Console.WriteLine("random speech failed: " + e.Message);
@@ -911,30 +917,26 @@ namespace SecondBot.Client {
             }
         }
 
-        // RSSからタイトルとリンクの一覧を取り出す。togetterは
-        // channel/item、はてぶはRSS 1.0のitem要素。
-        private static List<RandomSpeechItem> ParseFeedItems(string body, bool togetter) {
-            var items = new List<RandomSpeechItem>();
-            XDocument document = XDocument.Parse(body);
-            XElement? root = document.Root;
-            if (root == null) return items;
-            if (togetter) {
-                XElement? channel = root.Element("channel");
-                if (channel == null) return items;
-                foreach (XElement item in channel.Elements("item")) {
-                    items.Add(new RandomSpeechItem(
-                        item.Element("title")?.Value ?? "",
-                        item.Element("link")?.Value ?? ""));
-                }
+        // リンク要求への返答。直近に話題提供した記事のリンクを出す。
+        // 返答の言語は要求した発言の言語に合わせる。
+        public void ReplyRandomTopicLink(UUID fromUUID, string message, int type) {
+            var random = new System.Random();
+            var config = this.randomSpeechConfig.Current;
+            string language = NotecardLanguage.Detect(message, this.displayName);
+            string mes;
+            if (this.lastRandomTopic.TryGet(DateTime.Now, TimeSpan.FromHours(2),
+                    out var item, out string sourceName, out string topicLanguage)
+                    && item != null) {
+                Console.WriteLine("random speech: link requested language=" + language
+                    + " topicLanguage=" + topicLanguage + " source=" + sourceName);
+                mes = config.BuildLinkMessage(language, item, sourceName, random);
             } else {
-                XNamespace d = "http://purl.org/rss/1.0/";
-                foreach (XElement item in root.Descendants(d + "item")) {
-                    items.Add(new RandomSpeechItem(
-                        item.Element(d + "title")?.Value ?? "",
-                        item.Element(d + "link")?.Value ?? ""));
-                }
+                Console.WriteLine("random speech: link requested language=" + language
+                    + " but no recent topic");
+                mes = config.BuildLinkNoneMessage(language, random);
             }
-            return items;
+            if (this.mclient.galMojiMode) mes = this.mclient.GetGalMoji(mes);
+            this.mclient.Say(fromUUID, mes, 0, type, false);
         }
 
     }
