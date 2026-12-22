@@ -169,6 +169,10 @@ namespace SecondBot.Client {
             // コマンド判定キーワードは言語ファイル (lang/*.json の commands)。
             // 日本語分と選択言語分がマージされるので両方効く。
             commandDic.Add("helpCommand", this.lang.Keywords("helpCommand"));
+            // 説明書の言語明示要求は通常の manual より先に判定する
+            // ("manual in english" が manualCommand に吸われないように)。
+            commandDic.Add("manualJaCommand", this.lang.Keywords("manualJaCommand"));
+            commandDic.Add("manualEnCommand", this.lang.Keywords("manualEnCommand"));
             commandDic.Add("manualCommand", this.lang.Keywords("manualCommand"));
             commandDic.Add("galmojiConvCommand", this.lang.Keywords("galmojiConvCommand"));
             commandDic.Add("galmojiCommand", this.lang.Keywords("galmojiCommand"));
@@ -265,7 +269,7 @@ namespace SecondBot.Client {
             this.teleportcommand = new TeleportCommand(this.mclient);
             this.movecommand = new MoveCommand(this.mclient);
             this.animationcommand = new AnimationCommand(this.mclient);
-            this.createnotecardcommand = new CreateNotecardCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : this.firstname);
+            this.createnotecardcommand = new CreateNotecardCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : this.firstname, this.lang);
             this.inventorylistcommand = new InventoryListCommand(this.mclient);
 
         }
@@ -605,6 +609,12 @@ namespace SecondBot.Client {
         }
         void manualCommand(UUID fromUUID, string fromName, string message ,int type) {
             createnotecardcommand.Execute(fromUUID, fromName, message, type);
+        }
+        void manualJaCommand(UUID fromUUID, string fromName, string message ,int type) {
+            createnotecardcommand.Execute(fromUUID, fromName, message, type, "ja");
+        }
+        void manualEnCommand(UUID fromUUID, string fromName, string message ,int type) {
+            createnotecardcommand.Execute(fromUUID, fromName, message, type, "en");
         }
         void galmojiConvCommand(UUID fromUUID, string fromName, string message ,int type) {
             var arr1 = message.Split(' ');

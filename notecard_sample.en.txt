@@ -56,3 +56,5 @@ conversation contents are never shared with others.
 
 ■ Contact
 GitHub: https://github.com/tunajp/2ndbot
+
+日本語版の説明書がほしいときは「{name} 日本語の説明書」と言ってください。

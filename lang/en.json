@@ -21,6 +21,16 @@
     "helpCommand": [
       "help"
     ],
+    "manualJaCommand": [
+      "manual in japanese",
+      "japanese manual",
+      "日本語の説明書"
+    ],
+    "manualEnCommand": [
+      "manual in english",
+      "english manual",
+      "英語の説明書"
+    ],
     "inventoryCommand": [
       "show inventory"
     ],

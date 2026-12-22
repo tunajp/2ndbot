@@ -123,3 +123,5 @@ GitHub:https://github.com/tunajp/2ndbot
 
 {name}巡回止めて / {name}巡回再開 (オーナーのみ)
     お気に入りの場所への定期巡回を一時停止・再開します。
+
+For the English version of this manual, say "{name} manual in english".

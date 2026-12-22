@@ -97,7 +97,26 @@
     ],
     "manualCommand": [
       "マニュアル",
+      "説明書",
       "manual"
+    ],
+    "manualJaCommand": [
+      "日本語の説明書",
+      "説明書 日本語",
+      "説明書日本語",
+      "日本語のマニュアル",
+      "マニュアル 日本語",
+      "manual in japanese",
+      "japanese manual"
+    ],
+    "manualEnCommand": [
+      "英語の説明書",
+      "説明書 英語",
+      "説明書英語",
+      "英語のマニュアル",
+      "マニュアル 英語",
+      "manual in english",
+      "english manual"
     ],
     "patrolPauseCommand": [
       "巡回止めて",

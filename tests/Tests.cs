@@ -31,6 +31,9 @@ public class UnitTests {
     public void Lang() => LangTests.Run();
 
     [Fact]
+    public void NotecardLanguage() => NotecardLanguageTests.Run();
+
+    [Fact]
     public void NameMemory() => NameMemoryTests.Run();
 
     [Fact]

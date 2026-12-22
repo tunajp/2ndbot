@@ -215,6 +215,17 @@ it does not fit single-file publishing). Switch with
   English mode (and vice versa)
 - Logs stay in Japanese; they are for the operator
 
+The manual notecard is handed out in the requester's language: if the
+request contains hiragana, katakana or kanji, the Japanese version is
+given, otherwise the English version. The Japanese version is the BOT
+folder's `notecard.txt` (or the bundled `notecard_sample.txt`), the
+English version is the BOT folder's `notecard.en.txt` (or the bundled
+`notecard_sample.en.txt`); if neither file exists for the wanted
+language, the other language is given instead. A language can also be
+requested explicitly with "{nickname} manual in japanese" /
+"（nickname）日本語の説明書" or "{nickname} manual in english" /
+"（nickname）英語の説明書" (each version says so at the end).
+
 ### friends.json (close friends)
 
 Copy `friends_sample.json` into the BOT folder as `friends.json` and edit.

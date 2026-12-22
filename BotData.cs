@@ -18,6 +18,7 @@ namespace SecondBot.Client {
         public string PromptPath => Path.Combine(this.DirectoryPath, "prompt.txt");
         public string ExamplesPath => Path.Combine(this.DirectoryPath, "examples.txt");
         public string NotecardPath => Path.Combine(this.DirectoryPath, "notecard.txt");
+        public string NotecardEnPath => Path.Combine(this.DirectoryPath, "notecard.en.txt");
 
         public BotData(string firstname, string lastname, string? dataDir) {
             this.BotName = firstname + "_" + lastname;
