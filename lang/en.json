@@ -91,7 +91,11 @@
     "name_reading_set": "Got it, your name is read as \"{0}\". I'll remember that.",
     "version": "{0} is running 2ndbot version {1}. Data version is {2}.",
     "memory_cleared": "Okay, I've erased my memory of our conversations. Let's get to know each other again.",
-    "no_api_key": "Sorry, I'm not set up to chat right now. Could you let my operator know?"
+    "no_api_key": "Sorry, I'm not set up to chat right now. Could you let my operator know?",
+    "deny_teleport": "Sorry, I can't come right now.",
+    "deny_friend": "Sorry, I'm not accepting friend requests right now.",
+    "deny_inventory": "Sorry, I can't accept that right now.",
+    "deny_group": "Sorry, I can't join right now."
   },
   "setup": {
     "backup": "Moved the existing settings to {0}.",

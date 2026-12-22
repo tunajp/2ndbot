@@ -36,8 +36,8 @@ namespace SecondBot.Client {
         }
 
         // 渡すファイルの優先順位:
-        //   日本語: BOTフォルダ notecard.txt → 同梱 notecard_sample.txt
-        //   英語:   BOTフォルダ notecard.en.txt → 同梱 notecard_sample.en.txt
+        //   日本語: BOTフォルダ notecard.txt → 同梱 samples/notecard_sample.txt
+        //   英語:   BOTフォルダ notecard.en.txt → 同梱 samples/notecard_sample.en.txt
         // 希望言語のファイルがどちらにも無ければ、もう一方の言語で代替する。
         // 戻り値は (パス, 実際に渡す言語, BOTフォルダのものか)。無ければパス null。
         internal static (string? Path, string Language, bool FromBotFolder) ResolvePath(

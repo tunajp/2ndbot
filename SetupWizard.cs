@@ -15,14 +15,15 @@ namespace SecondBot.Client {
         internal static Dictionary<string, string> SampleFiles(string language) {
             string suffix = language == "en" ? ".en" : "";
             return new Dictionary<string, string> {
-                { "friends_sample.json", "friends.json" },
-                { "patrol_sample.json", "patrol.json" },
-                { "dances_sample.json", "dances.json" },
-                { $"prompt_sample{suffix}.txt", "prompt.txt" },
-                { $"examples_sample{suffix}.txt", "examples.txt" },
-                { "gestures_sample.json", "gestures.json" },
-                { "random-speech_sample.json", "random-speech.json" },
-                { $"notecard_sample{suffix}.txt", "notecard.txt" },
+                { $"samples/friends_sample{suffix}.json", "friends.json" },
+                { $"samples/patrol_sample{suffix}.json", "patrol.json" },
+                { $"samples/dances_sample{suffix}.json", "dances.json" },
+                { $"samples/prompt_sample{suffix}.txt", "prompt.txt" },
+                { $"samples/examples_sample{suffix}.txt", "examples.txt" },
+                { $"samples/gestures_sample{suffix}.json", "gestures.json" },
+                { $"samples/random-speech_sample{suffix}.json", "random-speech.json" },
+                { $"samples/security_sample{suffix}.json", "security.json" },
+                { $"samples/notecard_sample{suffix}.txt", "notecard.txt" },
             };
         }
 
@@ -91,7 +92,10 @@ namespace SecondBot.Client {
             Directory.CreateDirectory(botDir);
             foreach (var pair in SampleFiles(language)) {
                 string dest = Path.Combine(botDir, pair.Value);
-                if (File.Exists(pair.Key) && !File.Exists(dest)) File.Copy(pair.Key, dest);
+                // 言語版サンプルが無い場合は日本語版 (サフィックスなし) にフォールバックする。
+                string src = pair.Key;
+                if (!File.Exists(src)) src = src.Replace(".en.", ".");
+                if (File.Exists(src) && !File.Exists(dest)) File.Copy(src, dest);
             }
             Console.WriteLine(T("done"));
             Console.WriteLine(lang.Format("setup.bot_dir", botDir));

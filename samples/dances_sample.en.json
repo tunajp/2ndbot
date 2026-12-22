@@ -1,4 +1,5 @@
 {
+  "_comment": "Dance list. Copy this into the BOT folder as dances.json and edit it. Keys are song names; values are [inventory item name, command sent in chat, play time in milliseconds]. Items are looked up in the #LittlePierceDanceSet folder. The sample is for that dance set, so rewrite it to match your own inventory. Keys starting with _comment are explanations and are not loaded as dances. Edits are picked up without a restart.",
   "SPiCa": [
     "LPB1 SPiCa (bento) v5.3",
     "spica",

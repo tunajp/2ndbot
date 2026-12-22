@@ -127,7 +127,7 @@ namespace SecondBot.Client {
         private string CommandGuideInstruction() {
             try {
                 string path = this.botData.NotecardPath;
-                if (!File.Exists(path)) path = "notecard_sample.txt";
+                if (!File.Exists(path)) path = Path.Combine("samples", "notecard_sample.txt");
                 if (File.Exists(path)) {
                     DateTime mtime = File.GetLastWriteTimeUtc(path);
                     if (mtime != this.commandGuideMtime) {

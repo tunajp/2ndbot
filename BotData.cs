@@ -15,6 +15,7 @@ namespace SecondBot.Client {
         public string PatrolPath => Path.Combine(this.DirectoryPath, "patrol.json");
         public string GesturesPath => Path.Combine(this.DirectoryPath, "gestures.json");
         public string RandomSpeechPath => Path.Combine(this.DirectoryPath, "random-speech.json");
+        public string SecurityPath => Path.Combine(this.DirectoryPath, "security.json");
         public string DancesPath => Path.Combine(this.DirectoryPath, "dances.json");
         public string PromptPath => Path.Combine(this.DirectoryPath, "prompt.txt");
         public string ExamplesPath => Path.Combine(this.DirectoryPath, "examples.txt");
@@ -101,7 +102,7 @@ namespace SecondBot.Client {
             copied += CopyDirectory(Path.Combine(baseDir, "log"), this.LogDirectory);
             // 旧来の挙動を変えないよう、プロンプトとダンスは旧文面で生成する
             if (!File.Exists(this.DancesPath)) {
-                string sample = Path.Combine(baseDir, "dances_sample.json");
+                string sample = Path.Combine(baseDir, "samples", "dances_sample.json");
                 if (File.Exists(sample)) File.Copy(sample, this.DancesPath);
             }
             File.WriteAllText(Path.Combine(this.DirectoryPath, ".migrated-legacy"), DateTime.UtcNow.ToString("o") + " copied=" + copied);
@@ -176,14 +177,32 @@ namespace SecondBot.Client {
 
         private DateTime dancesMtime = DateTime.MinValue;
         private Dictionary<string, List<string>> dances = new Dictionary<string, List<string>>();
+
+        // dances.json は曲名がキーになる形式なので、説明用の
+        // _comment で始まるキーはダンスとして読み込まない
+        // (値が文字列でも全体の読み込みを失敗させない)。
+        internal static Dictionary<string, List<string>> ParseDances(string json) {
+            var result = new Dictionary<string, List<string>>();
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return result;
+            foreach (var prop in doc.RootElement.EnumerateObject()) {
+                if (prop.Name.StartsWith("_comment")) continue;
+                if (prop.Value.ValueKind != JsonValueKind.Array) continue;
+                var values = new List<string>();
+                foreach (var item in prop.Value.EnumerateArray())
+                    values.Add(item.ValueKind == JsonValueKind.String
+                        ? item.GetString() ?? "" : item.ToString());
+                result[prop.Name] = values;
+            }
+            return result;
+        }
+
         public Dictionary<string, List<string>> LoadDances() {
             try {
                 if (File.Exists(this.DancesPath)) {
                     DateTime mtime = File.GetLastWriteTimeUtc(this.DancesPath);
                     if (mtime != this.dancesMtime) {
-                        var loaded = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(
-                            File.ReadAllText(this.DancesPath));
-                        if (loaded != null) this.dances = loaded;
+                        this.dances = ParseDances(File.ReadAllText(this.DancesPath));
                         this.dancesMtime = mtime;
                     }
                 }

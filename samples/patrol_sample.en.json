@@ -1,0 +1,93 @@
+{
+  "_comment": "Scheduled patrol settings. Copy this into the BOT folder as patrol.json and edit it. Times are judged in Japan time (JST). Edits are picked up without a restart (broken JSON keeps the previous settings).",
+  "_comment_Enabled": "Whether to use patrol (true = use, false = do not use). The sample is false for safety",
+  "Enabled": false,
+  "_comment_DefaultPlace": "Name of the place to stay when no time range matches. Leave empty to disable patrol",
+  "DefaultPlace": "Usual place",
+  "_comment_JitterMinutes": "Random jitter for departure times (minutes). Departures are shifted randomly within this range. 0 means no jitter",
+  "JitterMinutes": 5,
+  "_comment_Places": "List of patrol destinations. Each field is explained on the first place",
+  "Places": [
+    {
+      "_comment_Name": "Place name (required). Used for DefaultPlace and logs; keep names unique",
+      "Name": "Usual place",
+      "_comment_Sim": "Region (sim) name (required)",
+      "_comment_XYZ": "Coordinates within the region: X/Y are 0-256, Z is height in meters",
+      "Sim": "Susukino",
+      "X": 128,
+      "Y": 128,
+      "Z": 30,
+      "_comment_FromTo": "Time range to stay at this place (Japan time, HH:mm). Write both From and To, or leave both empty. Empty means no time range (good for the default place). Ranges crossing midnight, like 22:00-00:00, also work",
+      "From": "",
+      "To": "",
+      "_comment_Description": "Description of the place (optional). Used as conversation context",
+      "Description": "The usual resting place",
+      "_comment_Kind": "Place type (optional). Only sandbox enables object creation (build) and stops random speech. home/dance and the like are just labels; empty is fine",
+      "Kind": "home",
+      "_comment_Actions": "Things the BOT can do at this place. Autonomous behavior picks by mood: idle = do nothing / loiter = wander / sit_chair = sit on a chair / sit_pad = sit on a dance pad / stand = stand / build = make objects in a sandbox",
+      "Actions": [
+        "idle",
+        "loiter",
+        "sit_chair"
+      ]
+    },
+    {
+      "Actions": [
+        "sit_pad",
+        "stand",
+        "loiter",
+        "idle"
+      ],
+      "Description": "Dance floor",
+      "From": "22:00",
+      "Kind": "dance",
+      "Name": "Dance floor",
+      "Sim": "SimName",
+      "To": "00:00",
+      "X": 128,
+      "Y": 128,
+      "Z": 30
+    },
+    {
+      "Actions": [
+        "loiter",
+        "idle"
+      ],
+      "Description": "A favorite place",
+      "From": "10:00",
+      "Kind": "",
+      "Name": "Favorite B",
+      "Sim": "SimName",
+      "To": "18:00",
+      "X": 128,
+      "Y": 128,
+      "Z": 30
+    },
+    {
+      "Name": "Sandbox",
+      "Sim": "Sandbox",
+      "X": 128,
+      "Y": 128,
+      "Z": 30,
+      "From": "11:00",
+      "To": "15:00",
+      "_comment_Days": "Days of the week to go to this place (Mon/Tue/Wed/Thu/Fri/Sat/Sun). Omit for every day",
+      "Days": [
+        "Mon",
+        "Tue",
+        "Wed",
+        "Thu",
+        "Fri"
+      ],
+      "Description": "A sandbox for building. Checks permissions before making small objects",
+      "Kind": "sandbox",
+      "Actions": [
+        "build",
+        "loiter",
+        "idle"
+      ],
+      "_comment_AllowRandomChat": "Whether random speech is allowed at this place (true = allowed, false = not allowed). When Kind is sandbox, random speech stops regardless of this value",
+      "AllowRandomChat": false
+    }
+  ]
+}

@@ -93,6 +93,65 @@ namespace SecondBot.Client {
 
         bool IsOwner(string fromName) => IsOwnerName(fromName, this.owner);
 
+        private readonly SecurityDenyReplyLimiter denyReplyLimiter = new();
+
+        // 自動受諾の可否判定 (security.json)。拒否時は判定基準を
+        // 明かさない一言だけIMで返す (無言拒否は不親切なため)。
+        // 同じ相手への返信は10分に1回まで (連投対策)。
+        bool CheckSecurity(SecurityAction action, UUID fromUUID, string fromName,
+                string? message = null) {
+            var tier = IsOwner(fromName) ? SecurityTier.Owner
+                : this.sharedFriends.IsFriend(fromUUID) ? SecurityTier.Friend
+                : SecurityTier.Other;
+            bool allowed = this.security.Current.IsAllowed(tier, action);
+            Console.WriteLine("security: action=" + action + " tier=" + tier
+                + " allowed=" + allowed + " from=" + fromName);
+            if (!allowed) this.ReplySecurityDeny(action, fromUUID, fromName, message);
+            return allowed;
+        }
+
+        void ReplySecurityDeny(SecurityAction action, UUID fromUUID,
+                string fromName, string? message) {
+            if (!this.security.Current.ReplyOnDenyEnabled) return;
+            if (!this.denyReplyLimiter.TryAcquire(fromUUID.ToString(), DateTime.UtcNow)) {
+                Console.WriteLine("security: deny reply suppressed (rate limit)"
+                    + " action=" + action + " from=" + fromName);
+                return;
+            }
+            string key = action switch {
+                SecurityAction.TeleportRequest => "reply.deny_teleport",
+                SecurityAction.FriendRequest => "reply.deny_friend",
+                SecurityAction.InventoryOffer => "reply.deny_inventory",
+                SecurityAction.GroupInvitation => "reply.deny_group",
+                _ => "reply.deny_inventory",
+            };
+            // 要求に添えられた文面で相手の言語が分かればその言語、
+            // 分からなければBOTの言語で返す。
+            string language = DetectMessageLanguage(message) ?? this.lang.Language;
+            try {
+                this.mclient.Say(fromUUID, this.lang.GetFor(language, key), 0, 1);
+                Console.WriteLine("security: deny reply sent action=" + action
+                    + " lang=" + language + " from=" + fromName);
+            } catch (Exception ex) {
+                Console.WriteLine("security: deny reply failed: " + ex.Message);
+            }
+        }
+
+        // 文面から言語を推定する。日本語文字があれば ja、英字があれば en、
+        // 空・記号のみ等で判別できなければ null。
+        internal static string? DetectMessageLanguage(string? message) {
+            if (string.IsNullOrEmpty(message)) return null;
+            bool hasLatin = false;
+            foreach (char c in message) {
+                if ((c >= '぀' && c <= 'ゟ') || (c >= '゠' && c <= 'ヿ')
+                        || (c >= '一' && c <= '鿿') || (c >= 'ｦ' && c <= 'ﾝ')) {
+                    return "ja";
+                }
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) hasLatin = true;
+            }
+            return hasLatin ? "en" : null;
+        }
+
         MeCabIpaDicTagger tagger;
 
         private Dictionary<string, List<string>> commandDic = new Dictionary<string, List<string>>();
@@ -120,6 +179,8 @@ namespace SecondBot.Client {
         private InventoryListCommand inventorylistcommand;
 
         private Gestures gestures;
+        private SecuritySettingsStore security;
+        private SharedMemoryStore sharedFriends;
         private readonly PraiseReaction praiseReaction = new PraiseReaction();
 
         public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null, string? language = null) {
@@ -131,6 +192,8 @@ namespace SecondBot.Client {
             this.botData = new BotData(firstname, lastname, data_dir);
             this.lang = Lang.Load(language, this.botData.DirectoryPath);
             this.patrol = new Patrol(this.botData.PatrolPath);
+            this.security = new SecuritySettingsStore(this.botData.SecurityPath);
+            this.sharedFriends = new SharedMemoryStore(this.botData.DirectoryPath);
             this.gestures = new Gestures(this.botData.GesturesPath);
             this.memoryWatch = new MemoryWatch(
                 System.IO.Path.Combine(this.botData.LogDirectory, "memory.json"),
@@ -566,6 +629,12 @@ namespace SecondBot.Client {
 
             switch (e.IM.Dialog) {
                 case InstantMessageDialog.RequestTeleport:
+                    if (!CheckSecurity(SecurityAction.TeleportRequest,
+                            e.IM.FromAgentID, e.IM.FromAgentName, message)) {
+                        this.mclient.Self.TeleportLureRespond(
+                            e.IM.FromAgentID, e.IM.IMSessionID, false);
+                        break;
+                    }
                     this.patrol.SuspendForManualMove();
                     this.loiter = false;
                     this.stopDance();
@@ -1832,6 +1901,11 @@ namespace SecondBot.Client {
         }
 
         void Inventory_InventoryObjectOfferd(object? sender, InventoryObjectOfferedEventArgs e) {
+            if (!CheckSecurity(SecurityAction.InventoryOffer,
+                    e.Offer.FromAgentID, e.Offer.FromAgentName, e.Offer.Message)) {
+                e.Accept = false;
+                return;
+            }
             Console.WriteLine("Accepting InventoryOffer" + e.Offer.FromAgentName + " " + e.Offer.Message);
             e.Accept = true;
             _ = this.mclient.Self.PlayGestureAsync(new UUID("68ca4eb0-4b4d-4dce-39fb-df6f5e08fee9"));
@@ -1842,15 +1916,17 @@ namespace SecondBot.Client {
             this.inventorylistcommand.UpdateFolder(e.FolderID);
         }
         void Frind_FrienshipOfferd(object? sender, FriendshipOfferedEventArgs e) {
+            if (!CheckSecurity(SecurityAction.FriendRequest, e.AgentID, e.AgentName)) {
+                this.mclient.Friends.DeclineFriendship(e.AgentID, e.SessionID);
+                return;
+            }
             Console.WriteLine("Accepting Friendship:" + e.AgentName);
             this.mclient.Friends.AcceptFriendship(e.AgentID, e.SessionID);
         }
 
         void Group_GroupInvitation(object?sender, GroupInvitationEventArgs e) {
             Console.WriteLine("GroupInvitation:" + e.FromName + "," + e.Message);
-            // TODO:グループ招待をどうするかOwnerにIMを送信して返事で決めさせる
-            //e.Accept = true;
-            e.Accept = false;
+            e.Accept = CheckSecurity(SecurityAction.GroupInvitation, e.AgentID, e.FromName, e.Message);
         }
 
         public Vector3 getCurrentGlobalPosition() {

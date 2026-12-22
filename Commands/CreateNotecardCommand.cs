@@ -33,7 +33,9 @@ namespace SecondBot.Client {
                 ?? NotecardLanguage.Detect(message, this.displayName);
             var (notecardPath, delivered, fromBotFolder) = NotecardLanguage.ResolvePath(
                 language, this.botData.DirectoryPath,
-                new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() });
+                new[] { Path.Combine(AppContext.BaseDirectory, "samples"),
+                    Path.Combine(Directory.GetCurrentDirectory(), "samples"),
+                    AppContext.BaseDirectory, Directory.GetCurrentDirectory() });
             // 診断ログ: 相手の名前・UUIDは出さない。
             Console.WriteLine("notecard: language=" + delivered
                 + " source=" + (requested != null ? "requested" : "detected")

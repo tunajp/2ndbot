@@ -1,0 +1,27 @@
+{
+  "_comment": "Controls which requests are accepted automatically, per sender category. Copy this into the BOT folder as security.json and edit it. Fields you do not write keep their defaults. The owner can always do everything, as an emergency escape hatch (not configurable). Edits are picked up without a restart.",
+  "_comment_replyOnDeny": "Whether to send a one-line IM reply when a request is denied (true = reply, false = deny silently). Default is true. The reply does not reveal the criteria, and replies to the same person are limited to once per 10 minutes.",
+  "replyOnDeny": true,
+  "_comment_friends": "Requests from close friends listed in friends.json. true accepts them automatically. The default is all true (allowed).",
+  "friends": {
+    "_comment_friendRequest": "Automatically accept friend requests",
+    "friendRequest": true,
+    "_comment_groupInvitation": "Automatically accept group invitations",
+    "groupInvitation": true,
+    "_comment_inventoryOffer": "Automatically accept inventory offers such as objects and notecards",
+    "inventoryOffer": true,
+    "_comment_teleportRequest": "Automatically accept teleport requests (lures)",
+    "teleportRequest": true
+  },
+  "_comment_others": "Requests from anyone else. true accepts them automatically. The default is all false (denied). Setting everything to true for strangers opens the door to kidnapping (teleports) and dangerous objects.",
+  "others": {
+    "_comment_friendRequest": "Automatically accept friend requests",
+    "friendRequest": false,
+    "_comment_groupInvitation": "Automatically accept group invitations",
+    "groupInvitation": false,
+    "_comment_inventoryOffer": "Automatically accept inventory offers such as objects and notecards",
+    "inventoryOffer": false,
+    "_comment_teleportRequest": "Automatically accept teleport requests (lures)",
+    "teleportRequest": false
+  }
+}

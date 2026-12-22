@@ -43,7 +43,7 @@ xattr -dr com.apple.quarantine ./2ndbot
 ```bash
 git clone https://github.com/tunajp/2ndbot.git
 cd 2ndbot
-cp settings_sample.xml .settings.xml
+cp samples/settings_sample.xml .settings.xml
 # .settings.xml を編集してアカウントとAPIキーを設定する（下記）
 dotnet run
 ```
@@ -60,7 +60,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true -o publish
 ## まず動かす（最小構成）
 
 1. Second Life のBOT用アカウントを用意します（普段のアカウントとは別がおすすめです）。作り方・容姿・Scripted Agent登録・禁止行為は下の「BOT用サブアカウントの準備」を読んでください。
-2. `./2ndbot --setup` を実行し、質問に答えます（`.settings.xml` が自動で作られます）。手で書く場合は `settings_sample.xml` をコピーして編集します。
+2. `./2ndbot --setup` を実行し、質問に答えます（`.settings.xml` が自動で作られます）。手で書く場合は `samples/settings_sample.xml` をコピーして編集します。
 3. 会話には Gemini API キーがあると簡単です（Google AI Studio で無料発行）。`.settings.xml` の `<gemini_apikey>` に入れます。無くても起動はしますが、雑談の返事はできません。
 4. `./2ndbot`（Windowsは `2ndbot.exe`、ソースからなら `dotnet run`）で起動し、コンソールに `Login success` と出れば成功です。SL内でBOTに話しかけてみてください。
 5. 巡回・友達リスト・ダンス等は任意です。--setup がBOTフォルダ（`bots/<firstname>_<lastname>/`）を作ってサンプル一式を置くので、使いたいものだけ中を編集してください。
@@ -119,7 +119,7 @@ Second Life では、主にソフトウェアで操作されるアカウント�
 
 ### .settings.xml（必須）
 
-`settings_sample.xml` をコピーして編集します。主な項目:
+`samples/settings_sample.xml` をコピーして編集します。主な項目:
 
 | 項目 | 説明 |
 | --- | --- |
@@ -149,7 +149,7 @@ Second Life では、主にソフトウェアで操作されるアカウント�
 - コマンドキーワード（`commands` の配列）は日本語分と選択言語分が合わさるので、英語設定でも日本語コマンドが効きます（逆も同様です）
 - ログは運用者向けなので日本語のままです
 
-説明書ノートカードは相手の言語で振り分けます。要求した発言にひらがな・カタカナ・漢字があれば日本語版、それ以外は英語版を渡します。日本語版はBOTフォルダの `notecard.txt`（無ければ同梱 `notecard_sample.txt`）、英語版はBOTフォルダの `notecard.en.txt`（無ければ同梱 `notecard_sample.en.txt`）で、希望言語のファイルがどちらにも無い場合はもう一方の言語で代替します。「（nickname）日本語の説明書」/ "manual in japanese"、「（nickname）英語の説明書」/ "manual in english" で言語を明示して要求もできます（各版の末尾にも案内を書いてあります）。
+説明書ノートカードは相手の言語で振り分けます。要求した発言にひらがな・カタカナ・漢字があれば日本語版、それ以外は英語版を渡します。日本語版はBOTフォルダの `notecard.txt`（無ければ同梱 `samples/notecard_sample.txt`）、英語版はBOTフォルダの `notecard.en.txt`（無ければ同梱 `samples/notecard_sample.en.txt`）で、希望言語のファイルがどちらにも無い場合はもう一方の言語で代替します。「（nickname）日本語の説明書」/ "manual in japanese"、「（nickname）英語の説明書」/ "manual in english" で言語を明示して要求もできます（各版の末尾にも案内を書いてあります）。
 
 公開チャットで2往復以上話した相手との会話が5分以上途切れ、相手がまだ10m以内にいて周りも静かなときは、1回だけ軽い話題を振ります（定型の話題プールから選び、会話内容や記憶は引用しません）。IMやボイスでは振らず、混雑時・サンドボックス滞在中・ランダム発言OFFのときも振りません。相手の最後の発言が別れ際の挨拶だった場合も引き止めません。
 
@@ -170,7 +170,7 @@ Second Life では、主にソフトウェアで操作されるアカウント�
 
 ### friends.json（仲いい人リスト）
 
-ルートにある `friends_sample.json` を、BOTフォルダ（`bots/<firstname>_<lastname>/`）へ `friends.json` としてコピーして編集します。ファイルが無い場合は空リストです（伝言等は使えません）。編集は再起動なしで反映されます（壊れた JSON では前の設定を保持します）。
+`samples/friends_sample.json` を、BOTフォルダ（`bots/<firstname>_<lastname>/`）へ `friends.json` としてコピーして編集します。ファイルが無い場合は空リストです（伝言等は使えません）。編集は再起動なしで反映されます（壊れた JSON では前の設定を保持します）。
 
 仲いい人だけが伝言・共有メモ・ブラックリストを使えます。リスト外の人には共有情報が一切渡りません。仲いい人には「さん」付けせず呼び捨てで話します。
 
@@ -195,7 +195,7 @@ UUIDの調べ方（ビューアーやバージョンで表示場所が違いま�
 
 ### patrol.json（定期巡回と自律行動）
 
-ルートにある `patrol_sample.json` を、BOTフォルダへ `patrol.json` としてコピーして編集します。編集は再起動なしで反映されます。時刻は日本時間（JST）で判定します。
+`samples/patrol_sample.json` を、BOTフォルダへ `patrol.json` としてコピーして編集します。編集は再起動なしで反映されます。時刻は日本時間（JST）で判定します。
 
 ```json
 {
@@ -230,11 +230,26 @@ UUIDの調べ方（ビューアーやバージョンで表示場所が違いま�
 - 会話中・ダンス中・追従中は行動を切り替えません。手動テレポートの後は 30 分間巡回を止めます
 - 巡回先はチャットからは追加・変更できません（運用者がファイルを編集する形のみ）。「（nickname）巡回止めて」「（nickname）巡回再開」はオーナーのみ
 
+### security.json（自動受諾の可否）
+
+フレンド要求・テレポート要求・インベントリ受信（オブジェクト/ノートカード等）・グループ招待を自動で受けるかどうかを、相手区分ごとに設定します。BOTフォルダの `security.json`（`samples/security_sample.json` 参照）で変えられます。編集は再起動なしで反映され、ファイルが無い・書かれていない項目は既定値です。壊れた JSON では前の設定を保持します。
+
+| 相手区分 | フレンド要求 | テレポート要求 | インベントリ受信 | グループ招待 |
+| --- | --- | --- | --- | --- |
+| オーナー | 可 | 可 | 可 | 可 |
+| 仲いい人（friends.json） | 可 | 可 | 可 | 可 |
+| それ以外 | 不可 | 不可 | 不可 | 不可 |
+
+- オーナーは緊急回避のため常に全部可能です（設定でOFFにできません）。オーナー判定は `.settings.xml` の `<owner>` のアカウント名との照合です（表示名ではありません）
+- 仲いい人は `friends.json` のUUIDで判定します
+- 変えたい項目だけ `friends` / `others` の下に `friendRequest` / `teleportRequest` / `inventoryOffer` / `groupInvitation` を true/false で書いてください。例えば知らない人からのフレンド要求も受けたい場合は `others.friendRequest` を true にします
+- 拒否したときはログ（`security: action=... tier=... allowed=false`）に残し、相手には判定基準を明かさない一言だけIMで返します（例: テレポート要求なら「ごめん、今は行けないんだ。」。要求の文面で相手の言語が分かればその言語、無理ならBOTの言語）。同じ相手への返信は10分に1回までで、抑制したこともログに残ります。返信自体を止めたい場合は `replyOnDeny` を false にしてください（既定 true）
+
 ### random-speech.json（ランダム発言の話題提供）と gestures.json（ジェスチャー）
 
 周りが静かなとき、RSS の記事から話題を1つ提供します。public chat にリンクは流さず、タイトルに一言添えるだけです。興味を持った人が「（nickname）リンクちょうだい」（英語では "link please"）と言ったら、そのときだけリンクを出します（直近2時間以内に提供した話題が対象）。同じ記事は繰り返さず、会話が続いている間は割り込みません。「（nickname）ランダム発言 OFF」で止められます。
 
-取得元と発言テンプレートは、BOTフォルダの `random-speech.json`（`random-speech_sample.json` 参照）で変えられます。編集は再起動なしで反映され、ファイルが無ければ既定を使います。
+取得元と発言テンプレートは、BOTフォルダの `random-speech.json`（`samples/random-speech_sample.json` 参照）で変えられます。編集は再起動なしで反映され、ファイルが無ければ既定を使います。
 
 - `sources`: 言語別の RSS ソース一覧（`name` / `url` / `weight`）。配列で書くと両言語共通になります
 - `templates`: 話題提供の文面。`{title}` `{link}` `{source}` が差し替わります（既定には `{link}` を入れていません）
@@ -243,11 +258,11 @@ UUIDの調べ方（ビューアーやバージョンで表示場所が違いま�
 - ソースの言語は周りの話者で切り替わります。直近の周囲チャットが英語中心なら国際ソースから英語で、日本語中心なら日本語ソースから提供します。誰もいない・判別つかないときは `<language>` の既定です
 - 書かれた URL へ BOT がアクセスするので、信頼できない設定ファイルは読み込まないでください。http/https 以外とプライベートIP宛ては拒否します
 
-ジェスチャーは BOTフォルダの `gestures.json`（`gestures_sample.json` 参照）で設定します。`Reactions` はキーワードに反応して再生するジェスチャー（`Keyword` と `Gesture` の UUID）、`Random` はランダム発言の代わりにたまに出すジェスチャーの UUID 一覧です。サンプルのゼロUUIDのままでは何も再生されないので、自分のジェスチャーのUUIDに差し替えてください（インベントリでジェスチャーを右クリックすると、ビューアーによってはUUIDをコピーできます）。使うジェスチャーは事前にビューワーでアクティブ化しておいてください。編集は再起動なしで反映されます。
+ジェスチャーは BOTフォルダの `gestures.json`（`samples/gestures_sample.json` 参照）で設定します。`Reactions` はキーワードに反応して再生するジェスチャー（`Keyword` と `Gesture` の UUID）、`Random` はランダム発言の代わりにたまに出すジェスチャーの UUID 一覧です。サンプルのゼロUUIDのままでは何も再生されないので、自分のジェスチャーのUUIDに差し替えてください（インベントリでジェスチャーを右クリックすると、ビューアーによってはUUIDをコピーできます）。使うジェスチャーは事前にビューワーでアクティブ化しておいてください。編集は再起動なしで反映されます。
 
 ### dances.json（一人ダンスの一覧）
 
-BOTフォルダの `dances.json`（`dances_sample.json` 参照）は、一人ダンスの候補一覧です。キーが曲名（ダンス開始時に「聞いてください、○○」と発言します）、値が3要素の配列です。
+BOTフォルダの `dances.json`（`samples/dances_sample.json` 参照）は、一人ダンスの候補一覧です。キーが曲名（ダンス開始時に「聞いてください、○○」と発言します）、値が3要素の配列です。
 
 ```json
 {
@@ -323,21 +338,21 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 ## 複数BOT運用とデータフォルダ
 
 `.settings.xml` に `<bot>` を複数書くと、複数BOTを同時に運用できます
-(`settings_sample.xml` 参照)。起動中に `.settings.xml` を書き換えると、
+(`samples/settings_sample.xml` 参照)。起動中に `.settings.xml` を書き換えると、
 再起動なしで反映されます。`<bot>` を追加するとそのBOTだけログインし、
 削除するとそのBOTだけログアウトして止まり（データフォルダは残ります）、
 内容を変えるとそのBOTだけ再起動します。編集途中の壊れた内容や
 必須項目の欠けた内容では、現状を維持してログに残します。BOTごとのデータは既定で
 `bots/<firstname>_<lastname>/` に分離され、`<data_dir>` で変更できます。
 フォルダ内には `friends.json` (仲いい人)、`patrol.json` (巡回)、
-`dances.json` (ダンス一覧、`dances_sample.json` 参照)、`prompt.txt`
-(システムプロンプト、`{name}` 置換可、`prompt_sample.txt` 参照)、
-`notecard.txt` (取扱説明書)、`gestures.json` (キーワード反応・ランダムジェスチャー、`gestures_sample.json` 参照)、`random-speech.json` (ランダム発言の取得元・テンプレート、`random-speech_sample.json` 参照)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
+`dances.json` (ダンス一覧、`samples/dances_sample.json` 参照)、`prompt.txt`
+(システムプロンプト、`{name}` 置換可、`samples/prompt_sample.txt` 参照)、
+`notecard.txt` (取扱説明書)、`gestures.json` (キーワード反応・ランダムジェスチャー、`samples/gestures_sample.json` 参照)、`random-speech.json` (ランダム発言の取得元・テンプレート、`samples/random-speech_sample.json` 参照)、`security.json` (自動受諾の可否、`samples/security_sample.json` 参照)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
 ファイルが無い項目は汎用の既定動作になります。
-サンプル類（`*_sample.*`）はルートに置いてあります。手動セットアップでは、
+サンプル類（`*_sample.*`）は `samples/` フォルダに置いてあります（英語版は `*_sample.en.*` で、英語セットアップではそちらが配布されます）。手動セットアップでは、
 使いたいものをBOTフォルダへコピーし、`_sample` を外した名前
 （`prompt.txt` / `examples.txt` / `dances.json` / `friends.json` / `patrol.json`）
-にして編集してください。ルートに置いたままでは読み込まれません。
+にして編集してください。`samples/` に置いたままでは読み込まれません。
 
 旧配置 (実行ファイル直下にデータがある構成) から移行する場合、旧ログ
 `log/<firstname>_<lastname>/` があるBOTだけ、起動時に旧データを新しい
@@ -353,7 +368,7 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 - `{call_name_raw}`: 話し相手の名前そのまま。`examples.txt` のみ
 
 `examples.txt` は会話の見本で、1行1発言、`user: ...` / `assistant: ...`
-の形式です (`examples_sample.txt` 参照)。置かなければ汎用の見本が使われます。
+の形式です (`samples/examples_sample.txt` 参照)。置かなければ汎用の見本が使われます。
 
 ## テスト
 
