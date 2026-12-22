@@ -590,7 +590,7 @@ namespace SecondBot.Client {
                     }
                 }
 
-                string systemInstruction = this.ConversationInstruction(fromUUID, type, isClose, isVoice, maySkip, recentLines);
+                string systemInstruction = this.ConversationInstruction(fromUUID, type, isClose, isVoice, maySkip, recentLines, message);
                 messages.Insert(0, Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromSystem(systemInstruction));
                 if (!isVoice) {
                     foreach (var item in this.memory.GetTurns(fromUUID)) {
@@ -671,14 +671,26 @@ namespace SecondBot.Client {
         }
 
         private string ConversationInstruction(UUID fromUUID, int type, bool isClose, bool isVoice,
-            bool maySkip, List<string> recentLines) {
+            bool maySkip, List<string> recentLines, string message) {
             string context = isVoice
                 ? "\n入力は話者不明の「近くの声」の文字起こしです。発言ごとに話者が違う可能性があります。話者の名前や同一性を推測したり名前で呼んだりしないでください。"
                 : (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。")
                     + NameMemoryStore.Instruction(this.EffectiveNameEntry(fromUUID))
                     + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0)
                     + this.CommandGuideInstruction();
+            // 同じ質問の繰り返しなら、言い回しを変える固定指示を足す (issue #121)。
+            // 発言内容はシステム指示へ引用せず、検知結果だけを診断ログに残す。
+            var pastMessages = isVoice
+                ? this.VoiceHistory().Select(t => t.User).ToList()
+                : this.memory.GetTurns(fromUUID).Select(t => t.User).ToList();
+            var repeat = RepeatQuestion.Find(pastMessages, message);
+            if (repeat != null) {
+                Console.WriteLine("repeat question: turnsAgo=" + repeat.Value.TurnsAgo
+                    + " similarity=" + repeat.Value.Similarity.ToString("F2")
+                    + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
+            }
             return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + TimeInstruction()
+                + (repeat != null ? RepeatQuestion.Instruction() : "")
                 + (maySkip ? SkipInstruction(recentLines, isVoice) : "")
                 + (!isVoice && type == 0 ? NaturalAction.Instruction() : "");
         }
@@ -744,7 +756,7 @@ namespace SecondBot.Client {
                 }
                 AddTurn("user", message);
 
-                string systemInstruction = this.ConversationInstruction(fromUUID, type, isClose, isVoice, maySkip, recentLines);
+                string systemInstruction = this.ConversationInstruction(fromUUID, type, isClose, isVoice, maySkip, recentLines, message);
                 var requestObject = new {
                     systemInstruction = new {
                         parts = new[] { new { text = systemInstruction } }
