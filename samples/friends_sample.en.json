@@ -1,0 +1,17 @@
+[
+  {
+    "_comment": "Close-friends list. Copy this into the BOT folder as friends.json and edit it. Only people listed here can use the message board, shared notes, and blacklist. Edits are picked up without a restart. Lines starting with _comment_ are explanations and can be deleted.",
+    "_comment_Name": "Account name (firstname lastname), not the display name. Used to find message recipients by name (required)",
+    "Name": "Example Resident",
+    "_comment_Uuid": "That person's UUID (required). Identity is verified by this UUID. See the friends.json section of README.en.md for how to find it",
+    "Uuid": "00000000-0000-0000-0000-000000000001",
+    "_comment_Reading": "How to read the name (optional). If the person tells the BOT how their name is read, that takes priority",
+    "Reading": "example",
+    "_comment_CallName": "What to call them (optional). If the person tells the BOT what to call them, that takes priority",
+    "CallName": "Example"
+  },
+  {
+    "Name": "Another Resident",
+    "Uuid": "00000000-0000-0000-0000-000000000002"
+  }
+]

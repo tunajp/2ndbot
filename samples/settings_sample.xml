@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- .settings.xml としてコピーして使う。bot を増やすと複数BOT同時運用できる。
+     データは bot ごとに bots/<firstname>_<lastname>/ へ分離される
+     (data_dir で変更可)。その中に friends.json / patrol.json / dances.json /
+     prompt.txt / notecard.txt / memory/ / log/ を置く。 -->
+<settings>
+  <bot>
+    <firstname>Example</firstname>
+    <!-- 最近作ったアカウントはlastnameがなくResident扱い。名前にlastnameが
+         付いていない人はこのままResidentにしておくこと -->
+    <lastname>Resident</lastname>
+    <password>dummy-password</password>
+    <!-- nicknameは複数書ける。firstnameとフルネーム (Resident除く) は
+         書かなくても常に呼び名として扱われる -->
+    <nickname>example</nickname>
+    <!-- <nickname>example-chan</nickname> -->
+    <!-- オーナーは "Firstname Lastname" 形式。lastnameが無い人は "Firstname Resident" -->
+    <owner>OwnerFirstname OwnerLastname</owner>
+    <!-- 任意: <data_dir>bots/Example_Resident</data_dir> -->
+    <!-- 任意: <first_person>ボク</first_person> -->
+    <!-- 任意: 言語 ja/en (既定ja)。定型文・コマンドキーワードが lang/<言語>.json から読まれる -->
+    <!-- <language>ja</language> -->
+    <!-- 任意: <active_group>GroupName</active_group> -->
+    <!-- 任意: <gemini_apikey></gemini_apikey> -->
+  </bot>
+  <!-- 2体目も同じ形で追加できる -->
+</settings>

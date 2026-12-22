@@ -1,0 +1,67 @@
+{
+  "_comment": "Random speech settings. Copy this into the BOT folder as random-speech.json and edit it. Without it, the per-language default sources and templates are used. Edits are picked up without a restart (broken JSON keeps the previous settings). Do not load untrusted settings files: the BOT will access the URLs written here.",
+  "_comment_sources": "Topic sources (RSS/Atom). ja/en switch by the language of people nearby. Writing a plain array instead of per-language objects makes the sources shared by both languages. Each field is explained on the first source",
+  "sources": {
+    "ja": [
+      {
+        "_comment_name": "Source name (shown in logs)",
+        "name": "hatena",
+        "_comment_url": "RSS/Atom feed URL (http/https only). The BOT accesses this URL, so only write ones you trust",
+        "url": "https://b.hatena.ne.jp/hotentry/general.rss",
+        "_comment_weight": "Selection weight (1-100). Larger means chosen more often; 4 and 1 give roughly an 8:2 ratio",
+        "weight": 4
+      },
+      {
+        "name": "togetter",
+        "url": "https://togetter.com/rss/hot",
+        "weight": 1
+      }
+    ],
+    "en": [
+      {
+        "_comment_name": "Source name (shown in logs)",
+        "name": "hackernews",
+        "_comment_url": "RSS/Atom feed URL (http/https only). The BOT accesses this URL, so only write ones you trust",
+        "url": "https://news.ycombinator.com/rss",
+        "_comment_weight": "Selection weight (1-100). Larger means chosen more often; 4 and 1 give roughly an 8:2 ratio",
+        "weight": 1
+      },
+      {
+        "name": "bbc-world",
+        "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+        "weight": 1
+      }
+    ]
+  },
+  "_comment_templates": "Lines used to bring up a topic. {title} is replaced with the article title. Links are not included here; they are only shared when asked. With several lines, one is chosen at random",
+  "templates": {
+    "en": [
+      "Hey, people are talking about \"{title}\". Ask me for the link if you're curious",
+      "I found an interesting topic: \"{title}\". Let me know if you want the link",
+      "This one caught my eye: \"{title}\". Say \"link please\" and I'll share it"
+    ],
+    "ja": [
+      "ねえ、「{title}」って記事が話題になってるみたい。気になったら「リンクちょうだい」って言ってね",
+      "「{title}」っていうの、みんな読んでるみたいだよ。読みたかったらリンク出すね",
+      "ちょっと気になる話題見つけたよ。「{title}」だって。興味あったら声かけてね"
+    ]
+  },
+  "_comment_linkTemplates": "Lines used when asked for the link. {link} is replaced with the article URL",
+  "linkTemplates": {
+    "en": [
+      "Here it is: {link}"
+    ],
+    "ja": [
+      "これだよ: {link}"
+    ]
+  },
+  "_comment_linkNoneTemplates": "Lines used when asked for a link but none is available to share",
+  "linkNoneTemplates": {
+    "en": [
+      "Sorry, I don't have a link to share right now. Ask me again after I bring up a topic"
+    ],
+    "ja": [
+      "ごめん、今は出せるリンクがないや。話題を出したらまた聞いてね"
+    ]
+  }
+}

@@ -14,7 +14,7 @@ namespace SecondBot.Client {
     // - 手動テレポの後は30分間巡回を止め、手動移動と巡回の引き戻し合い (往復ループ) を防ぐ。
     // - テレポート失敗が続く場所は、その時間帯の間あきらめる (サーキットブレーカー)。
     //
-    // patrol.json の例は patrol_sample.json を参照。変更は再起動なしで読み直し、
+    // patrol.json の例は samples/patrol_sample.json を参照。変更は再起動なしで読み直し、
     // 壊れたJSONでは前の設定を保持する。時刻は日本時間 (JST, UTC+9) で判定する。
 
     public class PatrolPlace {

@@ -1,0 +1,14 @@
+{
+  "_comment": "Gesture settings. Copy this into the BOT folder as gestures.json and edit it. Gestures must be activated in the viewer beforehand. Edits are picked up without a restart.",
+  "_comment_Reactions": "Combinations that play a gesture in reaction to a keyword",
+  "Reactions": [
+    {
+      "_comment_Keyword": "React when this word appears in chat (partial match)",
+      "Keyword": "もさもさ❤",
+      "_comment_Gesture": "UUID of the gesture to play. Replace it with your own gesture's UUID (the all-zero UUID plays nothing)",
+      "Gesture": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "_comment_Random": "UUIDs of gestures to play at random. Empty means no random gestures",
+  "Random": []
+}

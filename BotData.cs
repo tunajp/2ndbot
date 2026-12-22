@@ -102,7 +102,7 @@ namespace SecondBot.Client {
             copied += CopyDirectory(Path.Combine(baseDir, "log"), this.LogDirectory);
             // 旧来の挙動を変えないよう、プロンプトとダンスは旧文面で生成する
             if (!File.Exists(this.DancesPath)) {
-                string sample = Path.Combine(baseDir, "dances_sample.json");
+                string sample = Path.Combine(baseDir, "samples", "dances_sample.json");
                 if (File.Exists(sample)) File.Copy(sample, this.DancesPath);
             }
             File.WriteAllText(Path.Combine(this.DirectoryPath, ".migrated-legacy"), DateTime.UtcNow.ToString("o") + " copied=" + copied);

@@ -24,23 +24,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="notecard_sample.txt">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="dances_sample.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="examples_sample.txt"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="prompt_sample.txt"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="settings_sample.xml"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="gestures_sample.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="random-speech_sample.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="security_sample.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="friends_sample.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="patrol_sample.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Update="samples\*_sample.*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="voice\*.wav"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="README.en.md"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="prompt_sample.en.txt"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="examples_sample.en.txt"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Update="notecard_sample.en.txt"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="lang\*.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="README.md"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="LICENSE"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>

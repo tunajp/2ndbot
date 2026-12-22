@@ -39,7 +39,7 @@ Download, extract, and start with `./2ndbot --setup`. To build it yourself:
 ```bash
 git clone https://github.com/tunajp/2ndbot.git
 cd 2ndbot
-cp settings_sample.xml .settings.xml
+cp samples/settings_sample.xml .settings.xml
 # edit .settings.xml with the account and API keys (see below)
 dotnet run
 ```
@@ -68,7 +68,7 @@ System Settings → Privacy & Security.
    and prohibited behavior.
 2. Run `./2ndbot --setup` and answer the questions (it creates
    `.settings.xml` for you; you can choose English at the start).
-   Or copy `settings_sample.xml` and edit it by hand.
+   Or copy `samples/settings_sample.xml` and edit it by hand.
 3. A Gemini API key makes conversation easy (free from Google AI Studio).
    Put it in `<gemini_apikey>` in `.settings.xml`. Without a key the BOT
    still starts, but cannot hold a conversation.
@@ -175,7 +175,7 @@ credentials at permission 600 and out of Git (already in `.gitignore`).
 
 ### .settings.xml (required)
 
-Copy `settings_sample.xml` and edit. Main fields:
+Copy `samples/settings_sample.xml` and edit. Main fields:
 
 | Field | Description |
 | --- | --- |
@@ -218,9 +218,9 @@ it does not fit single-file publishing). Switch with
 The manual notecard is handed out in the requester's language: if the
 request contains hiragana, katakana or kanji, the Japanese version is
 given, otherwise the English version. The Japanese version is the BOT
-folder's `notecard.txt` (or the bundled `notecard_sample.txt`), the
+folder's `notecard.txt` (or the bundled `samples/notecard_sample.txt`), the
 English version is the BOT folder's `notecard.en.txt` (or the bundled
-`notecard_sample.en.txt`); if neither file exists for the wanted
+`samples/notecard_sample.en.txt`); if neither file exists for the wanted
 language, the other language is given instead. A language can also be
 requested explicitly with "{nickname} manual in japanese" /
 "（nickname）日本語の説明書" or "{nickname} manual in english" /
@@ -228,7 +228,7 @@ requested explicitly with "{nickname} manual in japanese" /
 
 ### friends.json (close friends)
 
-Copy `friends_sample.json` into the BOT folder as `friends.json` and edit.
+Copy `samples/friends_sample.en.json` into the BOT folder as `friends.json` and edit.
 Without the file the list is empty (messages etc. unavailable). Edits are
 picked up without a restart.
 
@@ -264,7 +264,7 @@ per UUID in the BOT folder's `memory/names.json`.
 
 ### patrol.json (patrols and autonomous behavior)
 
-Copy `patrol_sample.json` into the BOT folder as `patrol.json` and edit.
+Copy `samples/patrol_sample.en.json` into the BOT folder as `patrol.json` and edit.
 Edits are picked up without a restart. Times are judged in Japan time
 (JST). See the Japanese README for the full field reference; the sample
 file shows the structure (`Places` with `From`/`To` time ranges and
@@ -276,7 +276,7 @@ file shows the structure (`Places` with `From`/`To` time ranges and
 Whether friend requests, teleport requests (lures), inventory offers
 (objects, notecards, etc.) and group invitations are accepted
 automatically, per category of sender. Edit `security.json` in the BOT
-folder (see `security_sample.json`). Edits are picked up without a
+folder (see `samples/security_sample.en.json`). Edits are picked up without a
 restart; a missing file or missing entries use the defaults, and broken
 JSON keeps the previous settings.
 
@@ -314,7 +314,7 @@ Topics are not repeated, and the BOT does not interrupt an ongoing
 conversation. Turn it off with "{nickname} random message OFF".
 
 Sources and message templates can be changed in the BOT folder's
-`random-speech.json` (see `random-speech_sample.json`). Edits are
+`random-speech.json` (see `samples/random-speech_sample.en.json`). Edits are
 picked up without a restart; without the file, defaults are used.
 
 - `sources`: RSS sources per language (`name` / `url` / `weight`).
@@ -335,7 +335,7 @@ picked up without a restart; without the file, defaults are used.
   rejected
 
 Gestures are configured in the BOT folder's `gestures.json` (see
-`gestures_sample.json`): `Reactions` maps keywords to gesture UUIDs,
+`samples/gestures_sample.en.json`): `Reactions` maps keywords to gesture UUIDs,
 and `Random` lists gesture UUIDs played occasionally instead of a
 random topic. Replace the sample's all-zero UUID with your own gesture
 UUIDs (right-clicking a gesture in inventory may offer copying its
@@ -345,7 +345,7 @@ restart.
 
 ### dances.json (solo dance list)
 
-The BOT folder's `dances.json` (see `dances_sample.json`) lists solo
+The BOT folder's `dances.json` (see `samples/dances_sample.en.json`) lists solo
 dance candidates. Each key is a song title (announced in chat when the
 dance starts) and each value is a three-element array:
 
@@ -392,9 +392,9 @@ Per-BOT data lives in `bots/<firstname>_<lastname>/` by default
 `dances.json`, `prompt.txt` (system prompt, `{name}` substitution),
 `examples.txt` (conversation examples), `notecard.txt` (manual),
 `gestures.json`, `memory/`, `log/`. Missing files fall back to generic
-defaults. English samples are `prompt_sample.en.txt`,
-`examples_sample.en.txt` and `notecard_sample.en.txt`; `--setup` in
-English places them for you.
+defaults. Samples live in the `samples/` folder; English ones carry an `.en` suffix (`samples/prompt_sample.en.txt`,
+`samples/friends_sample.en.json`, and so on); `--setup` in English places them
+for you.
 
 Placeholders in `prompt.txt` / `examples.txt`:
 
