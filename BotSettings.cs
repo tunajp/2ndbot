@@ -19,7 +19,8 @@ namespace SecondBot.Client {
         string? ActiveGroup,
         string Owner,
         string? DataDir,
-        string? FirstPerson) {
+        string? FirstPerson,
+        string Language = "ja") {
         // 同一BOTの判定キー。名前を変えたら「削除+追加」になる。
         public string Key => (this.Firstname + "_" + this.Lastname).ToLowerInvariant();
         public string DisplayName => this.Firstname + " " + this.Lastname;
@@ -69,7 +70,8 @@ namespace SecondBot.Client {
                     bot.Element("active_group")?.Value,
                     owner,
                     bot.Element("data_dir")?.Value,
-                    bot.Element("first_person")?.Value);
+                    bot.Element("first_person")?.Value,
+                    Lang.Normalize(bot.Element("language")?.Value));
                 if (!seen.Add(config.Key)) {
                     throw new InvalidDataException(
                         "Duplicate bot in .settings.xml: " + config.DisplayName);

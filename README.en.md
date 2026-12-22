@@ -192,9 +192,28 @@ Copy `settings_sample.xml` and edit. Main fields:
 | `owner` | The owner's name (`Firstname Lastname`; strong operations like exit and patrol stop are owner-only) |
 | `data_dir` | BOT data folder (default `bots/<firstname>_<lastname>/`) |
 | `first_person` | First-person pronoun (default 「ボク」; set `I` for English) |
+| `language` | Language `ja` / `en` (default `ja`); written by `--setup` |
 
 The conversation API is Gemini if a Gemini key is present, otherwise
 ChatGPT. The BOT replies in the language the other person is speaking.
+
+### Language files (lang/*.json)
+
+Setup questions, canned replies (apology on error, manual offers,
+version reply, etc.) and command keywords live in JSON language files,
+`lang/ja.json` (default) and `lang/en.json` (.resx is not used because
+it does not fit single-file publishing). Switch with
+`<language>ja|en</language>` in `.settings.xml` (Japanese if absent).
+
+- Put `lang/<language>.json` in the BOT folder to override the bundled
+  file, add translations or change wording (same style as
+  gestures.json)
+- Missing keys fall back to Japanese. For a new language, add e.g.
+  `lang/fr.json` and set `<language>fr</language>`
+- Command keywords (the `commands` arrays) are merged between Japanese
+  and the selected language, so Japanese commands keep working in
+  English mode (and vice versa)
+- Logs stay in Japanese; they are for the operator
 
 ### friends.json (close friends)
 

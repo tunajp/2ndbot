@@ -1,0 +1,191 @@
+{
+  "_comment": "2ndbot 言語ファイル (日本語・既定)。BOTフォルダの lang/ja.json に置くと同梱版より優先されます。欠けたキーは日本語へフォールバックします。{0} 等は差し込み位置です。",
+  "commands": {
+    "animCommand": [
+      "アニメ",
+      "anim"
+    ],
+    "animListCommand": [
+      "アニメリスト",
+      "anim list"
+    ],
+    "appearanceCommand": [
+      "appearance"
+    ],
+    "attachCommand": [
+      "attach"
+    ],
+    "backCommand": [
+      "後ろへ",
+      "to back"
+    ],
+    "buttonClickCommand": [
+      "ボタンクリック",
+      "button click"
+    ],
+    "channelChatCommand": [
+      "チャンネルチャット",
+      "channnel chat"
+    ],
+    "chatModeCommand": [
+      "チャットモード",
+      "chatmode",
+      "chat mode"
+    ],
+    "danceCommand": [
+      "踊って",
+      "dance"
+    ],
+    "debugCommand": [
+      "デバッグ",
+      "debug"
+    ],
+    "detachCommand": [
+      "detach"
+    ],
+    "exitCommand": [
+      "終了",
+      "exit"
+    ],
+    "followCommand": [
+      "おいで",
+      "follow me"
+    ],
+    "forwardCommand": [
+      "前へ",
+      "to forward"
+    ],
+    "galmojiCommand": [
+      "ギャル文字",
+      "galmoji"
+    ],
+    "galmojiConvCommand": [
+      "ギャル文字変換",
+      "galmojiconv"
+    ],
+    "gotoHomeCommand": [
+      "帰って",
+      "戻って",
+      "goto home",
+      "return home"
+    ],
+    "groupCommand": [
+      "グループ",
+      "group"
+    ],
+    "helpCommand": [
+      "コマンド",
+      "ヘルプ",
+      "一覧",
+      "commands"
+    ],
+    "inventoryCommand": [
+      "インベントリ表示",
+      "inventory"
+    ],
+    "itemListCommand": [
+      "アイテムリスト",
+      "item list"
+    ],
+    "leftCommand": [
+      "左へ",
+      "to left"
+    ],
+    "loiterCommand": [
+      "うろうろ",
+      "loiter"
+    ],
+    "manualCommand": [
+      "マニュアル",
+      "manual"
+    ],
+    "patrolPauseCommand": [
+      "巡回止めて",
+      "巡回停止",
+      "patrol pause"
+    ],
+    "patrolResumeCommand": [
+      "巡回再開",
+      "patrol resume"
+    ],
+    "randomCommand": [
+      "ランダム発言",
+      "random message"
+    ],
+    "restCommand": [
+      "休憩",
+      "rest"
+    ],
+    "rightCommand": [
+      "右へ",
+      "to right"
+    ],
+    "shootCommand": [
+      "shoot"
+    ],
+    "sitCommand": [
+      "座って",
+      "sit"
+    ],
+    "standCommand": [
+      "立って",
+      "stand"
+    ],
+    "stopCommand": [
+      "止まれ",
+      "止まって",
+      "stop"
+    ],
+    "teleportCommand": [
+      "テレポ",
+      "teleport"
+    ],
+    "touchCommand": [
+      "タッチ",
+      "touch"
+    ],
+    "versionCommand": [
+      "バージョン",
+      "version"
+    ],
+    "whereCommand": [
+      "どこ",
+      "where"
+    ]
+  },
+  "reply": {
+    "apology": "ごめん、今ちょっと考えがまとまらないや。もう一回言ってくれる？",
+    "manual_give": "{0}の取扱説明書を渡すね。伝言とか共有メモの使い方も載ってるよ。",
+    "manual_intro": "はじめまして、{0}{1}だよ。Second Lifeの住人で、BOTなんだ。おしゃべりもできるし、取扱説明書もあるよ。よかったら「{1}マニュアル」って言ってね。ノートカードで渡すよ。",
+    "manual_updated": "{0}の取扱説明書が新しくなったよ。伝言とか共有メモの使い方も載ってるから、よかったら「{0}マニュアル」って言ってね。ノートカードで渡すよ。",
+    "name_ask_both": "「{0}」って呼んでるよ。名前の読み方は「{1}」だよね。",
+    "name_ask_callname": "「{0}」って呼んでるよ。",
+    "name_ask_none": "まだ呼び方を聞いてないよ。「私のことは○○って呼んで」って教えてくれたら覚えるね。",
+    "name_ask_reading": "名前の読み方は「{0}」って覚えてるよ。",
+    "name_callname_reject": "ごめん、その呼び方は覚えられないんだ。短い名前で教えてくれる？",
+    "name_callname_set": "わかった、これからは「{0}」って呼ぶね。",
+    "name_forgotten": "わかった、呼び方と読み方は忘れたよ。",
+    "name_not_learned": "呼び方も読み方も、まだ覚えてなかったよ。",
+    "name_reading_reject": "ごめん、その読み方は覚えられないんだ。短く教えてくれる？",
+    "name_reading_set": "わかった、名前は「{0}」って読むんだね。覚えたよ。",
+    "version": "{0}は2ndbot バージョン{1}だよ。データの版は{2}だよ。"
+  },
+  "setup": {
+    "backup": "既存の設定を {0} に退避しました。",
+    "bot_dir": "BOTフォルダ {0}/ を作り、サンプル一式を置きました。",
+    "done": ".settings.xml を作りました。次はそのまま ./2ndbot で起動できます。",
+    "edit_hint": "巡回 (patrol.json) や友達リスト (friends.json) はその中を編集してください。",
+    "first_person": "一人称",
+    "first_person_default": "ボク",
+    "firstname": "BOTのfirstname (Second Lifeのアカウント名)",
+    "gemini_key": "Gemini APIキー (無ければ空欄)",
+    "gemini_key_hint": "Gemini APIキーは Google AI Studio (https://aistudio.google.com/apikey) で無料発行できます。",
+    "intro": "質問に答えると .settings.xml を作ります。空欄でEnterすると既定値になります。",
+    "lastname": "BOTのlastname (名前にlastnameが無い最近のアカウントは空欄でEnter)",
+    "nickname": "呼び名 nickname (話しかけるときの名前)",
+    "owner_firstname": "あなたのfirstname (オーナー。強い操作ができる人)",
+    "owner_lastname": "あなたのlastname (名前にlastnameが無い最近のアカウントは空欄でEnter)",
+    "password": "BOTのパスワード",
+    "password_hidden": " (入力は表示されません): "
+  }
+}

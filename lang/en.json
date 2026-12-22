@@ -1,0 +1,81 @@
+{
+  "_comment": "2ndbot language file (English). Put a copy in the BOT folder as lang/en.json to override the bundled one. Missing keys fall back to Japanese. {0} etc. are placeholders. Command keywords are merged with the Japanese ones, so Japanese commands keep working.",
+  "commands": {
+    "chatModeCommand": [
+      "chatmode nominate",
+      "chatmode all"
+    ],
+    "danceCommand": [
+      "dance with me"
+    ],
+    "exitCommand": [
+      "quit",
+      "shutdown"
+    ],
+    "followCommand": [
+      "come here"
+    ],
+    "gotoHomeCommand": [
+      "go home"
+    ],
+    "helpCommand": [
+      "help"
+    ],
+    "inventoryCommand": [
+      "show inventory"
+    ],
+    "loiterCommand": [
+      "wander"
+    ],
+    "patrolPauseCommand": [
+      "patrol stop"
+    ],
+    "patrolResumeCommand": [
+      "patrol start"
+    ],
+    "randomCommand": [
+      "random speech"
+    ],
+    "versionCommand": [
+      "ver"
+    ],
+    "whereCommand": [
+      "where are you"
+    ]
+  },
+  "reply": {
+    "apology": "Sorry, I can't quite get my thoughts together right now. Could you say that again?",
+    "manual_give": "Here's {0}'s manual. It covers messages and shared notes too.",
+    "manual_intro": "Nice to meet you, I'm {0} {1}, a Second Life resident and a BOT. I can chat, and I have a manual too. Say \"{1} manual\" if you like. I'll hand you a notecard.",
+    "manual_updated": "{0}'s manual has been updated. It covers messages and shared notes too, so say \"{0} manual\" if you like. I'll hand you a notecard.",
+    "name_ask_both": "I call you \"{0}\". Your name is read as \"{1}\", right?",
+    "name_ask_callname": "I call you \"{0}\".",
+    "name_ask_none": "I haven't heard what to call you yet. Tell me like \"call me ○○\" and I'll remember.",
+    "name_ask_reading": "I remember your name is read as \"{0}\".",
+    "name_callname_reject": "Sorry, I can't remember that name. Could you give me a short one?",
+    "name_callname_set": "Got it, I'll call you \"{0}\" from now on.",
+    "name_forgotten": "Got it, I've forgotten your call name and reading.",
+    "name_not_learned": "I hadn't learned a call name or reading yet.",
+    "name_reading_reject": "Sorry, I can't remember that reading. Could you keep it short?",
+    "name_reading_set": "Got it, your name is read as \"{0}\". I'll remember that.",
+    "version": "{0} is running 2ndbot version {1}. Data version is {2}."
+  },
+  "setup": {
+    "backup": "Moved the existing settings to {0}.",
+    "bot_dir": "Created the BOT folder {0}/ with sample files.",
+    "done": "Created .settings.xml. Start the BOT with ./2ndbot.",
+    "edit_hint": "Edit patrol.json / friends.json in there as you like.",
+    "first_person": "First-person pronoun",
+    "first_person_default": "I",
+    "firstname": "BOT firstname (Second Life account name)",
+    "gemini_key": "Gemini API key (blank if none)",
+    "gemini_key_hint": "You can get a free Gemini API key at Google AI Studio (https://aistudio.google.com/apikey).",
+    "intro": "Answer the questions to create .settings.xml. Press Enter for the default value.",
+    "lastname": "BOT lastname (newer accounts have none; just press Enter)",
+    "nickname": "Nickname (the name people call the BOT by)",
+    "owner_firstname": "Your firstname (owner; can use strong operations)",
+    "owner_lastname": "Your lastname (newer accounts have none; just press Enter)",
+    "password": "BOT password",
+    "password_hidden": " (input is hidden): "
+  }
+}

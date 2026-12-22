@@ -28,6 +28,9 @@ public class UnitTests {
     }
 
     [Fact]
+    public void Lang() => LangTests.Run();
+
+    [Fact]
     public void NameMemory() => NameMemoryTests.Run();
 
     [Fact]
