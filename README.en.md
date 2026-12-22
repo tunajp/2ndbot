@@ -271,6 +271,32 @@ file shows the structure (`Places` with `From`/`To` time ranges and
 `Actions` such as `loiter`, `sit_pad`, `sit_chair`, `build`, `stand`,
 `idle`).
 
+### security.json (auto-accept permissions)
+
+Whether friend requests, teleport requests (lures), inventory offers
+(objects, notecards, etc.) and group invitations are accepted
+automatically, per category of sender. Edit `security.json` in the BOT
+folder (see `security_sample.json`). Edits are picked up without a
+restart; a missing file or missing entries use the defaults, and broken
+JSON keeps the previous settings.
+
+| Sender | Friend request | Teleport request | Inventory offer | Group invitation |
+| --- | --- | --- | --- | --- |
+| Owner | yes | yes | yes | yes |
+| Close friends (friends.json) | yes | yes | yes | yes |
+| Everyone else | no | no | no | no |
+
+- The owner can always do everything, as an emergency escape; this
+  cannot be turned off. The owner is matched by the account name in
+  `<owner>` in `.settings.xml` (not the display name)
+- Close friends are matched by UUID from `friends.json`
+- To change something, write only the entries you want under `friends` /
+  `others` as `friendRequest` / `teleportRequest` / `inventoryOffer` /
+  `groupInvitation` true/false. For example, to accept friend requests
+  from anyone, set `others.friendRequest` to true
+- Refusals are only logged (`security: action=... tier=...
+  allowed=false`); the sender is not told the reason in detail
+
 ### random-speech.json (random topics) and gestures.json
 
 When things are quiet, the BOT brings up one topic from an RSS feed.

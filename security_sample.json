@@ -1,0 +1,15 @@
+{
+  "_comment": "自動受諾の可否を相手区分ごとに設定します。書かれていない項目は既定値のままです。既定値: friends（friends.jsonの仲いい人）は全部可。others（それ以外）は全部不可。オーナーは緊急回避のため常に全部可能です（設定できません）。trueにするとその区分からの要求を自動で受けます。",
+  "friends": {
+    "friendRequest": true,
+    "groupInvitation": true,
+    "inventoryOffer": true,
+    "teleportRequest": true
+  },
+  "others": {
+    "friendRequest": false,
+    "groupInvitation": false,
+    "inventoryOffer": false,
+    "teleportRequest": false
+  }
+}

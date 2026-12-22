@@ -103,7 +103,8 @@ public class UnitTests {
         Assert.NotNull(dir);
         foreach (string name in new[] {
                 "friends_sample.json", "patrol_sample.json", "dances_sample.json",
-                "gestures_sample.json", "random-speech_sample.json" }) {
+                "gestures_sample.json", "random-speech_sample.json",
+                "security_sample.json" }) {
             using var doc = System.Text.Json.JsonDocument.Parse(
                 File.ReadAllText(Path.Combine(dir!, name)));
         }
@@ -114,6 +115,50 @@ public class UnitTests {
             File.ReadAllText(Path.Combine(dir!, "friends_sample.json")));
         Assert.NotNull(friends);
         Assert.All(friends!, f => Assert.False(string.IsNullOrEmpty(f.Name)));
+    }
+
+    [Fact]
+    public void SecuritySettings() {
+        // 既定値: オーナー・仲いい人は全部可、それ以外全部不可
+        var defaults = new SecondBot.Client.SecuritySettings();
+        foreach (SecondBot.Client.SecurityAction action in Enum.GetValues<SecondBot.Client.SecurityAction>()) {
+            Assert.True(defaults.IsAllowed(SecondBot.Client.SecurityTier.Owner, action));
+            Assert.False(defaults.IsAllowed(SecondBot.Client.SecurityTier.Other, action));
+            Assert.True(defaults.IsAllowed(SecondBot.Client.SecurityTier.Friend, action));
+        }
+        // 部分指定: 書いた項目だけ変わり、他は既定値のまま
+        var custom = SecondBot.Client.SecuritySettings.FromJson(
+            "{\"others\":{\"friendRequest\":true},\"friends\":{\"teleportRequest\":false}}");
+        Assert.True(custom.IsAllowed(SecondBot.Client.SecurityTier.Other, SecondBot.Client.SecurityAction.FriendRequest));
+        Assert.False(custom.IsAllowed(SecondBot.Client.SecurityTier.Other, SecondBot.Client.SecurityAction.TeleportRequest));
+        Assert.False(custom.IsAllowed(SecondBot.Client.SecurityTier.Friend, SecondBot.Client.SecurityAction.TeleportRequest));
+        Assert.True(custom.IsAllowed(SecondBot.Client.SecurityTier.Friend, SecondBot.Client.SecurityAction.InventoryOffer));
+        // オーナーは設定でOFFにできない
+        var ownerOff = SecondBot.Client.SecuritySettings.FromJson(
+            "{\"friends\":{\"friendRequest\":false},\"others\":{\"friendRequest\":false}}");
+        Assert.True(ownerOff.IsAllowed(SecondBot.Client.SecurityTier.Owner, SecondBot.Client.SecurityAction.FriendRequest));
+        // 壊れたJSONは例外 (ストア側で前設定保持・初回は既定値)
+        Assert.ThrowsAny<Exception>(() => SecondBot.Client.SecuritySettings.FromJson("{broken"));
+        // ストア: ファイル無しは既定値、書けば反映、壊せば前保持
+        string dir = Path.Combine(Path.GetTempPath(),
+            "2ndbot-security-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try {
+            string path = Path.Combine(dir, "security.json");
+            var store = new SecondBot.Client.SecuritySettingsStore(path);
+            Assert.False(store.Current.IsAllowed(
+                SecondBot.Client.SecurityTier.Other, SecondBot.Client.SecurityAction.FriendRequest));
+            File.WriteAllText(path, "{\"others\":{\"friendRequest\":true}}");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(2));
+            Assert.True(store.Current.IsAllowed(
+                SecondBot.Client.SecurityTier.Other, SecondBot.Client.SecurityAction.FriendRequest));
+            File.WriteAllText(path, "{broken");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(4));
+            Assert.True(store.Current.IsAllowed(
+                SecondBot.Client.SecurityTier.Other, SecondBot.Client.SecurityAction.FriendRequest));
+        } finally {
+            Directory.Delete(dir, true);
+        }
     }
 
     [Fact]

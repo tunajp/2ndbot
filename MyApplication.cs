@@ -93,6 +93,18 @@ namespace SecondBot.Client {
 
         bool IsOwner(string fromName) => IsOwnerName(fromName, this.owner);
 
+        // 自動受諾の可否判定 (security.json)。拒否時はログのみで、
+        // 相手には理由を詳しく言わない。
+        bool CheckSecurity(SecurityAction action, UUID fromUUID, string fromName) {
+            var tier = IsOwner(fromName) ? SecurityTier.Owner
+                : this.sharedFriends.IsFriend(fromUUID) ? SecurityTier.Friend
+                : SecurityTier.Other;
+            bool allowed = this.security.Current.IsAllowed(tier, action);
+            Console.WriteLine("security: action=" + action + " tier=" + tier
+                + " allowed=" + allowed + " from=" + fromName);
+            return allowed;
+        }
+
         MeCabIpaDicTagger tagger;
 
         private Dictionary<string, List<string>> commandDic = new Dictionary<string, List<string>>();
@@ -120,6 +132,8 @@ namespace SecondBot.Client {
         private InventoryListCommand inventorylistcommand;
 
         private Gestures gestures;
+        private SecuritySettingsStore security;
+        private SharedMemoryStore sharedFriends;
         private readonly PraiseReaction praiseReaction = new PraiseReaction();
 
         public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null, string? language = null) {
@@ -131,6 +145,8 @@ namespace SecondBot.Client {
             this.botData = new BotData(firstname, lastname, data_dir);
             this.lang = Lang.Load(language, this.botData.DirectoryPath);
             this.patrol = new Patrol(this.botData.PatrolPath);
+            this.security = new SecuritySettingsStore(this.botData.SecurityPath);
+            this.sharedFriends = new SharedMemoryStore(this.botData.DirectoryPath);
             this.gestures = new Gestures(this.botData.GesturesPath);
             this.memoryWatch = new MemoryWatch(
                 System.IO.Path.Combine(this.botData.LogDirectory, "memory.json"),
@@ -566,6 +582,12 @@ namespace SecondBot.Client {
 
             switch (e.IM.Dialog) {
                 case InstantMessageDialog.RequestTeleport:
+                    if (!CheckSecurity(SecurityAction.TeleportRequest,
+                            e.IM.FromAgentID, e.IM.FromAgentName)) {
+                        this.mclient.Self.TeleportLureRespond(
+                            e.IM.FromAgentID, e.IM.IMSessionID, false);
+                        break;
+                    }
                     this.patrol.SuspendForManualMove();
                     this.loiter = false;
                     this.stopDance();
@@ -1832,6 +1854,11 @@ namespace SecondBot.Client {
         }
 
         void Inventory_InventoryObjectOfferd(object? sender, InventoryObjectOfferedEventArgs e) {
+            if (!CheckSecurity(SecurityAction.InventoryOffer,
+                    e.Offer.FromAgentID, e.Offer.FromAgentName)) {
+                e.Accept = false;
+                return;
+            }
             Console.WriteLine("Accepting InventoryOffer" + e.Offer.FromAgentName + " " + e.Offer.Message);
             e.Accept = true;
             _ = this.mclient.Self.PlayGestureAsync(new UUID("68ca4eb0-4b4d-4dce-39fb-df6f5e08fee9"));
@@ -1842,15 +1869,17 @@ namespace SecondBot.Client {
             this.inventorylistcommand.UpdateFolder(e.FolderID);
         }
         void Frind_FrienshipOfferd(object? sender, FriendshipOfferedEventArgs e) {
+            if (!CheckSecurity(SecurityAction.FriendRequest, e.AgentID, e.AgentName)) {
+                this.mclient.Friends.DeclineFriendship(e.AgentID, e.SessionID);
+                return;
+            }
             Console.WriteLine("Accepting Friendship:" + e.AgentName);
             this.mclient.Friends.AcceptFriendship(e.AgentID, e.SessionID);
         }
 
         void Group_GroupInvitation(object?sender, GroupInvitationEventArgs e) {
             Console.WriteLine("GroupInvitation:" + e.FromName + "," + e.Message);
-            // TODO:グループ招待をどうするかOwnerにIMを送信して返事で決めさせる
-            //e.Accept = true;
-            e.Accept = false;
+            e.Accept = CheckSecurity(SecurityAction.GroupInvitation, e.AgentID, e.FromName);
         }
 
         public Vector3 getCurrentGlobalPosition() {

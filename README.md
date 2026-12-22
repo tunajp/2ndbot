@@ -230,6 +230,21 @@ UUIDの調べ方（ビューアーやバージョンで表示場所が違いま�
 - 会話中・ダンス中・追従中は行動を切り替えません。手動テレポートの後は 30 分間巡回を止めます
 - 巡回先はチャットからは追加・変更できません（運用者がファイルを編集する形のみ）。「（nickname）巡回止めて」「（nickname）巡回再開」はオーナーのみ
 
+### security.json（自動受諾の可否）
+
+フレンド要求・テレポート要求・インベントリ受信（オブジェクト/ノートカード等）・グループ招待を自動で受けるかどうかを、相手区分ごとに設定します。BOTフォルダの `security.json`（`security_sample.json` 参照）で変えられます。編集は再起動なしで反映され、ファイルが無い・書かれていない項目は既定値です。壊れた JSON では前の設定を保持します。
+
+| 相手区分 | フレンド要求 | テレポート要求 | インベントリ受信 | グループ招待 |
+| --- | --- | --- | --- | --- |
+| オーナー | 可 | 可 | 可 | 可 |
+| 仲いい人（friends.json） | 可 | 可 | 可 | 可 |
+| それ以外 | 不可 | 不可 | 不可 | 不可 |
+
+- オーナーは緊急回避のため常に全部可能です（設定でOFFにできません）。オーナー判定は `.settings.xml` の `<owner>` のアカウント名との照合です（表示名ではありません）
+- 仲いい人は `friends.json` のUUIDで判定します
+- 変えたい項目だけ `friends` / `others` の下に `friendRequest` / `teleportRequest` / `inventoryOffer` / `groupInvitation` を true/false で書いてください。例えば知らない人からのフレンド要求も受けたい場合は `others.friendRequest` を true にします
+- 拒否したときはログ（`security: action=... tier=... allowed=false`）にだけ残し、相手には理由を詳しく言いません
+
 ### random-speech.json（ランダム発言の話題提供）と gestures.json（ジェスチャー）
 
 周りが静かなとき、RSS の記事から話題を1つ提供します。public chat にリンクは流さず、タイトルに一言添えるだけです。興味を持った人が「（nickname）リンクちょうだい」（英語では "link please"）と言ったら、そのときだけリンクを出します（直近2時間以内に提供した話題が対象）。同じ記事は繰り返さず、会話が続いている間は割り込みません。「（nickname）ランダム発言 OFF」で止められます。
@@ -332,7 +347,7 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 フォルダ内には `friends.json` (仲いい人)、`patrol.json` (巡回)、
 `dances.json` (ダンス一覧、`dances_sample.json` 参照)、`prompt.txt`
 (システムプロンプト、`{name}` 置換可、`prompt_sample.txt` 参照)、
-`notecard.txt` (取扱説明書)、`gestures.json` (キーワード反応・ランダムジェスチャー、`gestures_sample.json` 参照)、`random-speech.json` (ランダム発言の取得元・テンプレート、`random-speech_sample.json` 参照)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
+`notecard.txt` (取扱説明書)、`gestures.json` (キーワード反応・ランダムジェスチャー、`gestures_sample.json` 参照)、`random-speech.json` (ランダム発言の取得元・テンプレート、`random-speech_sample.json` 参照)、`security.json` (自動受諾の可否、`security_sample.json` 参照)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
 ファイルが無い項目は汎用の既定動作になります。
 サンプル類（`*_sample.*`）はルートに置いてあります。手動セットアップでは、
 使いたいものをBOTフォルダへコピーし、`_sample` を外した名前
