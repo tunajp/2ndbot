@@ -46,6 +46,8 @@ namespace SecondBot.Client {
         private readonly TopicNudge topicNudge = new TopicNudge();
         // 夜遅くは眠そうな一言をたまに混ぜる判定 (issue #140)。
         private readonly SleepyLateNight sleepyLateNight = new SleepyLateNight();
+        // 季節・行事の挨拶を相手ごとに1回だけ添える判定 (issue #142)。
+        private readonly SeasonalGreeting seasonalGreeting = new SeasonalGreeting();
         public DateTime LastChatAt = DateTime.Now;
         public DateTime LastIncomingAt = DateTime.MinValue;
         public List<string> RecentChatLines = new List<string>();
@@ -809,7 +811,16 @@ namespace SecondBot.Client {
                 Console.WriteLine("sleepy late night: jst=" + sleepyJst
                     + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
             }
+            // 季節・行事の日は挨拶を相手ごとに1回だけ添える (issue #142)。
+            // ボイスは話者を分けられないので全体で1回。Gemini・ChatGPT共通。
+            var seasonalEvent = this.seasonalGreeting.TryInstruction(DateTime.UtcNow,
+                isVoice ? "voice" : fromUUID.ToString());
+            if (seasonalEvent != null) {
+                Console.WriteLine("seasonal greeting: event=" + seasonalEvent.Key
+                    + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
+            }
             return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + TimeInstruction()
+                + (seasonalEvent != null ? SeasonalGreeting.Instruction(seasonalEvent) : "")
                 + (sleepyJst != null ? SleepyLateNight.Instruction() : "")
                 + (repeat != null ? RepeatQuestion.Instruction() : "")
                 + (maySkip ? SkipInstruction(recentLines, isVoice) : "")

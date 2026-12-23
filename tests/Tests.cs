@@ -71,6 +71,9 @@ public class UnitTests {
     public void SleepyLateNight() => SleepyLateNightTests.Run();
 
     [Fact]
+    public void SeasonalGreeting() => SeasonalGreetingTests.Run();
+
+    [Fact]
     public void SharedMemory() => CoreTests.RunSharedMemory();
 
     [Fact]
