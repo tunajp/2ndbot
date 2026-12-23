@@ -44,6 +44,8 @@ namespace SecondBot.Client {
         private readonly LastRandomTopic lastRandomTopic = new LastRandomTopic();
         // 会話が途切れたら軽く話題を振る判定 (公開チャットのみ)。
         private readonly TopicNudge topicNudge = new TopicNudge();
+        // 夜遅くは眠そうな一言をたまに混ぜる判定 (issue #140)。
+        private readonly SleepyLateNight sleepyLateNight = new SleepyLateNight();
         public DateTime LastChatAt = DateTime.Now;
         public DateTime LastIncomingAt = DateTime.MinValue;
         public List<string> RecentChatLines = new List<string>();
@@ -800,7 +802,15 @@ namespace SecondBot.Client {
                     + " similarity=" + repeat.Value.Similarity.ToString("F2")
                     + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
             }
+            // 夜遅くは眠そうな一言をたまに混ぜる (issue #140、2時間に1回まで)。
+            // Gemini・ChatGPT共通のこの指示に足すので両方に効く。
+            string? sleepyJst = this.sleepyLateNight.TryInstruction(DateTime.UtcNow);
+            if (sleepyJst != null) {
+                Console.WriteLine("sleepy late night: jst=" + sleepyJst
+                    + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
+            }
             return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + TimeInstruction()
+                + (sleepyJst != null ? SleepyLateNight.Instruction() : "")
                 + (repeat != null ? RepeatQuestion.Instruction() : "")
                 + (maySkip ? SkipInstruction(recentLines, isVoice) : "")
                 + (!isVoice && type == 0 ? NaturalAction.Instruction() : "");
