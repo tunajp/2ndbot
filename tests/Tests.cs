@@ -68,6 +68,9 @@ public class UnitTests {
     public void PraiseReaction() => PraiseReactionTests.Run();
 
     [Fact]
+    public void SleepyLateNight() => SleepyLateNightTests.Run();
+
+    [Fact]
     public void SharedMemory() => CoreTests.RunSharedMemory();
 
     [Fact]
