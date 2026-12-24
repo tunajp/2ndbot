@@ -1,0 +1,288 @@
+using LibreMetaverse;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace SecondBot.Client {
+
+    // 相手が会話の中で教えてくれた誕生日 (月日だけ) と、プロフィールの
+    // Born (レズデイ、アカウント作成日) の月日を覚えて当日にお祝いする
+    // (issue #145)。
+    //
+    // - コマンド式ではなく自然な発言から拾う。こちらから聞き出さない。
+    // - 年は保存しない (月日だけ)。数値として検証してから使う。
+    // - IMで教えてもらった誕生日はIMでのみお祝いし、公開チャットで
+    //   明かさない。公開チャットで教えてもらったものはどちらでも可。
+    // - レズデイは公開情報なので公開チャットでもお祝いしてよい。
+    // - お祝い済みの年をファイルに記録し、再起動後も年1回だけ。
+    // - 「誕生日を忘れて」で誕生日を消せる (レズデイは公開情報のため対象外)。
+    //
+    // ファイル: memory/birthdays.json (壊れたJSONは無視して前の内容を保つ)
+
+    public class BirthdayEntry {
+        public string DisplayName { get; set; } = "";
+        public int Month { get; set; }
+        public int Day { get; set; }
+        // "im" = IMで教えてもらった (IMでのみお祝い) / "public" = 公開チャット
+        public string Source { get; set; } = "";
+        public int LastCelebratedYear { get; set; }
+        public int RezMonth { get; set; }
+        public int RezDay { get; set; }
+        public int RezLastCelebratedYear { get; set; }
+        public string Updated { get; set; } = "";
+    }
+
+    public class BirthdaysFile {
+        public Dictionary<string, BirthdayEntry> Birthdays { get; set; } = new Dictionary<string, BirthdayEntry>();
+    }
+
+    public class BirthdayMemoryStore {
+        public const int MaxEntries = 500;
+
+        private readonly string path;
+        private readonly object lockObject = new object();
+        private BirthdaysFile data = new BirthdaysFile();
+        private DateTime mtime = DateTime.MinValue;
+
+        public BirthdayMemoryStore(string memoryDirectory) {
+            this.path = Path.Combine(memoryDirectory, "birthdays.json");
+        }
+
+        internal static bool IsValidMonthDay(int month, int day) {
+            if (month < 1 || month > 12 || day < 1) return false;
+            int[] daysInMonth = { 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+            return day <= daysInMonth[month - 1];
+        }
+
+        private void ReloadLocked() {
+            try {
+                if (!File.Exists(this.path)) return;
+                DateTime current = File.GetLastWriteTimeUtc(this.path);
+                if (current == this.mtime) return;
+                var loaded = JsonSerializer.Deserialize<BirthdaysFile>(File.ReadAllText(this.path));
+                if (loaded != null && loaded.Birthdays != null) {
+                    this.data = loaded;
+                    this.mtime = current;
+                }
+            } catch (Exception e) {
+                Console.WriteLine("BirthdayMemory load error: " + e.Message);
+            }
+        }
+
+        private void SaveLocked() {
+            try {
+                Directory.CreateDirectory(Path.GetDirectoryName(this.path)!);
+                string json = JsonSerializer.Serialize(this.data, new JsonSerializerOptions { WriteIndented = true });
+                string tmpPath = this.path + ".tmp";
+                File.WriteAllText(tmpPath, json);
+                if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
+                    File.SetUnixFileMode(tmpPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                }
+                File.Move(tmpPath, this.path, true);
+                this.mtime = File.GetLastWriteTimeUtc(this.path);
+            } catch (Exception e) {
+                Console.WriteLine("BirthdayMemory save error: " + e.Message);
+            }
+        }
+
+        private BirthdayEntry? EntryLocked(UUID uuid, bool create) {
+            this.ReloadLocked();
+            string key = uuid.ToString();
+            if (!this.data.Birthdays.TryGetValue(key, out var entry) || entry == null) {
+                if (!create) return null;
+                if (this.data.Birthdays.Count >= MaxEntries) return null;
+                entry = new BirthdayEntry();
+                this.data.Birthdays[key] = entry;
+            }
+            return entry;
+        }
+
+        public BirthdayEntry? Get(UUID uuid) {
+            lock (this.lockObject) {
+                var entry = this.EntryLocked(uuid, create: false);
+                if (entry == null) return null;
+                return new BirthdayEntry {
+                    DisplayName = entry.DisplayName ?? "",
+                    Month = entry.Month, Day = entry.Day,
+                    Source = entry.Source ?? "",
+                    LastCelebratedYear = entry.LastCelebratedYear,
+                    RezMonth = entry.RezMonth, RezDay = entry.RezDay,
+                    RezLastCelebratedYear = entry.RezLastCelebratedYear,
+                    Updated = entry.Updated ?? "",
+                };
+            }
+        }
+
+        // 本人が教えてくれた誕生日を保存する。同じ月日なら何もしない (false)。
+        public bool SetBirthday(UUID uuid, string displayName, int month, int day, bool fromIm) {
+            if (!IsValidMonthDay(month, day)) return false;
+            lock (this.lockObject) {
+                var entry = this.EntryLocked(uuid, create: true);
+                if (entry == null) return false;
+                if (entry.Month == month && entry.Day == day) return false;
+                entry.DisplayName = displayName;
+                entry.Month = month;
+                entry.Day = day;
+                entry.Source = fromIm ? "im" : "public";
+                // 今日がその日なら、保存直後の返答でお祝いできるよう
+                // お祝い済み年はそのままにする (今年まだなら発動する)。
+                entry.Updated = DateTime.UtcNow.ToString("yyyy-MM-dd");
+                this.SaveLocked();
+                return true;
+            }
+        }
+
+        public bool ClearBirthday(UUID uuid) {
+            lock (this.lockObject) {
+                var entry = this.EntryLocked(uuid, create: false);
+                if (entry == null || entry.Month == 0) return false;
+                entry.Month = 0;
+                entry.Day = 0;
+                entry.Source = "";
+                entry.LastCelebratedYear = 0;
+                this.SaveLocked();
+                return true;
+            }
+        }
+
+        // プロフィールの Born から取れたレズデイの月日を保存する。
+        public bool SetRezDay(UUID uuid, string displayName, int month, int day) {
+            if (!IsValidMonthDay(month, day)) return false;
+            lock (this.lockObject) {
+                var entry = this.EntryLocked(uuid, create: true);
+                if (entry == null) return false;
+                if (entry.RezMonth == month && entry.RezDay == day) return false;
+                if ((entry.DisplayName ?? "").Length == 0) entry.DisplayName = displayName;
+                entry.RezMonth = month;
+                entry.RezDay = day;
+                entry.Updated = DateTime.UtcNow.ToString("yyyy-MM-dd");
+                this.SaveLocked();
+                return true;
+            }
+        }
+
+        // 今日 (JST) が誕生日で、このチャンネルでお祝いしてよいなら true。
+        // true のときはお祝い済みとして記録する (年1回、再起動後も有効)。
+        public bool TryCelebrateBirthday(UUID uuid, DateTime jst, bool isIm) {
+            lock (this.lockObject) {
+                var entry = this.EntryLocked(uuid, create: false);
+                if (entry == null) return false;
+                if (!IsValidMonthDay(entry.Month, entry.Day)) return false;
+                if (entry.Month != jst.Month || entry.Day != jst.Day) return false;
+                if (entry.Source == "im" && !isIm) return false;
+                if (entry.LastCelebratedYear == jst.Year) return false;
+                entry.LastCelebratedYear = jst.Year;
+                this.SaveLocked();
+                return true;
+            }
+        }
+
+        // 今日 (JST) がレズデイなら true (公開情報なのでチャンネル不問)。
+        public bool TryCelebrateRezDay(UUID uuid, DateTime jst) {
+            lock (this.lockObject) {
+                var entry = this.EntryLocked(uuid, create: false);
+                if (entry == null) return false;
+                if (!IsValidMonthDay(entry.RezMonth, entry.RezDay)) return false;
+                if (entry.RezMonth != jst.Month || entry.RezDay != jst.Day) return false;
+                if (entry.RezLastCelebratedYear == jst.Year) return false;
+                entry.RezLastCelebratedYear = jst.Year;
+                this.SaveLocked();
+                return true;
+            }
+        }
+    }
+
+    // 会話の中の自然な誕生日の申告を拾う。コマンド形式は要求しない。
+    // 他人の誕生日 (「○○の誕生日は…」) や質問は拾わない。
+    public static class BirthdayParser {
+        private static readonly string[] MonthNames = {
+            "january", "february", "march", "april", "may", "june",
+            "july", "august", "september", "october", "november", "december",
+        };
+
+        internal static bool IsForgetRequest(string? message) {
+            string text = message ?? "";
+            return Regex.IsMatch(text, @"誕生日を?忘れて")
+                || Regex.IsMatch(text, @"forget my birthday", RegexOptions.IgnoreCase);
+        }
+
+        // 申告があれば (month, day)。なければ null。jst は「今日/明日誕生日」用。
+        internal static (int Month, int Day)? Parse(string? message, DateTime jst) {
+            string text = (message ?? "").Trim();
+            if (text.Length == 0) return null;
+            // 質問・否定・他人の話は拾わない
+            if (Regex.IsMatch(text, @"誕生日(は)?(いつ|何日|何月)")) return null;
+            if (Regex.IsMatch(text, @"(彼|彼女|あの人|あいつ|友達|友人|母|父|兄|姉|弟|妹|娘|息子|妻|夫|旦那|嫁|子供|子ども)の誕生日")) return null;
+            if (Regex.IsMatch(text, @"誕生日じゃ(ない|ありません)")) return null;
+            // 「○○の誕生日は…」は他人の話。一人称のときだけ拾う。
+            if (Regex.IsMatch(text, @"(?<!私|僕|ぼく|俺|わたし|あたし|自分)の誕生日")) return null;
+
+            Match match;
+            // 「今日誕生日」「明日誕生日なんだ」
+            match = Regex.Match(text, @"(今日|きょう|明日|あした)(は|が)?(私の|僕の|ぼくの|俺の|わたしの)?誕生日");
+            if (!match.Success) match = Regex.Match(text, @"誕生日(は)?(今日|きょう|明日|あした)");
+            if (match.Success) {
+                DateTime date = (match.Groups[1].Value.StartsWith("明") || match.Groups[1].Value.StartsWith("あ"))
+                    ? jst.AddDays(1) : jst;
+                // 2つ目の形ではグループ1が「は」の場合があるので本文で判定し直す
+                if (text.Contains("明日") || text.Contains("あした")) date = jst.AddDays(1);
+                else date = jst;
+                return (date.Month, date.Day);
+            }
+            // 「私の誕生日は12月24日」「誕生日、12月24日だよ」「12月24日が誕生日」
+            match = Regex.Match(text,
+                @"(?:私|僕|ぼく|俺|わたし|あたし|自分)?の?誕生日(?:は|が|、|:|：)?\s*(\d{1,2})月(\d{1,2})日");
+            if (!match.Success) {
+                match = Regex.Match(text, @"(\d{1,2})月(\d{1,2})日(?:が|は)(?:私の|僕の|ぼくの|俺の|わたしの)?誕生日");
+            }
+            if (match.Success) {
+                int month = int.Parse(match.Groups[1].Value);
+                int day = int.Parse(match.Groups[2].Value);
+                return BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
+            }
+            // 英語: "my birthday is December 24" / "my birthday is 12/24"
+            match = Regex.Match(text, @"my birthday is (?:on )?([a-z]+) (\d{1,2})", RegexOptions.IgnoreCase);
+            if (match.Success) {
+                int month = Array.IndexOf(MonthNames, match.Groups[1].Value.ToLowerInvariant()) + 1;
+                int day = int.Parse(match.Groups[2].Value);
+                return month >= 1 && BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
+            }
+            match = Regex.Match(text, @"my birthday is (?:on )?(\d{1,2})/(\d{1,2})", RegexOptions.IgnoreCase);
+            if (match.Success) {
+                int month = int.Parse(match.Groups[1].Value);
+                int day = int.Parse(match.Groups[2].Value);
+                return BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
+            }
+            if (Regex.IsMatch(text, @"today is my birthday|it'?s my birthday today", RegexOptions.IgnoreCase)) {
+                return (jst.Month, jst.Day);
+            }
+            return null;
+        }
+
+        // プロフィールの Born 文字列から月日だけ取り出す (年は使わない)。
+        // 想定形式: "2007-06-15" / "6/15/2007" / "15/6/2007" は区別できないため
+        // スラッシュ形式は月/日/年として読む (SLの表示は米国式)。
+        internal static (int Month, int Day)? ParseBornOn(string? bornOn) {
+            string text = (bornOn ?? "").Trim();
+            if (text.Length == 0) return null;
+            Match match = Regex.Match(text, @"^(\d{4})-(\d{1,2})-(\d{1,2})");
+            if (match.Success) {
+                int month = int.Parse(match.Groups[2].Value);
+                int day = int.Parse(match.Groups[3].Value);
+                return BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
+            }
+            match = Regex.Match(text, @"^(\d{1,2})/(\d{1,2})/(\d{4})");
+            if (match.Success) {
+                int month = int.Parse(match.Groups[1].Value);
+                int day = int.Parse(match.Groups[2].Value);
+                return BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
+            }
+            match = Regex.Match(text, @"^(\d{1,2})-(\d{1,2})-(\d{4})");
+            if (match.Success) {
+                int month = int.Parse(match.Groups[1].Value);
+                int day = int.Parse(match.Groups[2].Value);
+                return BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
+            }
+            return null;
+        }
+    }
+}

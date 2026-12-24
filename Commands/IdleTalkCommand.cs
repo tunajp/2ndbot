@@ -93,6 +93,9 @@ namespace SecondBot.Client {
             this.memory = new ChatMemoryStore(botData.MemoryDirectory);
             this.shared = new SharedMemoryStore(botData.DirectoryPath);
             this.nameMemory = new NameMemoryStore(botData.MemoryDirectory);
+            this.birthdayMemory = new BirthdayMemoryStore(botData.MemoryDirectory);
+            // レズデイ (プロフィールの Born) の取得結果を受ける (issue #145)。
+            this.mclient.Avatars.AvatarPropertiesReply += this.OnAvatarPropertiesReply;
             this.chatApi = ChatApi.gemini;
         }
         public void setKeys(ChatApi chatApi, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model = null) {
@@ -160,6 +163,89 @@ namespace SecondBot.Client {
 
         // 本人が教えてくれた名前の読み方・呼び方 (UUIDごと)
         private readonly NameMemoryStore nameMemory;
+
+        // 会話で教えてくれた誕生日とレズデイの月日 (issue #145)
+        private readonly BirthdayMemoryStore birthdayMemory;
+        // 誕生日を覚えた直後の返答に添える一言の指示 (相手ごと、1回だけ)
+        private readonly HashSet<string> birthdayLearnedPending = new HashSet<string>();
+        // レズデイ取得を今日もう頼んだ相手と、返事待ちの文脈
+        private readonly Dictionary<string, DateTime> rezDayRequestedOn = new Dictionary<string, DateTime>();
+        private readonly Dictionary<string, (string Name, int Type, string Language)> rezDayPending = new Dictionary<string, (string, int, string)>();
+        private readonly object birthdayGate = new object();
+
+        // 会話の中の誕生日の申告を拾って保存する。返答は通常の会話に任せ、
+        // 覚えたことと消し方は返答へ自然に添えるよう指示を予約する。
+        // 「誕生日を忘れて」だけはここで処理して true を返す。
+        private bool TryHandleBirthday(UUID fromUUID, string fromName, string message, int type) {
+            DateTime jst = DateTime.UtcNow.AddHours(9);
+            if (BirthdayParser.IsForgetRequest(message)) {
+                bool removed = this.birthdayMemory.ClearBirthday(fromUUID);
+                Console.WriteLine("birthday: forgotten=" + removed + " from=" + fromName);
+                this.mclient.Say(fromUUID, removed
+                    ? "わかった、誕生日は忘れたよ。また教えてくれたら覚えるね。"
+                    : "誕生日はまだ覚えてなかったよ。", 0, type);
+                return true;
+            }
+            var parsed = BirthdayParser.Parse(message, jst);
+            if (parsed != null) {
+                bool saved = this.birthdayMemory.SetBirthday(
+                    fromUUID, fromName, parsed.Value.Month, parsed.Value.Day, fromIm: type == 1);
+                Console.WriteLine("birthday: learned=" + parsed.Value.Month + "-" + parsed.Value.Day
+                    + " saved=" + saved + " channel=" + (type == 1 ? "im" : "public")
+                    + " from=" + fromName);
+                if (saved) {
+                    lock (this.birthdayGate) this.birthdayLearnedPending.Add(fromUUID.ToString());
+                }
+            }
+            this.MaybeRequestRezDay(fromUUID, fromName, message, type, jst);
+            return false;
+        }
+
+        // レズデイが未取得なら、1日1回までプロフィールを問い合わせる。
+        private void MaybeRequestRezDay(UUID fromUUID, string fromName, string message, int type, DateTime jst) {
+            if (fromUUID == this.mclient.Self.AgentID) return;
+            var entry = this.birthdayMemory.Get(fromUUID);
+            if (entry != null && entry.RezMonth != 0) return;
+            lock (this.birthdayGate) {
+                string key = fromUUID.ToString();
+                if (this.rezDayRequestedOn.TryGetValue(key, out var on) && on.Date == jst.Date) return;
+                this.rezDayRequestedOn[key] = jst;
+                this.rezDayPending[key] = (fromName, type, this.ReplyLanguage(message));
+            }
+            Console.WriteLine("rezday: requesting profile from=" + fromName);
+            try {
+                this.mclient.Avatars.RequestAvatarProperties(fromUUID);
+            } catch (Exception e) {
+                Console.WriteLine("rezday: request failed: " + e.Message);
+            }
+        }
+
+        private void OnAvatarPropertiesReply(object? sender, AvatarPropertiesReplyEventArgs e) {
+            string bornOn = e.Properties.BornOn ?? "";
+            var parsed = BirthdayParser.ParseBornOn(bornOn);
+            (string Name, int Type, string Language)? pending = null;
+            lock (this.birthdayGate) {
+                if (this.rezDayPending.TryGetValue(e.AvatarID.ToString(), out var p)) {
+                    pending = p;
+                    this.rezDayPending.Remove(e.AvatarID.ToString());
+                }
+            }
+            string name = pending?.Name ?? "";
+            // 年はログにも保存にも出さない。月日だけ。
+            Console.WriteLine("rezday: born=" + (parsed == null ? "unparsed" : parsed.Value.Month + "-" + parsed.Value.Day)
+                + " from=" + name);
+            if (parsed == null) return;
+            this.birthdayMemory.SetRezDay(e.AvatarID, name, parsed.Value.Month, parsed.Value.Day);
+            // 問い合わせのきっかけになった会話が今日のレズデイなら、その場でお祝いする。
+            DateTime jst = DateTime.UtcNow.AddHours(9);
+            if (pending != null && this.birthdayMemory.TryCelebrateRezDay(e.AvatarID, jst)) {
+                Console.WriteLine("rezday: celebrate channel=" + (pending.Value.Type == 1 ? "im" : "public")
+                    + " from=" + name);
+                this.mclient.Say(e.AvatarID, pending.Value.Language == "en"
+                    ? "Happy Rez Day! Congratulations on your Second Life anniversary!"
+                    : "今日はレズデイだね！おめでとう！", 0, pending.Value.Type);
+            }
+        }
 
         // 取扱説明書の版。内容を大きく変えたら上げる。
         // 仲いい人が話しかけてきたときに、新しい版の案内を1回だけIMする。
@@ -524,6 +610,11 @@ namespace SecondBot.Client {
                 this.LastChatAt = DateTime.Now;
                 return;
             }
+            // 誕生日はコマンドでなく会話からさりげなく拾う (issue #145)。
+            if (this.TryHandleBirthday(fromUUID, fromName, message, type)) {
+                this.LastChatAt = DateTime.Now;
+                return;
+            }
             this.DeliverPendingMessages(fromUUID);
             this.MaybeOfferManual(fromUUID);
 
@@ -819,7 +910,27 @@ namespace SecondBot.Client {
                 Console.WriteLine("seasonal greeting: event=" + seasonalEvent.Key
                     + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
             }
+            // 誕生日・レズデイ (issue #145)。ボイスは話者を分けられないので対象外。
+            // IMで教えてもらった誕生日はIMでのみお祝いする (公開で明かさない)。
+            string birthdayInstruction = "";
+            if (!isVoice) {
+                DateTime jst = DateTime.UtcNow.AddHours(9);
+                bool learned;
+                lock (this.birthdayGate) learned = this.birthdayLearnedPending.Remove(fromUUID.ToString());
+                if (learned) {
+                    birthdayInstruction += "\n相手が誕生日を教えてくれました。覚えておいて当日にお祝いする旨と、忘れてほしくなったら「誕生日を忘れて」と言えば消せることを、会話の流れの中で自然に一言だけ添えてください。定型の案内文のようにせず、誕生日について尋問しないでください。";
+                }
+                if (this.birthdayMemory.TryCelebrateBirthday(fromUUID, jst, isIm: type == 1)) {
+                    Console.WriteLine("birthday: celebrate channel=" + (type == 1 ? "im" : "public"));
+                    birthdayInstruction += "\n今日は相手の誕生日です。返答の中で自然にお祝いしてください。年齢や生まれた年は聞かないでください。";
+                }
+                if (this.birthdayMemory.TryCelebrateRezDay(fromUUID, jst)) {
+                    Console.WriteLine("rezday: celebrate channel=" + (type == 1 ? "im" : "public"));
+                    birthdayInstruction += "\n今日は相手のレズデイ（Second Lifeのアカウント作成記念日）です。返答の中で自然にお祝いしてください。";
+                }
+            }
             return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + TimeInstruction()
+                + birthdayInstruction
                 + (seasonalEvent != null ? SeasonalGreeting.Instruction(seasonalEvent) : "")
                 + (sleepyJst != null ? SleepyLateNight.Instruction() : "")
                 + (repeat != null ? RepeatQuestion.Instruction() : "")

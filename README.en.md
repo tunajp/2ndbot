@@ -380,6 +380,14 @@ Edits are picked up without a restart.
 - Per-person conversation memory in
   `bots/<firstname>_<lastname>/memory/<UUID>.json`, summarized and folded
   after 24 turns. Saying 「関係を解消」 erases that person's memory
+- Birthdays and Rez Days: if someone mentions their birthday in conversation
+  ("my birthday is December 24"), only the month and day are kept in
+  `memory/birthdays.json` (never the year, and the BOT never asks) and
+  celebrated on the day (Japan time). A birthday told in IM is celebrated
+  only in IM, never revealed in local chat. Saying "forget my birthday"
+  erases it. Rez Day (account creation date) month/day is read from the
+  public profile and celebrated on the day. Each is celebrated once a year
+  per person
 - Natural actions: invited in local chat, the BOT may choose to act
   (sit on a dance pad, dance solo, wander, stand, stop, rest). Not in IM,
   and strong operations like teleport or exit never run from natural text
