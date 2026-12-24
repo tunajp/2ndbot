@@ -1473,6 +1473,8 @@ namespace SecondBot.Client {
             try {
                 // 誕生日・レズデイの自分からIMでのお祝い (内部で10分間隔)。
                 this.idletalkcommand?.CheckProactiveCelebrations();
+                // BOT単独のSNS投稿の下書き (内部で10分間隔、1日1回まで)。
+                this.idletalkcommand?.CheckSocialDraft();
             } catch (Exception ex) {
                 Console.WriteLine("proactive celebration: " + ex.Message);
             }

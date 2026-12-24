@@ -342,6 +342,16 @@ JSON keeps the previous settings.
   reached, the BOT stops replying. Throttling and cap hits are logged
   as `rate limit:` lines
 
+### social.json (the bot's own social-media post drafts)
+
+The bot writes a short social-media post in its own words, from its own activity (where it was, that it talked with someone, an anniversary it learned, and so on). It is not ghost-written by the operator. **Nothing is actually posted yet; drafts appear in the diagnostic log as `social: draft=...` and are saved as simple Markdown (a date heading plus the body) in `log/diary/YYYY-MM-DD.md` in the BOT folder**, so they can later be posted to X, Instagram, and future social networks. If that day's file already exists, the draft is appended instead of overwriting it.
+
+- Materials are abstracted facts only. Personal names, UUIDs, IM contents, and message-board contents never enter the materials or the generation prompt. Headcounts stay vague, and anniversary dates and people are not passed along
+- If a generated draft contains anything UUID-like, an email address, a URL, a phone-number-like string, or an @mention, it is discarded and only the reason is logged as `social: rejected reason=...`
+- On days with no material (talked with nobody, etc.) it writes nothing, so there is no stream of "it was quiet today" posts
+- At most once a day (at or after 21:00 JST; the hour and interval are configurable, the count is not). Generation uses the same AI as conversation (Gemini/ChatGPT) and counts toward the daily API limit
+- Settings live in `social.json` in the BOT folder (see `samples/social_sample.en.json`). `enabled: false` is the kill switch, and `mode: "off"` also stops it. `mode: "post"` (real posting) is not implemented yet and still only drafts. Edits apply without restart
+
 ### random-speech.json (random topics) and gestures.json
 
 When things are quiet, the BOT brings up one topic from an RSS feed.

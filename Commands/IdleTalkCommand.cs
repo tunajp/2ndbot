@@ -97,6 +97,8 @@ namespace SecondBot.Client {
             this.nameMemory = new NameMemoryStore(botData.MemoryDirectory);
             this.birthdayMemory = new BirthdayMemoryStore(botData.MemoryDirectory);
             this.timezoneMemory = new TimezoneMemoryStore(botData.MemoryDirectory);
+            this.socialSettings = new SocialSettingsStore(botData.SocialPath);
+            this.socialState = new SocialStateStore(botData.MemoryDirectory);
             // レズデイ (プロフィールの Born) の取得結果を受ける (issue #145)。
             this.mclient.Avatars.AvatarPropertiesReply += this.OnAvatarPropertiesReply;
             this.chatApi = ChatApi.gemini;
@@ -197,6 +199,30 @@ namespace SecondBot.Client {
         // 値は覚えた根拠の表示名 (都市名 or UTC+X)。
         private readonly Dictionary<string, string> timezoneLearnedPending = new Dictionary<string, string>();
 
+        // BOT単独のSNS投稿の下書き (改善案id53)。材料は抽象化した事実だけ。
+        private readonly SocialSettingsStore socialSettings;
+        private readonly SocialStateStore socialState;
+        private readonly object socialGate = new object();
+        private string socialActivityDateJst = "";
+        private readonly HashSet<string> socialTalkedWith = new HashSet<string>();
+        private int socialLearnedCount;
+        private int socialCelebratedCount;
+        private DateTime lastSocialCheckUtc = DateTime.MinValue;
+        private bool socialPostModeWarned;
+
+        private void RecordSocialActivity(Action record) {
+            string todayJst = DateTime.UtcNow.AddHours(9).ToString("yyyy-MM-dd");
+            lock (this.socialGate) {
+                if (this.socialActivityDateJst != todayJst) {
+                    this.socialActivityDateJst = todayJst;
+                    this.socialTalkedWith.Clear();
+                    this.socialLearnedCount = 0;
+                    this.socialCelebratedCount = 0;
+                }
+                record();
+            }
+        }
+
         // 相手の現地時間。タイムゾーン不明なら日本時間。
         private DateTime PartnerLocalNow(UUID fromUUID) =>
             TimezoneMemoryStore.LocalNow(DateTime.UtcNow,
@@ -255,6 +281,7 @@ namespace SecondBot.Client {
                     + " from=" + fromName);
                 if (saved) {
                     lock (this.birthdayGate) this.birthdayLearnedPending.Add(fromUUID.ToString());
+                    this.RecordSocialActivity(() => this.socialLearnedCount++);
                 }
             }
             this.MaybeRequestRezDay(fromUUID, fromName, message, type, localNow);
@@ -300,6 +327,7 @@ namespace SecondBot.Client {
             // 今日かどうかは相手の現地時間で判定する (不明なら日本時間)。
             DateTime localNow = this.PartnerLocalNow(e.AvatarID);
             if (pending != null && this.birthdayMemory.TryCelebrateRezDay(e.AvatarID, localNow)) {
+                this.RecordSocialActivity(() => this.socialCelebratedCount++);
                 Console.WriteLine("rezday: celebrate channel=" + (pending.Value.Type == 1 ? "im" : "public")
                     + " from=" + name);
                 this.mclient.Say(e.AvatarID, pending.Value.Language == "en"
@@ -345,11 +373,13 @@ namespace SecondBot.Client {
                 }
                 if (decision == ProactiveCelebration.Decision.SendBirthday
                         && this.birthdayMemory.TryCelebrateBirthday(uuid, localNow, isIm: true)) {
+                    this.RecordSocialActivity(() => this.socialCelebratedCount++);
                     Console.WriteLine("birthday: proactive im friend="
                         + (isSlFriend ? "online" : "nonfriend") + " from=" + name);
                     this.mclient.Say(uuid, ProactiveCelebration.BirthdayMessage(name), 0, 1);
                 } else if (decision == ProactiveCelebration.Decision.SendRezDay
                         && this.birthdayMemory.TryCelebrateRezDay(uuid, localNow)) {
+                    this.RecordSocialActivity(() => this.socialCelebratedCount++);
                     Console.WriteLine("rezday: proactive im friend="
                         + (isSlFriend ? "online" : "nonfriend") + " from=" + name);
                     this.mclient.Say(uuid, ProactiveCelebration.RezDayMessage(name), 0, 1);
@@ -627,54 +657,123 @@ namespace SecondBot.Client {
             return sb.ToString();
         }
 
+
+        // Gemini/ChatGPT共通の単発生成 (記憶要約・SNS下書き用)。
+        // 使えるキーがなければ null。
+        private async Task<string?> GenerateTextAsync(string prompt, int maxTokens) {
+            bool useGemini = this.chatApi == ChatApi.gemini
+                ? !string.IsNullOrEmpty(this.gemini_apikey)
+                : string.IsNullOrEmpty(this.openai_apikey) && !string.IsNullOrEmpty(this.gemini_apikey);
+            if (!useGemini && string.IsNullOrEmpty(this.openai_apikey)) return null;
+            if (useGemini) {
+                var requestObject = new {
+                    contents = new[] {
+                        new {
+                            role = "user",
+                            parts = new[] { new { text = prompt } }
+                        }
+                    },
+                    generationConfig = new { maxOutputTokens = maxTokens }
+                };
+                string json = System.Text.Json.JsonSerializer.Serialize(requestObject);
+                string responseText = await this.geminiClient!.GenerateContentAsync(json);
+                string text = "";
+                using (var document = System.Text.Json.JsonDocument.Parse(responseText)) {
+                    var candidates = document.RootElement.GetProperty("candidates");
+                    if (candidates.GetArrayLength() > 0
+                        && candidates[0].TryGetProperty("content", out var content)
+                        && content.TryGetProperty("parts", out var parts)) {
+                        foreach (var part in parts.EnumerateArray()) {
+                            if (part.TryGetProperty("text", out var textElement)) {
+                                text += textElement.GetString();
+                            }
+                        }
+                    }
+                }
+                return text;
+            }
+            var messages = new List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage> {
+                Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(prompt)
+            };
+            return await this.ChatGptCompleteAsync(messages, maxTokens);
+        }
+
+        // BOT単独のSNS投稿の下書き (改善案id53)。既存の1秒タイマーから
+        // 呼ばれるが、内部で10分間隔に間引く。実投稿はせず、診断ログと
+        // log/diary/YYYY-MM-DD.md に下書きを出す。材料がない日は書かない。
+        internal void CheckSocialDraft() {
+            DateTime utcNow = DateTime.UtcNow;
+            if ((utcNow - this.lastSocialCheckUtc).TotalMinutes < 10) return;
+            this.lastSocialCheckUtc = utcNow;
+            var settings = this.socialSettings.Current;
+            if (settings.ModeValue == "post" && !this.socialPostModeWarned) {
+                this.socialPostModeWarned = true;
+                Console.WriteLine("social: mode=post is not implemented yet, draft only");
+            }
+            DateTime nowJst = utcNow.AddHours(9);
+            SocialMaterials materials;
+            lock (this.socialGate) {
+                bool today = this.socialActivityDateJst == nowJst.ToString("yyyy-MM-dd");
+                materials = new SocialMaterials {
+                    Place = this.mclient.Network.CurrentSim?.Name ?? "",
+                    TalkedWithCount = today ? this.socialTalkedWith.Count : 0,
+                    LearnedAnniversaryCount = today ? this.socialLearnedCount : 0,
+                    CelebratedCount = today ? this.socialCelebratedCount : 0,
+                };
+            }
+            var decision = SocialDraft.Decide(settings, nowJst,
+                this.socialState.LastDraftDateJst, materials);
+            if (decision != SocialDraft.Decision.Draft) {
+                if (decision == SocialDraft.Decision.NoMaterial)
+                    Console.WriteLine("social: skipped reason=no-material");
+                return;
+            }
+            // 生成前に今日の分として記録する (失敗しても連投・再試行嵐にしない)。
+            this.socialState.MarkDraftDateJst(nowJst.ToString("yyyy-MM-dd"));
+            int dailyLimit = this.securitySettings.Current.DailyApiLimitValue;
+            if (!this.replyRateLimiter.TryCountDaily(utcNow, dailyLimit)) {
+                Console.WriteLine("social: skipped reason=daily-api-limit");
+                return;
+            }
+            _ = this.GenerateSocialDraftAsync(materials, nowJst.ToString("yyyy-MM-dd"));
+        }
+
+        private async Task GenerateSocialDraftAsync(SocialMaterials materials, string dateJst) {
+            try {
+                string prompt = SocialDraft.BuildPrompt(
+                    this.displayName, this.firstPerson, materials, this.lang.Language);
+                string? draft = await this.GenerateTextAsync(prompt, 512);
+                if (draft == null) {
+                    Console.WriteLine("social: skipped reason=no-api-key");
+                    return;
+                }
+                string? reject = SocialDraft.RejectReason(draft);
+                if (reject != null) {
+                    Console.WriteLine("social: rejected reason=" + reject);
+                    return;
+                }
+                Console.WriteLine("social: draft=" + SocialDraft.OneLine(draft));
+                string diaryPath = SocialDraft.WriteDiaryFile(
+                    this.botData.LogDirectory, dateJst, draft);
+                Console.WriteLine("social: diary=" + diaryPath);
+            } catch (Exception e) {
+                Console.WriteLine("social: draft error: " + e.Message);
+            }
+        }
+
         private async Task CompactMemoryAsync(UUID fromUUID, string fromName) {
             var begin = this.memory.BeginCompaction(fromUUID);
             if (begin == null) return;
             var (oldSummary, foldTurns, foldCount) = begin.Value;
             try {
-                bool useGemini = this.chatApi == ChatApi.gemini
-                    ? !string.IsNullOrEmpty(this.gemini_apikey)
-                    : string.IsNullOrEmpty(this.openai_apikey) && !string.IsNullOrEmpty(this.gemini_apikey);
-                if (!useGemini && string.IsNullOrEmpty(this.openai_apikey)) {
+                string prompt = BuildSummaryPrompt(this.displayName, fromName, oldSummary, foldTurns);
+                string? generated = await this.GenerateTextAsync(prompt, 2048);
+                if (generated == null) {
                     // 要約に使うキーがなければ、会話を残したまま次回に回す
                     this.memory.CancelCompaction(fromUUID);
                     return;
                 }
-                string prompt = BuildSummaryPrompt(this.displayName, fromName, oldSummary, foldTurns);
-                string summary;
-                if (useGemini) {
-                    var requestObject = new {
-                        contents = new[] {
-                            new {
-                                role = "user",
-                                parts = new[] { new { text = prompt } }
-                            }
-                        },
-                        generationConfig = new {
-                            maxOutputTokens = 2048
-                        }
-                    };
-                    string json = System.Text.Json.JsonSerializer.Serialize(requestObject);
-                    string responseText = await this.geminiClient!.GenerateContentAsync(json);
-                    summary = "";
-                    using (var document = System.Text.Json.JsonDocument.Parse(responseText)) {
-                        var candidates = document.RootElement.GetProperty("candidates");
-                        if (candidates.GetArrayLength() > 0
-                            && candidates[0].TryGetProperty("content", out var content)
-                            && content.TryGetProperty("parts", out var parts)) {
-                            foreach (var part in parts.EnumerateArray()) {
-                                if (part.TryGetProperty("text", out var textElement)) {
-                                    summary += textElement.GetString();
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    var messages = new List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage> {
-                        Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(prompt)
-                    };
-                    summary = await this.ChatGptCompleteAsync(messages, 2048);
-                }
+                string summary = generated;
                 if (summary.Trim().Length == 0) {
                     throw new Exception("summary API returned empty summary");
                 }
@@ -697,6 +796,8 @@ namespace SecondBot.Client {
 
         public override void Execute(UUID fromUUID, string fromName, string message ,int type) {
             this.LastIncomingAt = DateTime.Now;
+            if (fromUUID != UUID.Zero && fromUUID != this.mclient.Self.AgentID)
+                this.RecordSocialActivity(() => this.socialTalkedWith.Add(fromUUID.ToString()));
             // エラーメッセージっぽいのと日本語が含まれないのはチャットから除外
             if (message.Contains("User not online")) {
                 return;
@@ -1085,10 +1186,12 @@ namespace SecondBot.Client {
                     birthdayInstruction += "\n相手が誕生日を教えてくれました。覚えておいて当日にお祝いする旨と、忘れてほしくなったら「誕生日を忘れて」と言えば消せることを、会話の流れの中で自然に一言だけ添えてください。定型の案内文のようにせず、誕生日について尋問しないでください。";
                 }
                 if (this.birthdayMemory.TryCelebrateBirthday(fromUUID, localNow, isIm: type == 1)) {
+                    this.RecordSocialActivity(() => this.socialCelebratedCount++);
                     Console.WriteLine("birthday: celebrate channel=" + (type == 1 ? "im" : "public"));
                     birthdayInstruction += "\n今日は相手の誕生日です。返答の中で自然にお祝いしてください。年齢や生まれた年は聞かないでください。";
                 }
                 if (this.birthdayMemory.TryCelebrateRezDay(fromUUID, localNow)) {
+                    this.RecordSocialActivity(() => this.socialCelebratedCount++);
                     Console.WriteLine("rezday: celebrate channel=" + (type == 1 ? "im" : "public"));
                     birthdayInstruction += "\n今日は相手のレズデイ（Second Lifeのアカウント作成記念日）です。返答の中で自然にお祝いしてください。";
                 }

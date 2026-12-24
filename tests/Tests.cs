@@ -77,6 +77,9 @@ public class UnitTests {
     public void BirthdayMemory() => BirthdayMemoryTests.Run();
 
     [Fact]
+    public void SocialDraft() => SocialDraftTests.Run();
+
+    [Fact]
     public void TimezoneMemory() => TimezoneMemoryTests.Run();
 
     [Fact]
@@ -119,10 +122,11 @@ public class UnitTests {
         foreach (string name in new[] {
                 "friends_sample.json", "patrol_sample.json", "dances_sample.json",
                 "gestures_sample.json", "random-speech_sample.json",
-                "security_sample.json",
+                "security_sample.json", "social_sample.json",
                 "friends_sample.en.json", "patrol_sample.en.json",
                 "dances_sample.en.json", "gestures_sample.en.json",
-                "random-speech_sample.en.json", "security_sample.en.json" }) {
+                "random-speech_sample.en.json", "security_sample.en.json",
+                "social_sample.en.json" }) {
             using var doc = System.Text.Json.JsonDocument.Parse(
                 File.ReadAllText(Path.Combine(dir!, "samples", name)));
         }
