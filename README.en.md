@@ -387,7 +387,12 @@ Edits are picked up without a restart.
   only in IM, never revealed in local chat. Saying "forget my birthday"
   erases it. Rez Day (account creation date) month/day is read from the
   public profile and celebrated on the day. Each is celebrated once a year
-  per person
+  per person. If the day is nearly over (past 8pm in their local time)
+  and they have not been celebrated yet, the BOT sends a congratulatory IM
+  on its own: SL friends only while they are online (offline friends are
+  skipped for that day), non-friends get the IM queued for their next
+  login. This only applies to people who told the BOT their birthday, and
+  to Rez Days of people the BOT has talked with
 - Time zones: if someone mentions where they are in conversation
   ("I live in London", "I'm UTC+1", "it's late night here"), their time
   zone is kept in `memory/timezones.json` and birthday/Rez Day checks and

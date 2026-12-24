@@ -72,5 +72,38 @@ public static class BirthdayMemoryTests {
         } finally {
             Directory.Delete(dir, recursive: true);
         }
+
+        // 自分からIMでお祝いする判定 (現地20時以降、フレンドはオンラインのみ)
+        var entry2 = new BirthdayEntry { Month = 12, Day = 24, RezMonth = 6, RezDay = 15 };
+        var evening = new DateTime(2026, 12, 24, 20, 30, 0);
+        // 20時前は送らない
+        Assert.Equal(ProactiveCelebration.Decision.None,
+            ProactiveCelebration.Decide(entry2, evening.AddHours(-1), false, false, true));
+        // フレンドじゃない人はオンライン不明でも送っておく
+        Assert.Equal(ProactiveCelebration.Decision.SendBirthday,
+            ProactiveCelebration.Decide(entry2, evening, false, false, true));
+        // SLフレンドはオンラインのときだけ。オフラインなら諦める
+        Assert.Equal(ProactiveCelebration.Decision.SendBirthday,
+            ProactiveCelebration.Decide(entry2, evening, true, true, true));
+        Assert.Equal(ProactiveCelebration.Decision.FriendOffline,
+            ProactiveCelebration.Decide(entry2, evening, true, false, true));
+        // 会話で既にお祝い済みなら送らない
+        entry2.LastCelebratedYear = 2026;
+        Assert.Equal(ProactiveCelebration.Decision.None,
+            ProactiveCelebration.Decide(entry2, evening, false, false, true));
+        entry2.LastCelebratedYear = 0;
+        // 別の日は送らない
+        Assert.Equal(ProactiveCelebration.Decision.None,
+            ProactiveCelebration.Decide(entry2, evening.AddDays(1), false, false, true));
+        // レズデイは話したことがある人だけ
+        var rezEvening = new DateTime(2026, 6, 15, 21, 0, 0);
+        Assert.Equal(ProactiveCelebration.Decision.SendRezDay,
+            ProactiveCelebration.Decide(entry2, rezEvening, false, false, true));
+        Assert.Equal(ProactiveCelebration.Decision.None,
+            ProactiveCelebration.Decide(entry2, rezEvening, false, false, false));
+        // 誕生日とレズデイが同じ日なら誕生日を優先
+        var both = new BirthdayEntry { Month = 6, Day = 15, RezMonth = 6, RezDay = 15 };
+        Assert.Equal(ProactiveCelebration.Decision.SendBirthday,
+            ProactiveCelebration.Decide(both, rezEvening, false, false, true));
     }
 }

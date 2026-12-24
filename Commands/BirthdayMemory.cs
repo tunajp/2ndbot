@@ -177,6 +177,27 @@ namespace SecondBot.Client {
             }
         }
 
+        // 全員の控え (自分からIMでお祝いする定期チェック用)。
+        public List<(UUID Uuid, BirthdayEntry Entry)> All() {
+            lock (this.lockObject) {
+                this.ReloadLocked();
+                var result = new List<(UUID, BirthdayEntry)>();
+                foreach (var pair in this.data.Birthdays) {
+                    if (pair.Value == null || !UUID.TryParse(pair.Key, out var uuid)) continue;
+                    var e = pair.Value;
+                    result.Add((uuid, new BirthdayEntry {
+                        DisplayName = e.DisplayName ?? "",
+                        Month = e.Month, Day = e.Day, Source = e.Source ?? "",
+                        LastCelebratedYear = e.LastCelebratedYear,
+                        RezMonth = e.RezMonth, RezDay = e.RezDay,
+                        RezLastCelebratedYear = e.RezLastCelebratedYear,
+                        Updated = e.Updated ?? "",
+                    }));
+                }
+                return result;
+            }
+        }
+
         // 相手の現地時間 (不明なら日本時間) で今日がレズデイなら true
         // (公開情報なのでチャンネル不問)。
         public bool TryCelebrateRezDay(UUID uuid, DateTime localNow) {
@@ -286,5 +307,43 @@ namespace SecondBot.Client {
             }
             return null;
         }
+    }
+
+    // 近くにいない相手へ、自分からIMでお祝いする判定 (issue #145 の続き)。
+    // その人の現地時間で当日の夜 (20時以降) になってもまだお祝いして
+    // いなければ、IMでお祝いを送る。
+    // - SLフレンド: オンラインが見えるので、オンラインのときだけ送る。
+    //   オフラインならその日は諦める (溜めて遅れて届けない)。
+    // - フレンドじゃない人: オンラインか分からないのでIMで送っておく
+    //   (次にログインしたときに届く)。対象は自分で誕生日を教えてくれた人と、
+    //   話したことがある人 (レズデイ) に限る。
+    // 会話の中で既にお祝い済み (LastCelebratedYear が今年) なら送らない。
+    public static class ProactiveCelebration {
+        // 現地時間でこの時刻を過ぎたら「日が終わりに近い」とみなす。
+        public const int SendFromHour = 20;
+
+        public enum Decision { None, SendBirthday, SendRezDay, FriendOffline }
+
+        internal static Decision Decide(BirthdayEntry entry, DateTime localNow,
+                bool isSlFriend, bool isOnline, bool hasTalked) {
+            if (localNow.Hour < SendFromHour) return Decision.None;
+            bool birthdayDue = BirthdayMemoryStore.IsValidMonthDay(entry.Month, entry.Day)
+                && entry.Month == localNow.Month && entry.Day == localNow.Day
+                && entry.LastCelebratedYear != localNow.Year;
+            bool rezDayDue = hasTalked
+                && BirthdayMemoryStore.IsValidMonthDay(entry.RezMonth, entry.RezDay)
+                && entry.RezMonth == localNow.Month && entry.RezDay == localNow.Day
+                && entry.RezLastCelebratedYear != localNow.Year;
+            if (!birthdayDue && !rezDayDue) return Decision.None;
+            if (isSlFriend && !isOnline) return Decision.FriendOffline;
+            return birthdayDue ? Decision.SendBirthday : Decision.SendRezDay;
+        }
+
+        // お祝い文。相手の言語は保存していないので日英併記で温かく。
+        internal static string BirthdayMessage(string displayName) =>
+            "お誕生日おめでとう！🎂 素敵な一年になりますように。Happy birthday! Wishing you a wonderful year ahead!";
+
+        internal static string RezDayMessage(string displayName) =>
+            "今日はレズデイだね、おめでとう！🎉 Happy Rez Day! Congratulations on your Second Life anniversary!";
     }
 }

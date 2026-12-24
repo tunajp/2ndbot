@@ -292,6 +292,55 @@ namespace SecondBot.Client {
             }
         }
 
+        // 近くにいない相手への、自分からIMでのお祝い (issue #145 の続き)。
+        // 既存の1秒タイマーから呼ばれるが、内部で10分間隔に間引く。
+        // その人の現地時間で当日の20時以降、まだお祝いしていなければIMする。
+        // SLフレンドはオンラインのときだけ (オフラインならその日は諦める)、
+        // フレンドじゃない人はオンラインか分からないのでIMで送っておく。
+        private DateTime lastProactiveCheckUtc = DateTime.MinValue;
+        private readonly HashSet<string> proactiveOfflineLogged = new HashSet<string>();
+
+        internal void CheckProactiveCelebrations() {
+            DateTime utcNow = DateTime.UtcNow;
+            if ((utcNow - this.lastProactiveCheckUtc).TotalMinutes < 10) return;
+            this.lastProactiveCheckUtc = utcNow;
+            if (!this.mclient.Network.Connected) return;
+            foreach (var (uuid, entry) in this.birthdayMemory.All()) {
+                if (uuid == this.mclient.Self.AgentID) continue;
+                DateTime localNow = TimezoneMemoryStore.LocalNow(utcNow,
+                    this.timezoneMemory.Get(uuid)?.OffsetMinutes);
+                // オンライン判定はSLフレンドだけ可能 (FriendList の IsOnline)。
+                bool isSlFriend = this.mclient.Friends.FriendList.TryGetValue(uuid, out var friendInfo);
+                bool isOnline = isSlFriend && friendInfo.IsOnline;
+                bool hasTalked = this.memory.GetTurns(uuid).Count > 0
+                    || this.memory.GetSummary(uuid).Trim().Length > 0;
+                var decision = ProactiveCelebration.Decide(
+                    entry, localNow, isSlFriend, isOnline, hasTalked);
+                string name = entry.DisplayName;
+                if (decision == ProactiveCelebration.Decision.FriendOffline) {
+                    // オフラインのフレンドはその日は諦める。ログは相手・日ごとに1回だけ。
+                    string key = uuid + ":" + localNow.ToString("yyyy-MM-dd");
+                    lock (this.birthdayGate) {
+                        if (this.proactiveOfflineLogged.Add(key)) {
+                            Console.WriteLine("birthday: proactive skipped (friend offline) from=" + name);
+                        }
+                    }
+                    continue;
+                }
+                if (decision == ProactiveCelebration.Decision.SendBirthday
+                        && this.birthdayMemory.TryCelebrateBirthday(uuid, localNow, isIm: true)) {
+                    Console.WriteLine("birthday: proactive im friend="
+                        + (isSlFriend ? "online" : "nonfriend") + " from=" + name);
+                    this.mclient.Say(uuid, ProactiveCelebration.BirthdayMessage(name), 0, 1);
+                } else if (decision == ProactiveCelebration.Decision.SendRezDay
+                        && this.birthdayMemory.TryCelebrateRezDay(uuid, localNow)) {
+                    Console.WriteLine("rezday: proactive im friend="
+                        + (isSlFriend ? "online" : "nonfriend") + " from=" + name);
+                    this.mclient.Say(uuid, ProactiveCelebration.RezDayMessage(name), 0, 1);
+                }
+            }
+        }
+
         // 取扱説明書の版。内容を大きく変えたら上げる。
         // 仲いい人が話しかけてきたときに、新しい版の案内を1回だけIMする。
         private const int ManualVersion = 2;

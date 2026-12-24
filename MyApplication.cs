@@ -1471,6 +1471,12 @@ namespace SecondBot.Client {
                 Console.WriteLine("stuck watchdog: " + ex.Message);
             }
             try {
+                // 誕生日・レズデイの自分からIMでのお祝い (内部で10分間隔)。
+                this.idletalkcommand?.CheckProactiveCelebrations();
+            } catch (Exception ex) {
+                Console.WriteLine("proactive celebration: " + ex.Message);
+            }
+            try {
                 this.AutoChatMode();
                 this.AutonomousBehavior();
             } catch (Exception ex) {
