@@ -15,6 +15,8 @@ namespace SecondBot.Client {
     // - レズデイは公開情報なので公開チャットでもお祝いしてよい。
     // - お祝い済みの年をファイルに記録し、再起動後も年1回だけ。
     // - 「誕生日を忘れて」で誕生日を消せる (レズデイは公開情報のため対象外)。
+    // - 抽出パターンは言語ファイル (lang/*.json の extract) 側にあり、
+    //   全言語分を和集合で使う。言語ファイル追加でその言語にも対応する。
     //
     // ファイル: memory/birthdays.json (壊れたJSONは無視して前の内容を保つ)
 
@@ -216,67 +218,70 @@ namespace SecondBot.Client {
 
     // 会話の中の自然な誕生日の申告を拾う。コマンド形式は要求しない。
     // 他人の誕生日 (「○○の誕生日は…」) や質問は拾わない。
+    // 抽出パターンは言語ファイルの extract セクションにあり、全言語分を
+    // 和集合で使う (lang/fr.json を足せばその言語でも拾える)。
     public static class BirthdayParser {
-        private static readonly string[] MonthNames = {
-            "january", "february", "march", "april", "may", "june",
-            "july", "august", "september", "october", "november", "december",
-        };
+        private static readonly Lazy<Lang> DefaultLang =
+            new Lazy<Lang>(() => Lang.Load(null, null));
 
-        internal static bool IsForgetRequest(string? message) {
+        internal static bool IsForgetRequest(string? message, Lang? lang = null) {
             string text = message ?? "";
-            return Regex.IsMatch(text, @"誕生日を?忘れて")
-                || Regex.IsMatch(text, @"forget my birthday", RegexOptions.IgnoreCase);
+            return Lang.MatchesAny(text,
+                (lang ?? DefaultLang.Value).Patterns("extract.birthdayForget"));
         }
 
         // 申告があれば (month, day)。なければ null。localNow は相手の現地時間で「今日/明日誕生日」用。
-        internal static (int Month, int Day)? Parse(string? message, DateTime localNow) {
+        internal static (int Month, int Day)? Parse(string? message, DateTime localNow, Lang? lang = null) {
+            lang ??= DefaultLang.Value;
             string text = (message ?? "").Trim();
             if (text.Length == 0) return null;
             // 質問・否定・他人の話は拾わない
-            if (Regex.IsMatch(text, @"誕生日(は)?(いつ|何日|何月)")) return null;
-            if (Regex.IsMatch(text, @"(彼|彼女|あの人|あいつ|友達|友人|母|父|兄|姉|弟|妹|娘|息子|妻|夫|旦那|嫁|子供|子ども)の誕生日")) return null;
-            if (Regex.IsMatch(text, @"誕生日じゃ(ない|ありません)")) return null;
-            // 「○○の誕生日は…」は他人の話。一人称のときだけ拾う。
-            if (Regex.IsMatch(text, @"(?<!私|僕|ぼく|俺|わたし|あたし|自分)の誕生日")) return null;
+            if (Lang.MatchesAny(text, lang.Patterns("extract.birthdayExclude"))) return null;
 
-            Match match;
-            // 「今日誕生日」「明日誕生日なんだ」
-            match = Regex.Match(text, @"(今日|きょう|明日|あした)(は|が)?(私の|僕の|ぼくの|俺の|わたしの)?誕生日");
-            if (!match.Success) match = Regex.Match(text, @"誕生日(は)?(今日|きょう|明日|あした)");
-            if (match.Success) {
-                DateTime date = (match.Groups[1].Value.StartsWith("明") || match.Groups[1].Value.StartsWith("あ"))
-                    ? localNow.AddDays(1) : localNow;
-                // 2つ目の形ではグループ1が「は」の場合があるので本文で判定し直す
-                if (text.Contains("明日") || text.Contains("あした")) date = localNow.AddDays(1);
-                else date = localNow;
+            // 「今日誕生日」「明日誕生日なんだ」(両方出てきたら明日を優先)
+            if (Lang.MatchesAny(text, lang.Patterns("extract.birthdayTomorrow"))) {
+                DateTime date = localNow.AddDays(1);
                 return (date.Month, date.Day);
             }
-            // 「私の誕生日は12月24日」「誕生日、12月24日だよ」「12月24日が誕生日」
-            match = Regex.Match(text,
-                @"(?:私|僕|ぼく|俺|わたし|あたし|自分)?の?誕生日(?:は|が|、|:|：)?\s*(\d{1,2})月(\d{1,2})日");
-            if (!match.Success) {
-                match = Regex.Match(text, @"(\d{1,2})月(\d{1,2})日(?:が|は)(?:私の|僕の|ぼくの|俺の|わたしの)?誕生日");
-            }
-            if (match.Success) {
-                int month = int.Parse(match.Groups[1].Value);
-                int day = int.Parse(match.Groups[2].Value);
-                return BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
-            }
-            // 英語: "my birthday is December 24" / "my birthday is 12/24"
-            match = Regex.Match(text, @"my birthday is (?:on )?([a-z]+) (\d{1,2})", RegexOptions.IgnoreCase);
-            if (match.Success) {
-                int month = Array.IndexOf(MonthNames, match.Groups[1].Value.ToLowerInvariant()) + 1;
-                int day = int.Parse(match.Groups[2].Value);
-                return month >= 1 && BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
-            }
-            match = Regex.Match(text, @"my birthday is (?:on )?(\d{1,2})/(\d{1,2})", RegexOptions.IgnoreCase);
-            if (match.Success) {
-                int month = int.Parse(match.Groups[1].Value);
-                int day = int.Parse(match.Groups[2].Value);
-                return BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
-            }
-            if (Regex.IsMatch(text, @"today is my birthday|it'?s my birthday today", RegexOptions.IgnoreCase)) {
+            if (Lang.MatchesAny(text, lang.Patterns("extract.birthdayToday"))) {
                 return (localNow.Month, localNow.Day);
+            }
+            // 数値の月日。birthdayMonthDay はグループ1=月・2=日、
+            // birthdayDayMonth は1=日・2=月 (日/月順の言語用)。
+            foreach (var (key, dayFirst) in new[] {
+                    ("extract.birthdayMonthDay", false),
+                    ("extract.birthdayDayMonth", true) }) {
+                foreach (string pattern in lang.Patterns(key)) {
+                    Match? match = Lang.MatchPattern(text, pattern);
+                    if (match == null || match.Groups.Count < 3) continue;
+                    if (!int.TryParse(match.Groups[1].Value, out int first)
+                        || !int.TryParse(match.Groups[2].Value, out int second)) continue;
+                    int month = dayFirst ? second : first;
+                    int day = dayFirst ? first : second;
+                    return BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
+                }
+            }
+            // 月名 + 日。birthdayMonthNameDay はグループ1=月名・2=日、
+            // birthdayDayMonthName は1=日・2=月名。
+            var monthNames = lang.Numbers("extract.monthNames");
+            foreach (var (key, dayFirst) in new[] {
+                    ("extract.birthdayMonthNameDay", false),
+                    ("extract.birthdayDayMonthName", true) }) {
+                foreach (string pattern in lang.Patterns(key)) {
+                    Match? match = Lang.MatchPattern(text, pattern);
+                    if (match == null || match.Groups.Count < 3) continue;
+                    string name = match.Groups[dayFirst ? 2 : 1].Value;
+                    if (!int.TryParse(match.Groups[dayFirst ? 1 : 2].Value, out int day)) continue;
+                    int month = 0;
+                    foreach (var (monthName, number) in monthNames) {
+                        if (string.Equals(monthName, name, StringComparison.OrdinalIgnoreCase)) {
+                            month = number;
+                            break;
+                        }
+                    }
+                    return month >= 1 && BirthdayMemoryStore.IsValidMonthDay(month, day)
+                        ? (month, day) : null;
+                }
             }
             return null;
         }

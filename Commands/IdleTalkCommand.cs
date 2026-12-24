@@ -190,7 +190,7 @@ namespace SecondBot.Client {
         // 会話に任せ、覚えたことと訂正・消し方は返答へ自然に添えるよう
         // 指示を予約する。「タイムゾーンを忘れて」だけはここで処理する。
         private bool TryHandleTimezone(UUID fromUUID, string fromName, string message, int type) {
-            if (TimezoneParser.IsForgetRequest(message)) {
+            if (TimezoneParser.IsForgetRequest(message, this.lang)) {
                 bool removed = this.timezoneMemory.Clear(fromUUID);
                 Console.WriteLine("timezone: forgotten=" + removed + " from=" + fromName);
                 this.mclient.Say(fromUUID, removed
@@ -198,7 +198,7 @@ namespace SecondBot.Client {
                     : "タイムゾーンはまだ覚えてなかったよ。", 0, type);
                 return true;
             }
-            var parsed = TimezoneParser.Parse(message, DateTime.UtcNow);
+            var parsed = TimezoneParser.Parse(message, DateTime.UtcNow, this.lang);
             if (parsed != null) {
                 bool saved = this.timezoneMemory.Set(
                     fromUUID, fromName, parsed.Value.OffsetMinutes, parsed.Value.Label);
@@ -222,7 +222,7 @@ namespace SecondBot.Client {
         private bool TryHandleBirthday(UUID fromUUID, string fromName, string message, int type) {
             // 「今日/明日誕生日」は相手の現地時間で読む (不明なら日本時間)。
             DateTime localNow = this.PartnerLocalNow(fromUUID);
-            if (BirthdayParser.IsForgetRequest(message)) {
+            if (BirthdayParser.IsForgetRequest(message, this.lang)) {
                 bool removed = this.birthdayMemory.ClearBirthday(fromUUID);
                 Console.WriteLine("birthday: forgotten=" + removed + " from=" + fromName);
                 this.mclient.Say(fromUUID, removed
@@ -230,7 +230,7 @@ namespace SecondBot.Client {
                     : "誕生日はまだ覚えてなかったよ。", 0, type);
                 return true;
             }
-            var parsed = BirthdayParser.Parse(message, localNow);
+            var parsed = BirthdayParser.Parse(message, localNow, this.lang);
             if (parsed != null) {
                 bool saved = this.birthdayMemory.SetBirthday(
                     fromUUID, fromName, parsed.Value.Month, parsed.Value.Day, fromIm: type == 1);

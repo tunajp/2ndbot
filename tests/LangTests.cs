@@ -83,5 +83,45 @@ public static class LangTests {
         } finally {
             Directory.Delete(dir, true);
         }
+
+        // 抽出パターンのi18n化: BOTフォルダに lang/fr.json を足すだけで
+        // (選択言語は日本語のまま) フランス語の発言からも拾える。
+        // 配列・数値表は全言語ファイル分の和集合になる。
+        string frDir = Path.Combine(Path.GetTempPath(), "2ndbot-lang-fr-" + Guid.NewGuid().ToString("N"));
+        try {
+            Directory.CreateDirectory(Path.Combine(frDir, "lang"));
+            File.WriteAllText(Path.Combine(frDir, "lang", "fr.json"), """
+            {
+              "extract": {
+                "birthdayForget": ["oublie mon anniversaire"],
+                "birthdayDayMonth": ["mon anniversaire est le (\\d{1,2})/(\\d{1,2})"],
+                "birthdayDayMonthName": ["mon anniversaire est le (\\d{1,2}) ([a-z]+)"],
+                "monthNames": { "decembre": 12 },
+                "timezoneForget": ["oublie mon fuseau horaire"],
+                "cityResidence": ["j'habite a {city}"],
+                "cities": { "lyon": 60 },
+                "periodPatterns": ["c'est le {period} ici"],
+                "periods": { "matin": 8 }
+              }
+            }
+            """);
+            var withFr = Lang.Load("ja", frDir);
+            var jst = new DateTime(2026, 12, 24, 12, 0, 0);
+            // 日/月順・日+月名のどちらでも読める
+            Assert.Equal((12, 24), BirthdayParser.Parse("mon anniversaire est le 24/12", jst, withFr));
+            Assert.Equal((12, 24), BirthdayParser.Parse("mon anniversaire est le 24 decembre", jst, withFr));
+            Assert.True(BirthdayParser.IsForgetRequest("oublie mon anniversaire", withFr));
+            Assert.True(TimezoneParser.IsForgetRequest("oublie mon fuseau horaire", withFr));
+            // 都市名表・時間帯の語も言語ファイル側から効く
+            var utcNow = new DateTime(2026, 12, 24, 10, 0, 0);
+            Assert.Equal((60, "lyon"), TimezoneParser.Parse("j'habite a lyon", utcNow, withFr));
+            Assert.Equal((-120, "UTC-2"), TimezoneParser.Parse("c'est le matin ici", utcNow, withFr));
+            // 既存の日英も和集合のまま効く
+            Assert.Equal((12, 24), BirthdayParser.Parse("私の誕生日は12月24日だよ", jst, withFr));
+            Assert.Equal((12, 24), BirthdayParser.Parse("my birthday is December 24", jst, withFr));
+            Assert.Equal((0, "ロンドン"), TimezoneParser.Parse("ロンドンに住んでるよ", utcNow, withFr));
+        } finally {
+            Directory.Delete(frDir, true);
+        }
     }
 }

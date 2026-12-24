@@ -10,7 +10,9 @@ namespace SecondBot.Client {
     //
     // - コマンド式ではなく自然な発言から拾う。こちらから聞き出さない。
     //   言語だけからの推定はしない (英語話者=アメリカとは限らない)。
-    // - 都市名は固定表で標準時のオフセットに変換する (夏時間は考慮しない)。
+    // - 都市名は言語ファイルの表で標準時のオフセットに変換する (夏時間は考慮しない)。
+    // - 抽出パターンは言語ファイル (lang/*.json の extract) 側にあり、
+    //   全言語分を和集合で使う。言語ファイル追加でその言語にも対応する。
     // - 「こっちは今深夜」のような時間帯の申告からは大まかに推定する。
     // - 保存時は「○○で覚えたよ、違ったら教えてね」と一言添えて訂正を受け付ける。
     // - 「タイムゾーンを忘れて」で消せる。分からなければ日本時間で判定する。
@@ -137,80 +139,29 @@ namespace SecondBot.Client {
 
     // 会話の中のタイムゾーンの手がかりを拾う。コマンド形式は要求しない。
     // 他人の話・質問・旅行の話は拾わない。言語だけでは推定しない。
+    // 都市名表・時間帯の語・抽出パターンは言語ファイルの extract
+    // セクションにあり、全言語分を和集合で使う (lang/fr.json を足せば
+    // その言語でも拾える)。UTC/GMT の明示オフセットだけは言語に
+    // 依らない表記なのでコード側で見る。
     public static class TimezoneParser {
-        // 都市名 → 標準時のUTCオフセット (分)。夏時間は考慮しない。
-        private static readonly (string Name, int OffsetMinutes)[] Cities = {
-            ("東京", 540), ("大阪", 540), ("日本", 540), ("ソウル", 540),
-            ("北京", 480), ("上海", 480), ("香港", 480), ("台北", 480),
-            ("シンガポール", 480), ("マニラ", 480), ("パース", 480),
-            ("バンコク", 420), ("ジャカルタ", 420), ("ハノイ", 420),
-            ("デリー", 330), ("ムンバイ", 330),
-            ("カラチ", 300),
-            ("ドバイ", 240),
-            ("モスクワ", 180), ("イスタンブール", 180),
-            ("カイロ", 120), ("アテネ", 120), ("ヘルシンキ", 120),
-            ("パリ", 60), ("ベルリン", 60), ("ローマ", 60), ("マドリード", 60),
-            ("アムステルダム", 60), ("ストックホルム", 60),
-            ("ロンドン", 0), ("レイキャビク", 0),
-            ("サンパウロ", -180),
-            ("ニューヨーク", -300), ("トロント", -300),
-            ("シカゴ", -360),
-            ("デンバー", -420),
-            ("ロサンゼルス", -480), ("サンフランシスコ", -480),
-            ("シアトル", -480), ("バンクーバー", -480),
-            ("アンカレッジ", -540),
-            ("ホノルル", -600),
-            ("シドニー", 600),
-            ("オークランド", 720),
-            ("tokyo", 540), ("osaka", 540), ("japan", 540), ("seoul", 540),
-            ("beijing", 480), ("shanghai", 480), ("hong kong", 480), ("taipei", 480),
-            ("singapore", 480), ("manila", 480), ("perth", 480),
-            ("bangkok", 420), ("jakarta", 420), ("hanoi", 420),
-            ("delhi", 330), ("mumbai", 330),
-            ("karachi", 300),
-            ("dubai", 240),
-            ("moscow", 180), ("istanbul", 180),
-            ("cairo", 120), ("athens", 120), ("helsinki", 120),
-            ("paris", 60), ("berlin", 60), ("rome", 60), ("madrid", 60),
-            ("amsterdam", 60), ("stockholm", 60),
-            ("london", 0), ("reykjavik", 0),
-            ("sao paulo", -180), ("são paulo", -180),
-            ("new york", -300), ("toronto", -300),
-            ("chicago", -360),
-            ("denver", -420),
-            ("los angeles", -480), ("san francisco", -480),
-            ("seattle", -480), ("vancouver", -480),
-            ("anchorage", -540),
-            ("honolulu", -600),
-            ("sydney", 600),
-            ("auckland", 720),
-        };
+        private static readonly Lazy<Lang> DefaultLang =
+            new Lazy<Lang>(() => Lang.Load(null, null));
 
-        // 「こっちは今○○」の時間帯 → 代表時刻 (時)。大まかな推定用。
-        private static readonly (string Word, int Hour)[] PeriodsJa = {
-            ("真夜中", 0), ("深夜", 1), ("夜中", 23),
-            ("朝", 8), ("午前中", 10), ("昼", 13), ("午後", 15),
-            ("夕方", 17), ("夜", 21),
-        };
-        private static readonly (string Word, int Hour)[] PeriodsEn = {
-            ("past midnight", 0), ("late night", 1), ("middle of the night", 1),
-            ("morning", 8), ("noon", 12), ("afternoon", 15),
-            ("evening", 19), ("night", 22),
-        };
-
-        internal static bool IsForgetRequest(string? message) {
+        internal static bool IsForgetRequest(string? message, Lang? lang = null) {
             string text = message ?? "";
-            return Regex.IsMatch(text, @"タイムゾーンを?忘れて")
-                || Regex.IsMatch(text, @"forget my time ?zone", RegexOptions.IgnoreCase);
+            return Lang.MatchesAny(text,
+                (lang ?? DefaultLang.Value).Patterns("extract.timezoneForget"));
         }
 
         // 手がかりがあれば (offsetMinutes, label)。なければ null。
         // utcNow は「こっちは今深夜」式の推定に使う。
-        internal static (int OffsetMinutes, string Label)? Parse(string? message, DateTime utcNow) {
+        internal static (int OffsetMinutes, string Label)? Parse(
+                string? message, DateTime utcNow, Lang? lang = null) {
+            lang ??= DefaultLang.Value;
             string text = (message ?? "").Trim();
             if (text.Length == 0) return null;
             // 他人の話は拾わない
-            if (Regex.IsMatch(text, @"(彼|彼女|あの人|あいつ|友達|友人|母|父|兄|姉|弟|妹|娘|息子|妻|夫|旦那|嫁|子供|子ども)は")) return null;
+            if (Lang.MatchesAny(text, lang.Patterns("extract.timezoneExclude"))) return null;
 
             // 明示的なオフセット: 「UTC+1だよ」「I'm GMT-5」「こっちはUTC+5:30」
             // 日本語に接すると \b が効かないので前後は文字クラスで見る。
@@ -229,41 +180,32 @@ namespace SecondBot.Client {
             }
 
             // 都市名 + 居住の文脈: 「ロンドンに住んでる」「I live in London」
-            foreach (var (name, offset) in Cities) {
-                bool ascii = name.All(c => c < 128);
-                bool hit = ascii
-                    ? Regex.IsMatch(text,
-                        @"\b(?:i live in|i'?m in|i am in|based in)\s+" + Regex.Escape(name) + @"\b",
-                        RegexOptions.IgnoreCase)
-                    : Regex.IsMatch(text,
-                            Regex.Escape(name) + @"(に住|在住|にいる|から参加)")
-                        || Regex.IsMatch(text,
-                            @"(こっちは|こちらは|私は|僕は|俺は|わたしは).{0,4}" + Regex.Escape(name));
-                if (hit) return (offset, name);
+            // パターンの {city} を都市名表の語に置き換えて照合する。
+            var residencePatterns = lang.Patterns("extract.cityResidence");
+            foreach (var (name, offset) in lang.Numbers("extract.cities")) {
+                foreach (string template in residencePatterns) {
+                    string pattern = template.Replace("{city}", Regex.Escape(name));
+                    if (Lang.MatchPattern(text, pattern) != null) return (offset, name);
+                }
             }
 
             // 時間帯の申告: 「こっちは今深夜」「it's morning here」
             // 日本の話をしている場合は推定しない。
-            if (!Regex.IsMatch(text, @"日本|japan", RegexOptions.IgnoreCase)) {
-                foreach (var (word, hour) in PeriodsJa) {
-                    // 「夜」は「深夜」「夜中」に含まれるので長い語を先に判定する
-                    // (ループ順)。朝・昼・夜の1文字は「いい夜だね」のような
-                    // 一般的な言い方と区別するため、こっち/今の文脈を必須にする。
-                    bool hit = Regex.IsMatch(text,
-                            @"(こっち|こちら|今は|いまは).{0,6}" + word + @"(?!勤)")
-                        || (word.Length > 1
-                            && Regex.IsMatch(text, word + @"(だよ|です|だね|なんだ)"));
-                    if (hit) {
-                        int offset = EstimateOffset(utcNow, hour);
-                        return (offset, TimezoneMemoryStore.FormatOffset(offset));
-                    }
-                }
-                foreach (var (word, hour) in PeriodsEn) {
-                    if (Regex.IsMatch(text,
-                            @"it'?s (?:already )?" + Regex.Escape(word) + @" (?:here|where i am)",
-                            RegexOptions.IgnoreCase)) {
-                        int offset = EstimateOffset(utcNow, hour);
-                        return (offset, TimezoneMemoryStore.FormatOffset(offset));
+            // パターンの {period} を時間帯の語に置き換える。
+            // {period:min2} は2文字以上の語だけ (「いい夜だね」のような
+            // 一般的な言い方を1文字の語で拾わないため)。
+            if (!Lang.MatchesAny(text, lang.Patterns("extract.timezonePeriodExclude"))) {
+                var periodPatterns = lang.Patterns("extract.periodPatterns");
+                foreach (var (word, hour) in lang.Numbers("extract.periods")) {
+                    foreach (string template in periodPatterns) {
+                        if (template.Contains("{period:min2}") && word.Length < 2) continue;
+                        string pattern = template
+                            .Replace("{period:min2}", Regex.Escape(word))
+                            .Replace("{period}", Regex.Escape(word));
+                        if (Lang.MatchPattern(text, pattern) != null) {
+                            int offset = EstimateOffset(utcNow, hour);
+                            return (offset, TimezoneMemoryStore.FormatOffset(offset));
+                        }
                     }
                 }
             }
