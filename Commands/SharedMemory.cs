@@ -48,6 +48,9 @@ namespace SecondBot.Client {
         public string ToName { get; set; } = "";
         public string Text { get; set; } = "";
         public string Time { get; set; } = "";
+        // 預けたときの発言言語 (配達完了の知らせをその言語で返すため)。
+        // 旧データには無いので空文字が既定 (BOTの言語で返す)。
+        public string Language { get; set; } = "";
         public bool Delivered { get; set; } = false;
         public string DeliveredTime { get; set; } = "";
     }
@@ -288,7 +291,8 @@ namespace SecondBot.Client {
 
         // ---- 伝言板 ----
 
-        public BoardResult AddMessage(UUID from, string fromName, FriendEntry to, string text) {
+        public BoardResult AddMessage(UUID from, string fromName, FriendEntry to, string text,
+                string language = "") {
             text = (text ?? "").Trim();
             if (text.Length == 0) return BoardResult.Empty;
             if (text.Length > MaxTextLength) return BoardResult.TooLong;
@@ -311,6 +315,7 @@ namespace SecondBot.Client {
                     ToName = to.Name,
                     Text = text,
                     Time = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss"),
+                    Language = language ?? "",
                 });
                 this.SaveLocked(this.MessagesPath, this.messages, ref this.messagesMtime);
                 return BoardResult.Ok;

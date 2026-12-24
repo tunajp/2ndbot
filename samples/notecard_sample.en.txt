@@ -46,13 +46,31 @@ Start commands with the BOT's nickname, like "{name} manual".
 
 ■ Conversation memory, messages and shared notes
 {name} remembers conversations per person, even across restarts.
-Say "関係を解消" (forget our relationship) to erase your memory.
-Tell it how to read or call your name and it will remember.
+Say "forget me" to erase your memory.
+Say "call me ○○" or "my name is pronounced ○○" and it will remember
+how to call you. Ask "what do you call me?" to check, or say
+"forget what to call me" to erase it.
 
 The following are only for people on {name}'s close-friends list.
 Nothing is shared with anyone outside the list. Only messages and
 shared notes that were explicitly entrusted are shared; private
 conversation contents are never shared with others.
+
+tell ○○: your message
+leave a message for ○○: your message
+say hi to ○○
+    Leaves a message for ○○, delivered by IM next time they talk
+    to {name}. The text is passed on exactly as written.
+shared note: your note
+tell everyone: your note
+    Writes a shared note that close friends can hear when they ask.
+delete my shared notes
+    Deletes all of your shared notes.
+blacklist ○○
+unblacklist ○○
+show my blacklist
+    Manages your blacklist. Your messages and shared notes will not
+    reach people on it, and theirs will not reach you either.
 
 ■ Contact
 GitHub: https://github.com/tunajp/2ndbot

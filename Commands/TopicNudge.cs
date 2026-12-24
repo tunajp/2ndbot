@@ -21,6 +21,7 @@ namespace SecondBot.Client {
         // 話題を振るのに必要な最低往復数。
         public const int MinTurns = 2;
 
+        // 言語ファイル (topic.topics) が無いときの既定プール。
         static readonly string[] Topics = {
             "そういえば、最近どこか面白い場所に行った？",
             "ねえ、今日はどんな一日だった？",
@@ -46,12 +47,16 @@ namespace SecondBot.Client {
 
         readonly object gate = new object();
         readonly Random random;
+        // 話題プールの取得先 (言語ファイル)。null なら既定プールのみ。
+        readonly Lang? lang;
 
         UUID partner = UUID.Zero;
         string partnerName = "";
         int turns;
         DateTime lastIncomingAt = DateTime.MinValue;
         string lastIncomingText = "";
+        // 相手の直近の発言言語。話題プールをこの言語で選ぶ。
+        string partnerLanguage = "ja";
         bool nudged;
         DateTime lastNudgeAt = DateTime.MinValue;
         int lastTopicIndex = -1;
@@ -59,8 +64,18 @@ namespace SecondBot.Client {
         public TopicNudge() : this(new Random()) { }
 
         // テスト用に乱数を差し替えられる。
-        public TopicNudge(Random random) {
+        public TopicNudge(Random random) : this(random, null) { }
+
+        public TopicNudge(Random random, Lang? lang) {
             this.random = random;
+            this.lang = lang;
+        }
+
+        // 相手の言語の話題プール。言語ファイルに無ければ既定プール。
+        internal List<string> TopicPool(string language) {
+            var pool = this.lang?.PatternsFor(language, "topic.topics")
+                ?? new List<string>();
+            return pool.Count > 0 ? pool : Topics.ToList();
         }
 
         public static bool IsFarewell(string text) {
@@ -84,6 +99,7 @@ namespace SecondBot.Client {
                 this.turns++;
                 this.lastIncomingAt = now;
                 this.lastIncomingText = message ?? "";
+                this.partnerLanguage = NotecardLanguage.Detect(message);
             }
         }
 
@@ -104,18 +120,20 @@ namespace SecondBot.Client {
                 if (now - this.lastNudgeAt < Cooldown) return null;
                 if (IsFarewell(this.lastIncomingText)) return null;
 
+                var pool = this.TopicPool(this.partnerLanguage);
                 int index;
                 do {
-                    index = this.random.Next(Topics.Length);
-                } while (Topics.Length > 1 && index == this.lastTopicIndex);
+                    index = this.random.Next(pool.Count);
+                } while (pool.Count > 1 && index == this.lastTopicIndex);
                 this.lastTopicIndex = index;
                 this.nudged = true;
                 this.lastNudgeAt = now;
                 string diagnostic = "topic nudge: partner=" + this.partnerName
                     + " turns=" + this.turns
                     + " silence=" + (int)silence.TotalSeconds + "s"
+                    + " language=" + this.partnerLanguage
                     + " topic=" + index;
-                return (this.partner, this.partnerName, Topics[index], diagnostic);
+                return (this.partner, this.partnerName, pool[index], diagnostic);
             }
         }
 
