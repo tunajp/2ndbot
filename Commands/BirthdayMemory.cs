@@ -160,31 +160,33 @@ namespace SecondBot.Client {
             }
         }
 
-        // 今日 (JST) が誕生日で、このチャンネルでお祝いしてよいなら true。
+        // 相手の現地時間 (不明なら日本時間) で今日が誕生日で、
+        // このチャンネルでお祝いしてよいなら true。
         // true のときはお祝い済みとして記録する (年1回、再起動後も有効)。
-        public bool TryCelebrateBirthday(UUID uuid, DateTime jst, bool isIm) {
+        public bool TryCelebrateBirthday(UUID uuid, DateTime localNow, bool isIm) {
             lock (this.lockObject) {
                 var entry = this.EntryLocked(uuid, create: false);
                 if (entry == null) return false;
                 if (!IsValidMonthDay(entry.Month, entry.Day)) return false;
-                if (entry.Month != jst.Month || entry.Day != jst.Day) return false;
+                if (entry.Month != localNow.Month || entry.Day != localNow.Day) return false;
                 if (entry.Source == "im" && !isIm) return false;
-                if (entry.LastCelebratedYear == jst.Year) return false;
-                entry.LastCelebratedYear = jst.Year;
+                if (entry.LastCelebratedYear == localNow.Year) return false;
+                entry.LastCelebratedYear = localNow.Year;
                 this.SaveLocked();
                 return true;
             }
         }
 
-        // 今日 (JST) がレズデイなら true (公開情報なのでチャンネル不問)。
-        public bool TryCelebrateRezDay(UUID uuid, DateTime jst) {
+        // 相手の現地時間 (不明なら日本時間) で今日がレズデイなら true
+        // (公開情報なのでチャンネル不問)。
+        public bool TryCelebrateRezDay(UUID uuid, DateTime localNow) {
             lock (this.lockObject) {
                 var entry = this.EntryLocked(uuid, create: false);
                 if (entry == null) return false;
                 if (!IsValidMonthDay(entry.RezMonth, entry.RezDay)) return false;
-                if (entry.RezMonth != jst.Month || entry.RezDay != jst.Day) return false;
-                if (entry.RezLastCelebratedYear == jst.Year) return false;
-                entry.RezLastCelebratedYear = jst.Year;
+                if (entry.RezMonth != localNow.Month || entry.RezDay != localNow.Day) return false;
+                if (entry.RezLastCelebratedYear == localNow.Year) return false;
+                entry.RezLastCelebratedYear = localNow.Year;
                 this.SaveLocked();
                 return true;
             }
@@ -205,8 +207,8 @@ namespace SecondBot.Client {
                 || Regex.IsMatch(text, @"forget my birthday", RegexOptions.IgnoreCase);
         }
 
-        // 申告があれば (month, day)。なければ null。jst は「今日/明日誕生日」用。
-        internal static (int Month, int Day)? Parse(string? message, DateTime jst) {
+        // 申告があれば (month, day)。なければ null。localNow は相手の現地時間で「今日/明日誕生日」用。
+        internal static (int Month, int Day)? Parse(string? message, DateTime localNow) {
             string text = (message ?? "").Trim();
             if (text.Length == 0) return null;
             // 質問・否定・他人の話は拾わない
@@ -222,10 +224,10 @@ namespace SecondBot.Client {
             if (!match.Success) match = Regex.Match(text, @"誕生日(は)?(今日|きょう|明日|あした)");
             if (match.Success) {
                 DateTime date = (match.Groups[1].Value.StartsWith("明") || match.Groups[1].Value.StartsWith("あ"))
-                    ? jst.AddDays(1) : jst;
+                    ? localNow.AddDays(1) : localNow;
                 // 2つ目の形ではグループ1が「は」の場合があるので本文で判定し直す
-                if (text.Contains("明日") || text.Contains("あした")) date = jst.AddDays(1);
-                else date = jst;
+                if (text.Contains("明日") || text.Contains("あした")) date = localNow.AddDays(1);
+                else date = localNow;
                 return (date.Month, date.Day);
             }
             // 「私の誕生日は12月24日」「誕生日、12月24日だよ」「12月24日が誕生日」
@@ -253,7 +255,7 @@ namespace SecondBot.Client {
                 return BirthdayMemoryStore.IsValidMonthDay(month, day) ? (month, day) : null;
             }
             if (Regex.IsMatch(text, @"today is my birthday|it'?s my birthday today", RegexOptions.IgnoreCase)) {
-                return (jst.Month, jst.Day);
+                return (localNow.Month, localNow.Day);
             }
             return null;
         }

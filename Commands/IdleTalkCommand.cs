@@ -94,6 +94,7 @@ namespace SecondBot.Client {
             this.shared = new SharedMemoryStore(botData.DirectoryPath);
             this.nameMemory = new NameMemoryStore(botData.MemoryDirectory);
             this.birthdayMemory = new BirthdayMemoryStore(botData.MemoryDirectory);
+            this.timezoneMemory = new TimezoneMemoryStore(botData.MemoryDirectory);
             // レズデイ (プロフィールの Born) の取得結果を受ける (issue #145)。
             this.mclient.Avatars.AvatarPropertiesReply += this.OnAvatarPropertiesReply;
             this.chatApi = ChatApi.gemini;
@@ -173,11 +174,54 @@ namespace SecondBot.Client {
         private readonly Dictionary<string, (string Name, int Type, string Language)> rezDayPending = new Dictionary<string, (string, int, string)>();
         private readonly object birthdayGate = new object();
 
+        // 会話で教えてくれた相手のタイムゾーン (issue #145 の続き)。
+        // お祝い判定と時間帯挨拶を相手の現地時間に合わせる。不明なら日本時間。
+        private readonly TimezoneMemoryStore timezoneMemory;
+        // タイムゾーンを覚えた直後の返答に添える一言の指示 (相手ごと、1回だけ)。
+        // 値は覚えた根拠の表示名 (都市名 or UTC+X)。
+        private readonly Dictionary<string, string> timezoneLearnedPending = new Dictionary<string, string>();
+
+        // 相手の現地時間。タイムゾーン不明なら日本時間。
+        private DateTime PartnerLocalNow(UUID fromUUID) =>
+            TimezoneMemoryStore.LocalNow(DateTime.UtcNow,
+                this.timezoneMemory.Get(fromUUID)?.OffsetMinutes);
+
+        // 会話の中のタイムゾーンの手がかりを拾って保存する。返答は通常の
+        // 会話に任せ、覚えたことと訂正・消し方は返答へ自然に添えるよう
+        // 指示を予約する。「タイムゾーンを忘れて」だけはここで処理する。
+        private bool TryHandleTimezone(UUID fromUUID, string fromName, string message, int type) {
+            if (TimezoneParser.IsForgetRequest(message)) {
+                bool removed = this.timezoneMemory.Clear(fromUUID);
+                Console.WriteLine("timezone: forgotten=" + removed + " from=" + fromName);
+                this.mclient.Say(fromUUID, removed
+                    ? "わかった、タイムゾーンは忘れたよ。また教えてくれたら覚えるね。"
+                    : "タイムゾーンはまだ覚えてなかったよ。", 0, type);
+                return true;
+            }
+            var parsed = TimezoneParser.Parse(message, DateTime.UtcNow);
+            if (parsed != null) {
+                bool saved = this.timezoneMemory.Set(
+                    fromUUID, fromName, parsed.Value.OffsetMinutes, parsed.Value.Label);
+                Console.WriteLine("timezone: learned="
+                    + TimezoneMemoryStore.FormatOffset(parsed.Value.OffsetMinutes)
+                    + " label=" + parsed.Value.Label
+                    + " saved=" + saved + " channel=" + (type == 1 ? "im" : "public")
+                    + " from=" + fromName);
+                if (saved) {
+                    lock (this.birthdayGate) {
+                        this.timezoneLearnedPending[fromUUID.ToString()] = parsed.Value.Label;
+                    }
+                }
+            }
+            return false;
+        }
+
         // 会話の中の誕生日の申告を拾って保存する。返答は通常の会話に任せ、
         // 覚えたことと消し方は返答へ自然に添えるよう指示を予約する。
         // 「誕生日を忘れて」だけはここで処理して true を返す。
         private bool TryHandleBirthday(UUID fromUUID, string fromName, string message, int type) {
-            DateTime jst = DateTime.UtcNow.AddHours(9);
+            // 「今日/明日誕生日」は相手の現地時間で読む (不明なら日本時間)。
+            DateTime localNow = this.PartnerLocalNow(fromUUID);
             if (BirthdayParser.IsForgetRequest(message)) {
                 bool removed = this.birthdayMemory.ClearBirthday(fromUUID);
                 Console.WriteLine("birthday: forgotten=" + removed + " from=" + fromName);
@@ -186,7 +230,7 @@ namespace SecondBot.Client {
                     : "誕生日はまだ覚えてなかったよ。", 0, type);
                 return true;
             }
-            var parsed = BirthdayParser.Parse(message, jst);
+            var parsed = BirthdayParser.Parse(message, localNow);
             if (parsed != null) {
                 bool saved = this.birthdayMemory.SetBirthday(
                     fromUUID, fromName, parsed.Value.Month, parsed.Value.Day, fromIm: type == 1);
@@ -197,19 +241,19 @@ namespace SecondBot.Client {
                     lock (this.birthdayGate) this.birthdayLearnedPending.Add(fromUUID.ToString());
                 }
             }
-            this.MaybeRequestRezDay(fromUUID, fromName, message, type, jst);
+            this.MaybeRequestRezDay(fromUUID, fromName, message, type, localNow);
             return false;
         }
 
         // レズデイが未取得なら、1日1回までプロフィールを問い合わせる。
-        private void MaybeRequestRezDay(UUID fromUUID, string fromName, string message, int type, DateTime jst) {
+        private void MaybeRequestRezDay(UUID fromUUID, string fromName, string message, int type, DateTime localNow) {
             if (fromUUID == this.mclient.Self.AgentID) return;
             var entry = this.birthdayMemory.Get(fromUUID);
             if (entry != null && entry.RezMonth != 0) return;
             lock (this.birthdayGate) {
                 string key = fromUUID.ToString();
-                if (this.rezDayRequestedOn.TryGetValue(key, out var on) && on.Date == jst.Date) return;
-                this.rezDayRequestedOn[key] = jst;
+                if (this.rezDayRequestedOn.TryGetValue(key, out var on) && on.Date == localNow.Date) return;
+                this.rezDayRequestedOn[key] = localNow;
                 this.rezDayPending[key] = (fromName, type, this.ReplyLanguage(message));
             }
             Console.WriteLine("rezday: requesting profile from=" + fromName);
@@ -237,8 +281,9 @@ namespace SecondBot.Client {
             if (parsed == null) return;
             this.birthdayMemory.SetRezDay(e.AvatarID, name, parsed.Value.Month, parsed.Value.Day);
             // 問い合わせのきっかけになった会話が今日のレズデイなら、その場でお祝いする。
-            DateTime jst = DateTime.UtcNow.AddHours(9);
-            if (pending != null && this.birthdayMemory.TryCelebrateRezDay(e.AvatarID, jst)) {
+            // 今日かどうかは相手の現地時間で判定する (不明なら日本時間)。
+            DateTime localNow = this.PartnerLocalNow(e.AvatarID);
+            if (pending != null && this.birthdayMemory.TryCelebrateRezDay(e.AvatarID, localNow)) {
                 Console.WriteLine("rezday: celebrate channel=" + (pending.Value.Type == 1 ? "im" : "public")
                     + " from=" + name);
                 this.mclient.Say(e.AvatarID, pending.Value.Language == "en"
@@ -610,6 +655,12 @@ namespace SecondBot.Client {
                 this.LastChatAt = DateTime.Now;
                 return;
             }
+            // タイムゾーンも会話からさりげなく拾う (issue #145 の続き)。
+            // 誕生日の「今日/明日」を相手の現地時間で読めるよう先に処理する。
+            if (this.TryHandleTimezone(fromUUID, fromName, message, type)) {
+                this.LastChatAt = DateTime.Now;
+                return;
+            }
             // 誕生日はコマンドでなく会話からさりげなく拾う (issue #145)。
             if (this.TryHandleBirthday(fromUUID, fromName, message, type)) {
                 this.LastChatAt = DateTime.Now;
@@ -861,17 +912,30 @@ namespace SecondBot.Client {
             if (isVoice) Console.WriteLine("voice: reply sent");
         }
 
-        // 日本時間の時間帯を伝えて、挨拶や話題を合わせられるようにする。
-        private static string TimeInstruction() {
-            var jst = DateTime.UtcNow.AddHours(9);
-            string period = jst.Hour switch {
-                >= 5 and < 10 => "朝",
-                >= 10 and < 12 => "午前",
-                >= 12 and < 17 => "昼〜夕方",
-                >= 17 and < 22 => "夜",
-                _ => "深夜",
-            };
-            return "\n今は日本時間で" + jst.ToString("M月d日 HH:mm") + "、" + period + "です。挨拶は時間帯に合わせてください（朝はおはよう、昼はこんにちは、夜はこんばんは、深夜は静かに）。時刻を聞かれたらこの時刻を答えてください。";
+        private static string PeriodName(int hour) => hour switch {
+            >= 5 and < 10 => "朝",
+            >= 10 and < 12 => "午前",
+            >= 12 and < 17 => "昼〜夕方",
+            >= 17 and < 22 => "夜",
+            _ => "深夜",
+        };
+
+        // 時間帯を伝えて、挨拶や話題を合わせられるようにする。
+        // 相手のタイムゾーンが分かっていれば相手の現地時間基準、
+        // 不明なら日本時間基準 (ボイスは話者を分けられないので日本時間)。
+        private string TimeInstruction(UUID fromUUID, bool isVoice) {
+            var utcNow = DateTime.UtcNow;
+            var jst = utcNow.AddHours(9);
+            var tz = isVoice ? null : this.timezoneMemory.Get(fromUUID);
+            if (tz == null) {
+                return "\n今は日本時間で" + jst.ToString("M月d日 HH:mm") + "、" + PeriodName(jst.Hour) + "です。挨拶は時間帯に合わせてください（朝はおはよう、昼はこんにちは、夜はこんばんは、深夜は静かに）。時刻を聞かれたらこの時刻を答えてください。";
+            }
+            var local = TimezoneMemoryStore.LocalNow(utcNow, tz.OffsetMinutes);
+            string label = tz.Label.Length > 0 ? tz.Label : TimezoneMemoryStore.FormatOffset(tz.OffsetMinutes);
+            return "\n相手のタイムゾーンは" + label + "（" + TimezoneMemoryStore.FormatOffset(tz.OffsetMinutes)
+                + "）で、相手の現地時間は" + local.ToString("M月d日 HH:mm") + "、" + PeriodName(local.Hour)
+                + "です。挨拶は相手の時間帯に合わせてください（朝はおはよう、昼はこんにちは、夜はこんばんは、深夜は静かに）。"
+                + "時刻を聞かれたら相手の現地時間を答えてください（参考: 日本時間は" + jst.ToString("M月d日 HH:mm") + "です）。";
         }
 
         private string ConversationInstruction(UUID fromUUID, int type, bool isClose, bool isVoice,
@@ -912,24 +976,34 @@ namespace SecondBot.Client {
             }
             // 誕生日・レズデイ (issue #145)。ボイスは話者を分けられないので対象外。
             // IMで教えてもらった誕生日はIMでのみお祝いする (公開で明かさない)。
+            // 今日かどうかは相手の現地時間で判定する (不明なら日本時間)。
             string birthdayInstruction = "";
             if (!isVoice) {
-                DateTime jst = DateTime.UtcNow.AddHours(9);
+                DateTime localNow = this.PartnerLocalNow(fromUUID);
                 bool learned;
-                lock (this.birthdayGate) learned = this.birthdayLearnedPending.Remove(fromUUID.ToString());
+                string? tzLabel;
+                lock (this.birthdayGate) {
+                    learned = this.birthdayLearnedPending.Remove(fromUUID.ToString());
+                    this.timezoneLearnedPending.TryGetValue(fromUUID.ToString(), out tzLabel);
+                    this.timezoneLearnedPending.Remove(fromUUID.ToString());
+                }
+                if (tzLabel != null) {
+                    birthdayInstruction += "\n相手のタイムゾーンを" + tzLabel + "で覚えました。「" + tzLabel
+                        + "で覚えたよ、違ったら教えてね」という旨と、忘れてほしくなったら「タイムゾーンを忘れて」と言えば消せることを、会話の流れの中で自然に一言だけ添えてください。定型の案内文のようにせず、住んでいる場所について尋問しないでください。";
+                }
                 if (learned) {
                     birthdayInstruction += "\n相手が誕生日を教えてくれました。覚えておいて当日にお祝いする旨と、忘れてほしくなったら「誕生日を忘れて」と言えば消せることを、会話の流れの中で自然に一言だけ添えてください。定型の案内文のようにせず、誕生日について尋問しないでください。";
                 }
-                if (this.birthdayMemory.TryCelebrateBirthday(fromUUID, jst, isIm: type == 1)) {
+                if (this.birthdayMemory.TryCelebrateBirthday(fromUUID, localNow, isIm: type == 1)) {
                     Console.WriteLine("birthday: celebrate channel=" + (type == 1 ? "im" : "public"));
                     birthdayInstruction += "\n今日は相手の誕生日です。返答の中で自然にお祝いしてください。年齢や生まれた年は聞かないでください。";
                 }
-                if (this.birthdayMemory.TryCelebrateRezDay(fromUUID, jst)) {
+                if (this.birthdayMemory.TryCelebrateRezDay(fromUUID, localNow)) {
                     Console.WriteLine("rezday: celebrate channel=" + (type == 1 ? "im" : "public"));
                     birthdayInstruction += "\n今日は相手のレズデイ（Second Lifeのアカウント作成記念日）です。返答の中で自然にお祝いしてください。";
                 }
             }
-            return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + TimeInstruction()
+            return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + this.TimeInstruction(fromUUID, isVoice)
                 + birthdayInstruction
                 + (seasonalEvent != null ? SeasonalGreeting.Instruction(seasonalEvent) : "")
                 + (sleepyJst != null ? SleepyLateNight.Instruction() : "")

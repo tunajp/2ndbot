@@ -383,11 +383,20 @@ Edits are picked up without a restart.
 - Birthdays and Rez Days: if someone mentions their birthday in conversation
   ("my birthday is December 24"), only the month and day are kept in
   `memory/birthdays.json` (never the year, and the BOT never asks) and
-  celebrated on the day (Japan time). A birthday told in IM is celebrated
+  celebrated on the day. A birthday told in IM is celebrated
   only in IM, never revealed in local chat. Saying "forget my birthday"
   erases it. Rez Day (account creation date) month/day is read from the
   public profile and celebrated on the day. Each is celebrated once a year
   per person
+- Time zones: if someone mentions where they are in conversation
+  ("I live in London", "I'm UTC+1", "it's late night here"), their time
+  zone is kept in `memory/timezones.json` and birthday/Rez Day checks and
+  time-of-day greetings follow their local time (Japan time when unknown;
+  never guessed from language alone). City names use a fixed table of
+  standard-time offsets, so daylight saving time is not accounted for.
+  The BOT mentions what it remembered ("I remembered it as London, tell me
+  if that's wrong"), so a correction is just saying it again. Saying
+  "forget my timezone" erases it
 - Natural actions: invited in local chat, the BOT may choose to act
   (sit on a dance pad, dance solo, wander, stand, stop, rest). Not in IM,
   and strong operations like teleport or exit never run from natural text
