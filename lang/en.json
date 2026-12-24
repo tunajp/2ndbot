@@ -95,7 +95,77 @@
     "deny_teleport": "Sorry, I can't come right now.",
     "deny_friend": "Sorry, I'm not accepting friend requests right now.",
     "deny_inventory": "Sorry, I can't accept that right now.",
-    "deny_group": "Sorry, I can't join right now."
+    "deny_group": "Sorry, I can't join right now.",
+    "empty_fallback": "yeah!",
+    "board_cannot": "Sorry, I can't do that.",
+    "board_blacklist_empty": "Your blacklist is empty.",
+    "board_blacklist_list": "Your blacklist has {0}. Your messages and shared notes won't reach them.",
+    "board_list_separator": ", ",
+    "board_blacklist_added": "Got it. I put {0} on your blacklist. Your messages and shared notes won't reach them anymore.",
+    "board_blacklist_removed": "Got it. I took {0} off your blacklist.",
+    "board_notes_deleted": "I deleted {0} of your shared notes.",
+    "board_notes_none": "You didn't have any shared notes.",
+    "board_note_saved": "I wrote that in the shared notes. I'll pass it on when a close friend asks.",
+    "board_note_too_long": "That's too long to write down. Keep it within {0} characters, please.",
+    "board_note_full": "The shared notes are full. Delete an old one first, please.",
+    "board_message_saved": "Got it. I'll pass your message to {0} by IM next time I see them.",
+    "board_message_too_long": "That's too long for me to hold. Keep it within {0} characters, please.",
+    "board_message_full": "I'm holding too many messages right now. Give me a little while.",
+    "board_message_cannot": "Sorry, I can't take that message.",
+    "board_message_no_recipient": "That person doesn't seem to be on {0}'s close-friends list, so I can't take a message for them.",
+    "board_delivered": "Message from {0} (left at {1}):\n{2}",
+    "board_delivery_notice": "I passed your message to {0}."
+  },
+  "board": {
+    "_comment": "Message board / shared notes / blacklist patterns (regular expressions, merged from every language file). Patterns must start with the ^ anchor; the recipient is captured as (?<name>...) and the text as (?<body>...). Patterns missing a required group or the anchor are disabled and logged. Broken or slow patterns count as no match.",
+    "blacklistShow": [
+      "^show (?:me )?my blacklist\\b",
+      "^list my blacklist\\b",
+      "^what(?:'s| is) on my blacklist\\b"
+    ],
+    "blacklistAdd": [
+      "^blacklist\\s+(?<name>.+?)\\s*$",
+      "^add\\s+(?<name>.+?)\\s+to my blacklist\\s*$"
+    ],
+    "blacklistRemove": [
+      "^unblacklist\\s+(?<name>.+?)\\s*$",
+      "^remove\\s+(?<name>.+?)\\s+from my blacklist\\s*$"
+    ],
+    "noteDelete": [
+      "^delete my shared notes?\\b",
+      "^remove my shared notes?\\b"
+    ],
+    "noteAdd": [
+      "^shared note\\s*:\\s*(?<body>.+)$",
+      "^note for everyone\\s*:\\s*(?<body>.+)$",
+      "^tell everyone\\s*:\\s*(?<body>.+)$"
+    ],
+    "message": [
+      "^tell\\s+(?<name>[^:：]+?)\\s*:\\s*(?<body>.+)$",
+      "^leave a message for\\s+(?<name>[^:：]+?)\\s*:\\s*(?<body>.+)$",
+      "^message for\\s+(?<name>[^:：]+?)\\s*:\\s*(?<body>.+)$"
+    ],
+    "naturalMessage": [
+      "^say\\s+(?<body>hi|hello)\\s+to\\s+(?<name>.+?)\\s*[.!]*$",
+      "^give\\s+(?<name>.+?)\\s+(?<body>my regards)\\s*[.!]*$"
+    ]
+  },
+  "topic": {
+    "_comment": "Topic pool for gently restarting a stalled conversation. Picked from the other person's language pool (Japanese if missing).",
+    "topics": [
+      "By the way, have you been anywhere interesting lately?",
+      "Hey, how was your day today?",
+      "I was just wondering, what kind of music do you like?",
+      "By the way, have you eaten anything good lately?",
+      "Hey hey, what do you usually do on your days off?",
+      "By the way, is there anything you're into lately?",
+      "I suddenly feel like looking at the stars.",
+      "By the way, is there a place around here you'd recommend?",
+      "Hey, I wonder what Second Life was like in the old days.",
+      "I was just thinking, how do you pick your avatar's clothes?",
+      "By the way, is there a seasonal event you like?",
+      "I kind of feel like having some tea."
+    ]
   },
   "setup": {
     "backup": "Moved the existing settings to {0}.",

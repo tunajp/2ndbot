@@ -15,6 +15,7 @@ internal static class TopicNudgeTests {
         TestFarewell();
         TestEpisodeResetAndCooldown();
         TestTopicNotRepeated();
+        TestEnglishPool();
     }
 
     static TopicNudge TwoTurns() {
@@ -117,5 +118,23 @@ internal static class TopicNudgeTests {
             first = result.Value.Topic;
             t = t.AddMinutes(60);
         }
+    }
+
+    static void TestEnglishPool() {
+        // 英語で話した相手には英語の話題プールから振る
+        var lang = Lang.Load("ja", null);
+        var nudge = new TopicNudge(new Random(3), lang);
+        nudge.RecordTurn(Alice, "Alice", "hello there", T0);
+        nudge.RecordTurn(Alice, "Alice", "nice weather today", T0.AddMinutes(1));
+        var result = nudge.TryNudge(T0.AddMinutes(7), T0.AddMinutes(1), true, false);
+        if (result == null) throw new Exception("english nudge did not fire");
+        if (!lang.PatternsFor("en", "topic.topics").Contains(result.Value.Topic))
+            throw new Exception("english partner got a non-english topic: " + result.Value.Topic);
+        if (!result.Value.Diagnostic.Contains("language=en"))
+            throw new Exception("diagnostic missing language: " + result.Value.Diagnostic);
+        // 日本語プールと英語プールは混ざらない
+        if (lang.PatternsFor("ja", "topic.topics")
+                .Intersect(lang.PatternsFor("en", "topic.topics")).Any())
+            throw new Exception("topic pools overlap between languages");
     }
 }

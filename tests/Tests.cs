@@ -83,6 +83,9 @@ public class UnitTests {
     public void SharedMemory() => CoreTests.RunSharedMemory();
 
     [Fact]
+    public void SharedCommandParser() => SharedCommandParserTests.Run();
+
+    [Fact]
     public void Patrol() => CoreTests.RunPatrol();
 
     [Fact]
