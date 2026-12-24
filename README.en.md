@@ -344,7 +344,7 @@ JSON keeps the previous settings.
 
 ### social.json (the bot's own social-media post drafts)
 
-The bot writes a short social-media post in its own words, from its own activity (where it was, that it talked with someone, an anniversary it learned, and so on). It is not ghost-written by the operator. **Nothing is actually posted yet; drafts only appear in the diagnostic log as `social: draft=...`** The goal is to eventually post to X, Instagram, and future social networks.
+The bot writes a short social-media post in its own words, from its own activity (where it was, that it talked with someone, an anniversary it learned, and so on). It is not ghost-written by the operator. **Nothing is actually posted yet; drafts appear in the diagnostic log as `social: draft=...` and are saved as simple Markdown (a date heading plus the body) in `log/diary/YYYY-MM-DD.md` in the BOT folder**, so they can later be posted to X, Instagram, and future social networks. If that day's file already exists, the draft is appended instead of overwriting it.
 
 - Materials are abstracted facts only. Personal names, UUIDs, IM contents, and message-board contents never enter the materials or the generation prompt. Headcounts stay vague, and anniversary dates and people are not passed along
 - If a generated draft contains anything UUID-like, an email address, a URL, a phone-number-like string, or an @mention, it is discarded and only the reason is logged as `social: rejected reason=...`

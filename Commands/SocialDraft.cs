@@ -7,8 +7,10 @@ namespace SecondBot.Client {
     //
     // - BOT自身が、自分の活動 (居場所・誰かと話したこと・覚えた記念日等) を
     //   材料に、自分の言葉で短い投稿文を生成する。運用者の代筆ではない。
-    // - 初期段階では実投稿しない。下書きを診断ログ social: draft=... に
-    //   出すだけ。social.json の mode は既定 "draft"。将来 "post" を
+    // - 初期段階では実投稿しない。下書きを診断ログ social: draft=... と、
+    //   log/diary/YYYY-MM-DD.md (日付見出し＋本文だけのMarkdown) に出す。
+    //   後でSNSへ投稿できるよう、ファイルは本文だけのシンプルな形にする。
+    //   social.json の mode は既定 "draft"。将来 "post" を
     //   実装するまでは、"post" と書かれても下書きのみで警告ログを出す
     //   (知らないうちに外部へ出ないための歯止め)。
     // - 材料は抽象化した事実だけにする。個人名・UUID・IM内容・伝言内容は
@@ -217,5 +219,26 @@ namespace SecondBot.Client {
         // ログ1行に収める (改行を潰す)。
         internal static string OneLine(string text) =>
             Regex.Replace((text ?? "").Trim(), @"\s*\r?\n\s*", " ");
+
+        // 下書きを log/diary/YYYY-MM-DD.md へ書く。1日1回の制限があるので
+        // 通常は新規作成。既存ファイルがあれば上書きせず、区切りを入れて
+        // 追記する (手で書いた分を消さない)。戻り値は書いたファイルのパス。
+        internal static string WriteDiaryFile(string logDirectory,
+                string dateJst, string draft) {
+            string diaryDirectory = Path.Combine(logDirectory, "diary");
+            Directory.CreateDirectory(diaryDirectory);
+            string path = Path.Combine(diaryDirectory, dateJst + ".md");
+            string body = (draft ?? "").Trim();
+            if (File.Exists(path)) {
+                File.AppendAllText(path, "\n---\n\n" + body + "\n");
+            } else {
+                File.WriteAllText(path, "# " + dateJst + "\n\n" + body + "\n");
+            }
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
+                File.SetUnixFileMode(path,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            return path;
+        }
     }
 }

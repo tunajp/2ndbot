@@ -72,6 +72,24 @@ public static class SocialDraftTests {
         Assert.Equal("phone-like", SocialDraft.RejectReason("090-1234-5678 に電話して"));
         Assert.Equal("too-long", SocialDraft.RejectReason(new string('あ', 281)));
 
+        // 日記Markdown: log/diary/YYYY-MM-DD.md に日付見出し＋本文
+        string logDir = Path.Combine(Path.GetTempPath(),
+            "social-diary-test-" + Guid.NewGuid().ToString("N"));
+        try {
+            string diaryPath = SocialDraft.WriteDiaryFile(
+                logDir, "2026-12-25", "今日はおしゃべりしたよ！");
+            Assert.Equal(Path.Combine(logDir, "diary", "2026-12-25.md"), diaryPath);
+            Assert.Equal("# 2026-12-25\n\n今日はおしゃべりしたよ！\n",
+                File.ReadAllText(diaryPath));
+            // 既存ファイルは上書きせず追記
+            SocialDraft.WriteDiaryFile(logDir, "2026-12-25", "追記分だよ。");
+            string appended = File.ReadAllText(diaryPath);
+            Assert.Contains("今日はおしゃべりしたよ！", appended);
+            Assert.Contains("追記分だよ。", appended);
+        } finally {
+            if (Directory.Exists(logDir)) Directory.Delete(logDir, true);
+        }
+
         // 状態ファイルは再起動後も残る
         string dir = Path.Combine(Path.GetTempPath(),
             "social-draft-test-" + Guid.NewGuid().ToString("N"));

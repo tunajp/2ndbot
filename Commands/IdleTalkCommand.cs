@@ -699,8 +699,8 @@ namespace SecondBot.Client {
         }
 
         // BOT単独のSNS投稿の下書き (改善案id53)。既存の1秒タイマーから
-        // 呼ばれるが、内部で10分間隔に間引く。実投稿はせず、診断ログに
-        // social: draft=... と出すだけ。材料がない日は書かない。
+        // 呼ばれるが、内部で10分間隔に間引く。実投稿はせず、診断ログと
+        // log/diary/YYYY-MM-DD.md に下書きを出す。材料がない日は書かない。
         internal void CheckSocialDraft() {
             DateTime utcNow = DateTime.UtcNow;
             if ((utcNow - this.lastSocialCheckUtc).TotalMinutes < 10) return;
@@ -735,10 +735,10 @@ namespace SecondBot.Client {
                 Console.WriteLine("social: skipped reason=daily-api-limit");
                 return;
             }
-            _ = this.GenerateSocialDraftAsync(materials);
+            _ = this.GenerateSocialDraftAsync(materials, nowJst.ToString("yyyy-MM-dd"));
         }
 
-        private async Task GenerateSocialDraftAsync(SocialMaterials materials) {
+        private async Task GenerateSocialDraftAsync(SocialMaterials materials, string dateJst) {
             try {
                 string prompt = SocialDraft.BuildPrompt(
                     this.displayName, this.firstPerson, materials, this.lang.Language);
@@ -753,6 +753,9 @@ namespace SecondBot.Client {
                     return;
                 }
                 Console.WriteLine("social: draft=" + SocialDraft.OneLine(draft));
+                string diaryPath = SocialDraft.WriteDiaryFile(
+                    this.botData.LogDirectory, dateJst, draft);
+                Console.WriteLine("social: diary=" + diaryPath);
             } catch (Exception e) {
                 Console.WriteLine("social: draft error: " + e.Message);
             }
