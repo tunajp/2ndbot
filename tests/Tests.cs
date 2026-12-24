@@ -74,6 +74,12 @@ public class UnitTests {
     public void SeasonalGreeting() => SeasonalGreetingTests.Run();
 
     [Fact]
+    public void BirthdayMemory() => BirthdayMemoryTests.Run();
+
+    [Fact]
+    public void TimezoneMemory() => TimezoneMemoryTests.Run();
+
+    [Fact]
     public void SharedMemory() => CoreTests.RunSharedMemory();
 
     [Fact]

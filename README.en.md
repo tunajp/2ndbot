@@ -200,7 +200,9 @@ ChatGPT. The BOT replies in the language the other person is speaking.
 ### Language files (lang/*.json)
 
 Setup questions, canned replies (apology on error, manual offers,
-version reply, etc.) and command keywords live in JSON language files,
+version reply, etc.), command keywords and the patterns that pick up
+birthdays / time zones from conversation (the `extract` section) live
+in JSON language files,
 `lang/ja.json` (default) and `lang/en.json` (.resx is not used because
 it does not fit single-file publishing). Switch with
 `<language>ja|en</language>` in `.settings.xml` (Japanese if absent).
@@ -210,9 +212,22 @@ it does not fit single-file publishing). Switch with
   gestures.json)
 - Missing keys fall back to Japanese. For a new language, add e.g.
   `lang/fr.json` and set `<language>fr</language>`
-- Command keywords (the `commands` arrays) are merged between Japanese
-  and the selected language, so Japanese commands keep working in
-  English mode (and vice versa)
+- Command keywords (the `commands` arrays) and extraction patterns
+  (the `extract` arrays, the `cities` table, time-of-day `periods`,
+  `monthNames`) are merged from every language file found, so Japanese
+  commands keep working in English mode (and vice versa), and adding a
+  language file such as `lang/fr.json` makes birthday / time-zone
+  pickup work in that language too (even without selecting it)
+- `extract` patterns are regular expressions. `birthdayMonthDay`:
+  group 1=month, 2=day; `birthdayDayMonth`: 1=day, 2=month;
+  `birthdayMonthNameDay`: 1=month name, 2=day; `birthdayDayMonthName`:
+  1=day, 2=month name. `cities` maps city names to UTC offsets in
+  minutes (standard time), `periods` maps time-of-day words to a
+  representative hour, `monthNames` maps month names to month numbers.
+  `{city}` in `cityResidence` and `{period}` in `periodPatterns` are
+  replaced with table entries (`{period:min2}` only for words of 2+
+  characters). The `extract` sections of the bundled `lang/ja.json` /
+  `lang/en.json` are worked examples
 - Logs stay in Japanese; they are for the operator
 
 The manual notecard is handed out in the requester's language: if the
@@ -380,6 +395,31 @@ Edits are picked up without a restart.
 - Per-person conversation memory in
   `bots/<firstname>_<lastname>/memory/<UUID>.json`, summarized and folded
   after 24 turns. Saying 「関係を解消」 erases that person's memory
+- Birthdays and Rez Days: if someone mentions their birthday in conversation
+  ("my birthday is December 24"), only the month and day are kept in
+  `memory/birthdays.json` (never the year, and the BOT never asks) and
+  celebrated on the day. A birthday told in IM is celebrated
+  only in IM, never revealed in local chat. Saying "forget my birthday"
+  erases it. Rez Day (account creation date) month/day is read from the
+  public profile and celebrated on the day. Each is celebrated once a year
+  per person. If the day is nearly over (past 8pm in their local time)
+  and they have not been celebrated yet, the BOT sends a congratulatory IM
+  on its own: SL friends only while they are online (offline friends are
+  skipped for that day), non-friends get the IM queued for their next
+  login. This only applies to people who told the BOT their birthday, and
+  to Rez Days of people the BOT has talked with
+- Time zones: if someone mentions where they are in conversation
+  ("I live in London", "I'm UTC+1", "it's late night here"), their time
+  zone is kept in `memory/timezones.json` and birthday/Rez Day checks and
+  time-of-day greetings follow their local time (Japan time when unknown;
+  never guessed from language alone). City names use the table in the language files
+  (`extract.cities` in `lang/*.json`) of standard-time offsets, so
+  daylight saving time is not accounted for. The extraction patterns
+  also live in the language files, so adding a language file enables
+  pickup in that language.
+  The BOT mentions what it remembered ("I remembered it as London, tell me
+  if that's wrong"), so a correction is just saying it again. Saying
+  "forget my timezone" erases it
 - Natural actions: invited in local chat, the BOT may choose to act
   (sit on a dance pad, dance solo, wander, stand, stop, rest). Not in IM,
   and strong operations like teleport or exit never run from natural text
