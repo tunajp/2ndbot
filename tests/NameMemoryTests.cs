@@ -21,6 +21,23 @@ internal static class NameMemoryTests {
             throw new Exception("ask parse failed");
         if (NameCommandParser.Parse("今日はいい天気だね").Kind != NameCommandParser.Kind.None)
             throw new Exception("ordinary chat matched a name command");
+        // 英語の自己申告
+        (kind, value) = NameCommandParser.Parse("call me Mary");
+        if (kind != NameCommandParser.Kind.SetCallName || value != "Mary")
+            throw new Exception("english call name parse failed: " + kind + " " + value);
+        (kind, value) = NameCommandParser.Parse("please call me Mary Jane.");
+        if (kind != NameCommandParser.Kind.SetCallName || value != "Mary Jane")
+            throw new Exception("english two-word call name failed: " + kind + " " + value);
+        (kind, value) = NameCommandParser.Parse("my name is pronounced Mary");
+        if (kind != NameCommandParser.Kind.SetReading || value != "Mary")
+            throw new Exception("english reading parse failed: " + kind + " " + value);
+        if (NameCommandParser.Parse("forget what to call me").Kind != NameCommandParser.Kind.Forget)
+            throw new Exception("english forget parse failed");
+        if (NameCommandParser.Parse("what do you call me?").Kind != NameCommandParser.Kind.Ask)
+            throw new Exception("english ask parse failed");
+        // "call me when..." は申告ではない
+        if (NameCommandParser.Parse("call me when you get home").Kind != NameCommandParser.Kind.None)
+            throw new Exception("call-me-when matched a name command");
     }
 
     private static void TestSanitize() {

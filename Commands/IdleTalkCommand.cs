@@ -43,7 +43,8 @@ namespace SecondBot.Client {
         // 直近に話題提供した記事 (リンク要求が来たら出す)。
         private readonly LastRandomTopic lastRandomTopic = new LastRandomTopic();
         // 会話が途切れたら軽く話題を振る判定 (公開チャットのみ)。
-        private readonly TopicNudge topicNudge = new TopicNudge();
+        // 話題プールは言語ファイルから相手の言語で選ぶ。
+        private readonly TopicNudge topicNudge;
         // 夜遅くは眠そうな一言をたまに混ぜる判定 (issue #140)。
         private readonly SleepyLateNight sleepyLateNight = new SleepyLateNight();
         // 季節・行事の挨拶を相手ごとに1回だけ添える判定 (issue #142)。
@@ -85,6 +86,7 @@ namespace SecondBot.Client {
             this.displayName = displayName;
             this.firstPerson = firstPerson;
             this.lang = lang ?? Lang.Load("ja", botData.DirectoryPath);
+            this.topicNudge = new TopicNudge(new Random(), this.lang);
             this.voiceHttpClient = voiceHttpClient;
             this.voiceOutput = voiceOutput;
             this.voiceTyping = voiceTyping;
@@ -136,27 +138,41 @@ namespace SecondBot.Client {
             return "以下は、この相手とのこれまでの会話の記憶です。自然に踏まえて話してください。記憶にあることを聞かれたら、覚えている範囲で答えてください。\n" + summary.Trim() + "\n";
         }
 
-        // 取扱説明書 (notecard.txt) を覚えて、コマンドの言い方を教えられるようにする。
-        // ファイルが更新されたら読み直すので、再起動なしで追随する。
-        private string commandGuideCache = "";
-        private DateTime commandGuideMtime = DateTime.MinValue;
-        private string CommandGuideInstruction() {
+        // 取扱説明書を覚えて、コマンドの言い方を教えられるようにする。
+        // 相手の言語で日本語版 (notecard.txt) / 英語版 (notecard.en.txt) を
+        // 切り替える。言語別のファイルが無ければもう一方で代替する
+        // (ノートカード配布と同じ振り分け)。ファイルが更新されたら
+        // 読み直すので、再起動なしで追随する。
+        private readonly Dictionary<string, (string Path, DateTime Mtime, string Text)>
+            commandGuideCache = new();
+        private string CommandGuideInstruction(string language) {
+            string text = "";
             try {
-                string path = this.botData.NotecardPath;
-                if (!File.Exists(path)) path = Path.Combine("samples", "notecard_sample.txt");
-                if (File.Exists(path)) {
+                var (path, delivered, fromBotFolder) = NotecardLanguage.ResolvePath(
+                    language, this.botData.DirectoryPath,
+                    new[] { Path.Combine(AppContext.BaseDirectory, "samples"),
+                        Path.Combine(Directory.GetCurrentDirectory(), "samples"),
+                        AppContext.BaseDirectory, Directory.GetCurrentDirectory() });
+                if (path != null) {
                     DateTime mtime = File.GetLastWriteTimeUtc(path);
-                    if (mtime != this.commandGuideMtime) {
-                        this.commandGuideCache = File.ReadAllText(path).Replace("{name}", this.displayName);
-                        this.commandGuideMtime = mtime;
+                    if (!this.commandGuideCache.TryGetValue(delivered, out var cached)
+                            || cached.Path != path || cached.Mtime != mtime) {
+                        text = File.ReadAllText(path).Replace("{name}", this.displayName);
+                        this.commandGuideCache[delivered] = (path, mtime, text);
+                        // 診断ログ: どの言語の説明書を根拠にしているか確定できる形。
+                        Console.WriteLine("manual: manual=" + delivered
+                            + " source=" + (fromBotFolder ? "bot" : "bundled")
+                            + (delivered != language ? " fallbackFrom=" + language : ""));
+                    } else {
+                        text = cached.Text;
                     }
                 }
             } catch (Exception ex) {
                 Console.WriteLine("failed to read notecard: " + ex.Message);
             }
-            if (this.commandGuideCache.Length == 0) return "";
-            return "\n以下はあなたの取扱説明書です。相手がコマンドでできることを頼んでいるのに言い方が合っていないときは、実行したふりをせず、正しい言い方を1つだけ優しく教えてください。例:「" + this.firstPerson + "に座ってほしいときは『" + this.displayName + "休憩』って言ってみて」。通常の雑談ではコマンド案内を押し付けないでください。説明書にないコマンドを勝手に作らないでください。\n<<<取扱説明書\n"
-                + this.commandGuideCache + "\n取扱説明書>>>\n";
+            if (text.Length == 0) return "";
+            return "\n以下はあなたの取扱説明書です。相手がコマンドでできることを頼んでいるのに言い方が合っていないときは、実行したふりをせず、正しい言い方を1つだけ優しく教えてください。コマンド例は相手の言語に合わせてください（日本語の相手には「" + this.firstPerson + "に座ってほしいときは『" + this.displayName + "休憩』って言ってみて」、英語の相手には \"say '" + this.displayName + " rest' if you want me to sit\" のように）。通常の雑談ではコマンド案内を押し付けないでください。説明書にないコマンドを勝手に作らないでください。\n<<<取扱説明書\n"
+                + text + "\n取扱説明書>>>\n";
         }
 
         // 伝言板・共有メモ・ブラックリスト (仲いい人だけの明示共有)
@@ -380,39 +396,40 @@ namespace SecondBot.Client {
 
         // 「私のことは○○って呼んで」等の自己申告を処理したら true。
         private bool TryHandleNameCommand(UUID fromUUID, string fromName, string message, int type) {
+            string language = this.ReplyLanguage(message);
             var (kind, value) = NameCommandParser.Parse(message);
             switch (kind) {
                 case NameCommandParser.Kind.SetCallName: {
                     string cleaned = NameMemoryStore.SanitizeName(value);
                     bool ok = cleaned.Length > 0 && this.nameMemory.SetCallName(fromUUID, fromName, cleaned);
                     this.mclient.Say(fromUUID, ok
-                        ? this.lang.Format("reply.name_callname_set", cleaned)
-                        : this.lang.Get("reply.name_callname_reject"), 0, type);
+                        ? this.lang.FormatFor(language, "reply.name_callname_set", cleaned)
+                        : this.lang.GetFor(language, "reply.name_callname_reject"), 0, type);
                     return true;
                 }
                 case NameCommandParser.Kind.SetReading: {
                     string cleaned = NameMemoryStore.SanitizeName(value);
                     bool ok = cleaned.Length > 0 && this.nameMemory.SetReading(fromUUID, fromName, cleaned);
                     this.mclient.Say(fromUUID, ok
-                        ? this.lang.Format("reply.name_reading_set", cleaned)
-                        : this.lang.Get("reply.name_reading_reject"), 0, type);
+                        ? this.lang.FormatFor(language, "reply.name_reading_set", cleaned)
+                        : this.lang.GetFor(language, "reply.name_reading_reject"), 0, type);
                     return true;
                 }
                 case NameCommandParser.Kind.Forget: {
                     bool removed = this.nameMemory.Clear(fromUUID);
                     this.mclient.Say(fromUUID, removed
-                        ? this.lang.Get("reply.name_forgotten")
-                        : this.lang.Get("reply.name_not_learned"), 0, type);
+                        ? this.lang.GetFor(language, "reply.name_forgotten")
+                        : this.lang.GetFor(language, "reply.name_not_learned"), 0, type);
                     return true;
                 }
                 case NameCommandParser.Kind.Ask: {
                     var entry = this.EffectiveNameEntry(fromUUID);
                     string reply;
-                    if (entry == null) reply = this.lang.Get("reply.name_ask_none");
+                    if (entry == null) reply = this.lang.GetFor(language, "reply.name_ask_none");
                     else if (entry.CallName.Length > 0 && entry.Reading.Length > 0)
-                        reply = this.lang.Format("reply.name_ask_both", entry.CallName, entry.Reading);
-                    else if (entry.CallName.Length > 0) reply = this.lang.Format("reply.name_ask_callname", entry.CallName);
-                    else reply = this.lang.Format("reply.name_ask_reading", entry.Reading);
+                        reply = this.lang.FormatFor(language, "reply.name_ask_both", entry.CallName, entry.Reading);
+                    else if (entry.CallName.Length > 0) reply = this.lang.FormatFor(language, "reply.name_ask_callname", entry.CallName);
+                    else reply = this.lang.FormatFor(language, "reply.name_ask_reading", entry.Reading);
                     this.mclient.Say(fromUUID, reply, 0, type);
                     return true;
                 }
@@ -425,7 +442,7 @@ namespace SecondBot.Client {
         private bool TryHandleManualRequest(UUID fromUUID, string fromName, string message, int type) {
             if (!ContainsKeyword(message, this.lang.Keywords("manualAskCommand"))) return false;
             this.mclient.Say(fromUUID, this.lang.FormatFor(this.ReplyLanguage(message), "reply.manual_give", this.firstPerson), 0, type);
-            new CreateNotecardCommand(this.mclient, this.botData, this.displayName).Execute(fromUUID, fromName, message, type);
+            new CreateNotecardCommand(this.mclient, this.botData, this.displayName, this.lang).Execute(fromUUID, fromName, message, type);
             if (this.shared.IsFriend(fromUUID)) {
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);
             }
@@ -433,154 +450,148 @@ namespace SecondBot.Client {
         }
 
         // 伝言・共有メモ・ブラックリストの明示コマンドを処理したら true。
-        // 返事は同じチャネルへ返す。ブラックリストの有無などの理由は明かさない。
+        // 判定パターンは言語ファイル (board セクション) の全言語和集合で、
+        // 返事は当たったパターンの言語 (相手の発言言語) で返す。
+        // ブラックリスト系の返事はIMのみ。拒否の理由は明かさない。
+        // 権限判定はUUIDのまま SharedMemoryStore 側で行う。
         private bool TryHandleSharedCommand(UUID fromUUID, string fromName, string message, int type) {
             string text = message.Trim();
-            foreach (string prefix in new[] { this.displayName + "、", this.displayName }) {
+            foreach (string prefix in new[] { this.displayName + "、", this.displayName + ",", this.displayName }) {
                 if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) {
-                    text = text.Substring(prefix.Length).TrimStart('、', ' ', '　');
+                    text = text.Substring(prefix.Length).TrimStart('、', ',', ' ', '　');
                     break;
                 }
             }
-
-            Match match;
-            // ブラックリスト確認
-            if (Regex.IsMatch(text, @"^ブラックリストを?(見せて|教えて|確認)")) {
-                if (!this.shared.IsFriend(fromUUID)) {
-                    this.mclient.Say(fromUUID, "ごめん、それはできないんだ。", 0, type);
+            var parsed = SharedCommandParser.Parse(text, this.lang);
+            string language = parsed.Language.Length > 0 ? parsed.Language : this.ReplyLanguage(message);
+            string Cannot() => this.lang.GetFor(language, "reply.board_cannot");
+            switch (parsed.Kind) {
+                case SharedCommandParser.Kind.BlacklistShow: {
+                    if (!this.shared.IsFriend(fromUUID)) {
+                        this.mclient.Say(fromUUID, Cannot(), 0, type);
+                        return true;
+                    }
+                    var names = this.shared.BlacklistNames(fromUUID);
+                    string reply = names.Count == 0
+                        ? this.lang.GetFor(language, "reply.board_blacklist_empty")
+                        : this.lang.FormatFor(language, "reply.board_blacklist_list",
+                            string.Join(this.lang.GetFor(language, "reply.board_list_separator"), names));
+                    // 本人以外に聞かれないようIMで返す
+                    this.mclient.Say(fromUUID, reply, 0, 1);
                     return true;
                 }
-                var names = this.shared.BlacklistNames(fromUUID);
-                string reply = names.Count == 0
-                    ? "ブラックリストは空だよ。"
-                    : "ブラックリストには " + string.Join("、", names) + " が入ってるよ。この人たちには、キミの伝言も共有メモも届かないよ。";
-                // 本人以外に聞かれないようIMで返す
-                this.mclient.Say(fromUUID, reply, 0, 1);
-                return true;
-            }
-            // ブラックリスト追加
-            match = Regex.Match(text, @"^(.+?)をブラックリストに(入れて|追加して|登録して)");
-            if (match.Success) {
-                var target = this.shared.ResolveFriend(match.Groups[1].Value);
-                var result = this.shared.AddBlacklist(fromUUID, target);
-                string reply = result == BoardResult.Ok
-                    ? "了解。" + target.Name + "をブラックリストに入れたよ。キミの伝言も共有メモも、その人には届かなくなるよ。"
-                    : "ごめん、それはできないんだ。";
-                this.mclient.Say(fromUUID, reply, 0, 1);
-                return true;
-            }
-            // ブラックリスト解除
-            match = Regex.Match(text, @"^(.+?)をブラックリストから(外して|削除して|消して)");
-            if (match.Success) {
-                var target = this.shared.ResolveFriend(match.Groups[1].Value);
-                var result = this.shared.RemoveBlacklist(fromUUID, target);
-                string reply = result == BoardResult.Ok
-                    ? "了解。" + target.Name + "をブラックリストから外したよ。"
-                    : "ごめん、それはできないんだ。";
-                this.mclient.Say(fromUUID, reply, 0, 1);
-                return true;
-            }
-            // 共有メモ削除
-            if (Regex.IsMatch(text, @"^共有メモを(消して|削除して)")) {
-                if (!this.shared.IsFriend(fromUUID)) {
-                    this.mclient.Say(fromUUID, "ごめん、それはできないんだ。", 0, type);
+                case SharedCommandParser.Kind.BlacklistAdd:
+                case SharedCommandParser.Kind.BlacklistRemove: {
+                    // 宛先解決は曖昧 (同名複数) なら null で拒否される。
+                    var target = this.shared.ResolveFriend(parsed.Name);
+                    var result = parsed.Kind == SharedCommandParser.Kind.BlacklistAdd
+                        ? this.shared.AddBlacklist(fromUUID, target)
+                        : this.shared.RemoveBlacklist(fromUUID, target);
+                    string reply = result == BoardResult.Ok
+                        ? this.lang.FormatFor(language,
+                            parsed.Kind == SharedCommandParser.Kind.BlacklistAdd
+                                ? "reply.board_blacklist_added" : "reply.board_blacklist_removed",
+                            target.Name)
+                        : Cannot();
+                    this.mclient.Say(fromUUID, reply, 0, 1);
                     return true;
                 }
-                int removed = this.shared.DeleteOwnNotes(fromUUID);
-                this.mclient.Say(fromUUID, removed > 0 ? "キミの共有メモを" + removed + "件消したよ。" : "キミの共有メモはなかったよ。", 0, type);
-                return true;
-            }
-            // 共有メモ登録
-            match = Regex.Match(text, @"^(みんなに教えておいて|みんなに伝えておいて|共有メモに書いて|共有メモ)[：:、\s]*(.+)$", RegexOptions.Singleline);
-            if (match.Success) {
-                var result = this.shared.AddNote(fromUUID, fromName, match.Groups[2].Value);
-                string reply;
-                switch (result) {
-                    case BoardResult.Ok: reply = "共有メモに書いておいたよ。仲いい人が聞いたら答えるね。"; break;
-                    case BoardResult.TooLong: reply = "長すぎて書けないんだ。" + SharedMemoryStore.MaxTextLength + "文字以内にしてね。"; break;
-                    case BoardResult.TooMany: reply = "共有メモがいっぱいなんだ。古いのを消してから書いてね。"; break;
-                    default: reply = "ごめん、それはできないんだ。"; break;
+                case SharedCommandParser.Kind.NoteDelete: {
+                    if (!this.shared.IsFriend(fromUUID)) {
+                        this.mclient.Say(fromUUID, Cannot(), 0, type);
+                        return true;
+                    }
+                    int removed = this.shared.DeleteOwnNotes(fromUUID);
+                    this.mclient.Say(fromUUID, removed > 0
+                        ? this.lang.FormatFor(language, "reply.board_notes_deleted", removed)
+                        : this.lang.GetFor(language, "reply.board_notes_none"), 0, type);
+                    return true;
                 }
-                this.mclient.Say(fromUUID, reply, 0, type);
-                return true;
-            }
-            // 伝言
-            match = Regex.Match(text, @"^(.+?)(に|へ)(伝えて|伝言して)[：:。\s]+(.+)$", RegexOptions.Singleline);
-            if (!match.Success) {
-                match = Regex.Match(text, @"^(.+?)(に|へ)伝言[：:]\s*(.+)$", RegexOptions.Singleline);
-                if (match.Success) {
-                    // グループ番号を上の形に揃える
-                    string toName = match.Groups[1].Value;
-                    string body = match.Groups[3].Value;
-                    return this.HandleBoardMessage(fromUUID, fromName, toName, body, type);
+                case SharedCommandParser.Kind.NoteAdd: {
+                    var result = this.shared.AddNote(fromUUID, fromName, parsed.Body);
+                    string reply = result switch {
+                        BoardResult.Ok => this.lang.GetFor(language, "reply.board_note_saved"),
+                        BoardResult.TooLong => this.lang.FormatFor(language,
+                            "reply.board_note_too_long", SharedMemoryStore.MaxTextLength),
+                        BoardResult.TooMany => this.lang.GetFor(language, "reply.board_note_full"),
+                        _ => Cannot(),
+                    };
+                    this.mclient.Say(fromUUID, reply, 0, type);
+                    return true;
                 }
-                return this.TryHandleNaturalBoardMessage(fromUUID, fromName, text, type);
+                case SharedCommandParser.Kind.Message:
+                    return this.HandleBoardMessage(fromUUID, fromName,
+                        parsed.Name, parsed.Body, language, type, natural: false);
+                case SharedCommandParser.Kind.NaturalMessage:
+                    // 「○○によろしく言っといて」のような自然な言い方。
+                    // 誤爆を避けるため、宛先が仲いい人リストにいる場合だけ
+                    // 扱い、そうでなければ通常の会話に回す。
+                    return this.HandleBoardMessage(fromUUID, fromName,
+                        parsed.Name, parsed.Body, language, type, natural: true);
+                default:
+                    return false;
             }
-            return this.HandleBoardMessage(fromUUID, fromName, match.Groups[1].Value, match.Groups[4].Value, type);
         }
 
-        // 「○○によろしく言っといて」のような自然な言い方も伝言として拾う。
-        // 誤爆を避けるため、宛先が仲いい人リストにいる場合だけ扱い、
-        // そうでなければ通常の会話に回す。
-        private bool TryHandleNaturalBoardMessage(UUID fromUUID, string fromName, string text, int type) {
-            Match match = Regex.Match(text,
-                @"^(.+?)(に|へ)[、\s]*(.+?)(って|と)?(言っといて|言っておいて|いっといて|いっておいて|伝えておいて|つたえておいて|伝言しておいて|でんごんしておいて)(ね|よ)?([。、,.].*)?$",
-                RegexOptions.Singleline);
-            string toName;
-            string body;
-            if (match.Success) {
-                toName = match.Groups[1].Value;
-                body = match.Groups[3].Value.Trim('、', ' ', '　');
-            } else {
-                match = Regex.Match(text, @"^(.+?)(に|へ)よろしく(ね|伝えて)?[。！!]*$");
-                if (!match.Success) return false;
-                toName = match.Groups[1].Value;
-                body = "よろしく";
-            }
-            if (body.Length == 0) return false;
-            var target = this.shared.ResolveFriend(toName);
-            if (target == null) return false;
-            return this.HandleBoardMessage(fromUUID, fromName, toName, body, type);
-        }
-
-        private bool HandleBoardMessage(UUID fromUUID, string fromName, string toName, string body, int type) {
+        private bool HandleBoardMessage(UUID fromUUID, string fromName, string toName,
+                string body, string language, int type, bool natural) {
             var target = this.shared.ResolveFriend(toName);
             if (target == null) {
-                // 宛先が仲いい人リストにいない・曖昧な場合は通常会話に回さず正直に返す
-                if (this.shared.IsFriend(fromUUID)) {
-                    this.mclient.Say(fromUUID, "その人は" + this.firstPerson + "の仲いい人リストにいないみたいで、伝言を預かれないんだ。", 0, type);
+                // 宛先が仲いい人リストにいない・同名で曖昧な場合は預からない。
+                // 明示コマンドで仲いい人からのものだけ正直に返し、
+                // それ以外 (自然な言い方・リスト外) は通常会話に回す。
+                if (!natural && this.shared.IsFriend(fromUUID)) {
+                    this.mclient.Say(fromUUID,
+                        this.lang.FormatFor(language, "reply.board_message_no_recipient", this.firstPerson),
+                        0, type);
                     return true;
                 }
                 return false;
             }
-            var result = this.shared.AddMessage(fromUUID, fromName, target, body);
-            string reply;
-            switch (result) {
-                case BoardResult.Ok: reply = "了解。" + target.Name + "への伝言を預かったよ。次に会ったらIMで伝えるね。"; break;
-                case BoardResult.TooLong: reply = "長すぎて預かれないんだ。" + SharedMemoryStore.MaxTextLength + "文字以内にしてね。"; break;
-                case BoardResult.TooMany: reply = "預かってる伝言がいっぱいなんだ。少し待ってね。"; break;
-                default: reply = "ごめん、その伝言は預かれないんだ。"; break;
-            }
+            var result = this.shared.AddMessage(fromUUID, fromName, target, body, language);
+            string reply = result switch {
+                BoardResult.Ok => this.lang.FormatFor(language, "reply.board_message_saved", target.Name),
+                BoardResult.TooLong => this.lang.FormatFor(language,
+                    "reply.board_message_too_long", SharedMemoryStore.MaxTextLength),
+                BoardResult.TooMany => this.lang.GetFor(language, "reply.board_message_full"),
+                _ => this.lang.GetFor(language, "reply.board_message_cannot"),
+            };
             this.mclient.Say(fromUUID, reply, 0, type);
             return true;
         }
 
         // 宛先が話しかけてきたら、預かっている伝言をIMで渡す。
         // 公開チャットで読み上げないため、配達は常にIM。LLM任せにせず定型文で確実に渡す。
-        private void DeliverPendingMessages(UUID fromUUID) {
+        // 配達文は宛先の今の発言言語で、配達完了の知らせは預けたときの言語で返す。
+        // どちらも分からなければBOTの言語設定 (既定) に落とす。
+        private void DeliverPendingMessages(UUID fromUUID, string message) {
             var pending = this.shared.PendingFor(fromUUID);
             if (pending.Count == 0) return;
+            string language = this.ReplyLanguageOrDefault(message);
             foreach (var boardMessage in pending) {
                 this.mclient.Say(fromUUID,
-                    boardMessage.FromName + "からの伝言だよ（" + boardMessage.Time + "に預かったもの）：\n" + boardMessage.Text,
+                    this.lang.FormatFor(language, "reply.board_delivered",
+                        boardMessage.FromName, boardMessage.Time, boardMessage.Text),
                     0, 1);
             }
             this.shared.MarkDelivered(pending.Select(m => m.Id));
             foreach (var boardMessage in pending) {
+                string senderLanguage = boardMessage.Language.Length > 0
+                    ? boardMessage.Language : this.lang.Language;
                 this.mclient.Say(new UUID(boardMessage.FromUuid),
-                    "預かってた伝言、" + boardMessage.ToName + "に伝えたよ。",
+                    this.lang.FormatFor(senderLanguage, "reply.board_delivery_notice",
+                        boardMessage.ToName),
                     0, 1);
             }
+        }
+
+        // 発言言語。日本語文字も英字も無い発言 (記号だけ等) は
+        // 判別できないのでBOTの言語設定を返す。
+        private string ReplyLanguageOrDefault(string message) {
+            string text = (message ?? "").Replace(this.displayName, "",
+                StringComparison.OrdinalIgnoreCase);
+            bool hasLetter = text.Any(c => char.IsLetter(c));
+            return hasLetter ? this.ReplyLanguage(message ?? "") : this.lang.Language;
         }
 
         // 会話を記憶に残し、増えすぎたら裏で要約する (返答は遅らせない)
@@ -591,6 +602,29 @@ namespace SecondBot.Client {
             if (needsCompaction) {
                 _ = this.CompactMemoryAsync(fromUUID, fromName);
             }
+        }
+
+        // 記憶要約のプロンプト。要約は会話と同じ言語で書かせる
+        // (英語の相手との記憶が日本語要約にならないように)。
+        internal static string BuildSummaryPrompt(string displayName, string fromName,
+                string? oldSummary, IEnumerable<ChatMemoryTurn> foldTurns) {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("あなたは、Second Lifeの住人「" + displayName + "」の記憶を整理する係です。");
+            sb.AppendLine("相手の名前: " + fromName);
+            if (oldSummary != null && oldSummary.Trim().Length > 0) {
+                sb.AppendLine("これまでの記憶の要約:");
+                sb.AppendLine(oldSummary.Trim());
+            }
+            sb.AppendLine("新しく畳み込む会話 (相手の発言と" + displayName + "の返答):");
+            foreach (var turn in foldTurns) {
+                sb.AppendLine("相手: " + turn.User);
+                sb.AppendLine(displayName + ": " + turn.Assistant);
+            }
+            sb.AppendLine("上記を統合して、この相手についての記憶を、会話で使われている言語と同じ言語で要約し直してください（会話が日本語なら日本語、英語なら英語で書いてください）。");
+            sb.AppendLine("残すもの: 相手の好み・近況・約束や予定・関係性・繰り返し出る話題・" + displayName + "がした約束。");
+            sb.AppendLine("捨てるもの: その場限りの挨拶や相づち、エラー文、同じ内容の繰り返し。伝言や共有メモの内容そのものも要約に残さないでください。");
+            sb.AppendLine("短く（日本語で800字程度まで、英語で400語程度まで）、箇条書きではなく短い文章で書いてください。要約本文だけを出力してください。");
+            return sb.ToString();
         }
 
         private async Task CompactMemoryAsync(UUID fromUUID, string fromName) {
@@ -606,30 +640,14 @@ namespace SecondBot.Client {
                     this.memory.CancelCompaction(fromUUID);
                     return;
                 }
-                var sb = new System.Text.StringBuilder();
-                sb.AppendLine("あなたは、Second Lifeの住人「" + this.displayName + "」の記憶を整理する係です。");
-                sb.AppendLine("相手の名前: " + fromName);
-                if (oldSummary != null && oldSummary.Trim().Length > 0) {
-                    sb.AppendLine("これまでの記憶の要約:");
-                    sb.AppendLine(oldSummary.Trim());
-                }
-                sb.AppendLine("新しく畳み込む会話 (相手の発言と" + this.displayName + "の返答):");
-                foreach (var turn in foldTurns) {
-                    sb.AppendLine("相手: " + turn.User);
-                    sb.AppendLine(this.displayName + ": " + turn.Assistant);
-                }
-                sb.AppendLine("上記を統合して、この相手についての記憶を日本語で要約し直してください。");
-                sb.AppendLine("残すもの: 相手の好み・近況・約束や予定・関係性・繰り返し出る話題・" + this.displayName + "がした約束。");
-                sb.AppendLine("捨てるもの: その場限りの挨拶や相づち、エラー文、同じ内容の繰り返し。伝言や共有メモの内容そのものも要約に残さないでください。");
-                sb.AppendLine("800字以内で、箇条書きではなく短い文章で書いてください。要約本文だけを出力してください。");
-
+                string prompt = BuildSummaryPrompt(this.displayName, fromName, oldSummary, foldTurns);
                 string summary;
                 if (useGemini) {
                     var requestObject = new {
                         contents = new[] {
                             new {
                                 role = "user",
-                                parts = new[] { new { text = sb.ToString() } }
+                                parts = new[] { new { text = prompt } }
                             }
                         },
                         generationConfig = new {
@@ -653,7 +671,7 @@ namespace SecondBot.Client {
                     }
                 } else {
                     var messages = new List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage> {
-                        Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(sb.ToString())
+                        Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromUser(prompt)
                     };
                     summary = await this.ChatGptCompleteAsync(messages, 2048);
                 }
@@ -668,15 +686,13 @@ namespace SecondBot.Client {
             }
         }
 
-        public bool IsJapanese(string text) {
-            var isJapanese = Regex.IsMatch(text, @"[\p{IsHiragana}\p{IsKatakana}\p{IsCJKUnifiedIdeographs}]+");
-            if (!isJapanese) {
-                // 半角カタカナ
-                if (Regex.IsMatch(text, @"[\uFF61-\uFF9F]")) return true;
-                // 顔文字に使われるような記号
-                if (Regex.IsMatch(text, @"[@+\(\)\<\>\'^]")) return true;
-            }
-            return isJapanese;
+        // 日本語文字 (ひらがな・カタカナ・漢字・半角カタカナ) を含むか。
+        // 顔文字の記号 (^^) 等は英語話者も使うので日本語判定には入れない
+        // (説明書振り分け NotecardLanguage.Detect と同じ基準)。
+        internal static bool IsJapanese(string text) {
+            if (string.IsNullOrEmpty(text)) return false;
+            return Regex.IsMatch(text,
+                @"[\p{IsHiragana}\p{IsKatakana}\p{IsCJKUnifiedIdeographs}\uFF61-\uFF9F]");
         }
 
         public override void Execute(UUID fromUUID, string fromName, string message ,int type) {
@@ -715,7 +731,7 @@ namespace SecondBot.Client {
                 this.LastChatAt = DateTime.Now;
                 return;
             }
-            this.DeliverPendingMessages(fromUUID);
+            this.DeliverPendingMessages(fromUUID, message);
             this.MaybeOfferManual(fromUUID);
 
             bool maySkip = this.MaySkipReply && type == 0;
@@ -881,10 +897,10 @@ namespace SecondBot.Client {
                     this.SendReply(fromUUID, this.lang.GetFor(this.ReplyLanguage(message), "reply.memory_cleared"), type, isVoice);
                     return;
                 }
-                // 名前を覚えている相手は仲いい人として「さん」付けしない
                 bool isClose = !isVoice && this.shared.IsFriend(fromUUID);
                 string name = isVoice ? "" : this.shared.FriendName(fromUUID) ?? fromName;
-                string callName = isVoice ? "" : this.EffectiveNameEntry(fromUUID)?.CallName is { Length: > 0 } declared ? declared : (isClose ? name : name + "さん");
+                string callName = isVoice ? "" : CallNameFor(name, isClose,
+                    this.ReplyLanguage(message), this.EffectiveNameEntry(fromUUID)?.CallName);
                 var messages = new List<Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage>();
                 if (!isVoice) {
                     foreach (var ex in this.botData.LoadExamples(this.displayName, this.firstPerson, callName, name ?? "")) {
@@ -924,7 +940,7 @@ namespace SecondBot.Client {
                 }
                 if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
                 string? naturalAction = NaturalAction.Extract(answer, isVoice ? "" : fromUUID.ToString(), isVoice ? 1 : type, out string cleaned);
-                if (cleaned.Length == 0) cleaned = "うん！";
+                if (cleaned.Length == 0) cleaned = this.lang.GetFor(this.ReplyLanguage(message), "reply.empty_fallback");
                 if (!isVoice) Console.WriteLine(cleaned);
                 this.SendReply(fromUUID, cleaned, type, isVoice);
                 if (isVoice) this.RecordVoiceTurn(message, cleaned);
@@ -939,7 +955,7 @@ namespace SecondBot.Client {
             } catch (Exception e) {
                 Console.WriteLine(isVoice ? "voice: reply failed: " + e.GetType().Name : e.Message);
                 if (isVoice && cancellationToken.IsCancellationRequested) return;
-                this.SendReply(fromUUID, this.lang.Get("reply.apology"), type, isVoice);
+                this.SendReply(fromUUID, this.lang.GetFor(this.ReplyLanguage(message), "reply.apology"), type, isVoice);
             } finally {
                 this.SetTyping(isVoice, false);
             }
@@ -961,6 +977,16 @@ namespace SecondBot.Client {
             if (isVoice) Console.WriteLine("voice: reply sent");
         }
 
+        // 会話見本に渡す呼び名。本人の申告があればそれを使い、
+        // 仲いい人は呼び捨て、それ以外は日本語で話すときだけ「さん」付け
+        // (英語会話の見本に「さん」を混ぜない)。
+        internal static string CallNameFor(string name, bool isClose,
+                string language, string? declaredCallName) {
+            if (!string.IsNullOrEmpty(declaredCallName)) return declaredCallName;
+            if (isClose || language != "ja") return name;
+            return name + "さん";
+        }
+
         private static string PeriodName(int hour) => hour switch {
             >= 5 and < 10 => "朝",
             >= 10 and < 12 => "午前",
@@ -972,19 +998,34 @@ namespace SecondBot.Client {
         // 時間帯を伝えて、挨拶や話題を合わせられるようにする。
         // 相手のタイムゾーンが分かっていれば相手の現地時間基準、
         // 不明なら日本時間基準 (ボイスは話者を分けられないので日本時間)。
-        private string TimeInstruction(UUID fromUUID, bool isVoice) {
-            var utcNow = DateTime.UtcNow;
-            var jst = utcNow.AddHours(9);
+        // 挨拶例は相手の言語に合わせ、時刻を答えるときはどの
+        // タイムゾーンの時刻かを明示させる。
+        private string TimeInstruction(UUID fromUUID, bool isVoice, string message) {
             var tz = isVoice ? null : this.timezoneMemory.Get(fromUUID);
-            if (tz == null) {
-                return "\n今は日本時間で" + jst.ToString("M月d日 HH:mm") + "、" + PeriodName(jst.Hour) + "です。挨拶は時間帯に合わせてください（朝はおはよう、昼はこんにちは、夜はこんばんは、深夜は静かに）。時刻を聞かれたらこの時刻を答えてください。";
+            return TimeInstructionText(DateTime.UtcNow,
+                tz?.OffsetMinutes, tz?.Label ?? "", this.ReplyLanguage(message));
+        }
+
+        internal static string TimeInstructionText(DateTime utcNow,
+                int? offsetMinutes, string label, string language) {
+            var jst = utcNow.AddHours(9);
+            string greetings = language == "ja"
+                ? "朝はおはよう、昼はこんにちは、夜はこんばんは、深夜は静かに"
+                : "morning: \"good morning\", daytime: \"hello\", evening: \"good evening\", late night: keep it quiet";
+            if (offsetMinutes == null) {
+                return "\n今は日本時間で" + jst.ToString("M月d日 HH:mm") + "、" + PeriodName(jst.Hour)
+                    + "です。挨拶は時間帯と相手の言語に合わせてください（" + greetings + "）。"
+                    + "時刻を聞かれたら、日本時間であることを明示してこの時刻を答えてください。"
+                    + "相手の現地時間は分からないので、推測で答えないでください。";
             }
-            var local = TimezoneMemoryStore.LocalNow(utcNow, tz.OffsetMinutes);
-            string label = tz.Label.Length > 0 ? tz.Label : TimezoneMemoryStore.FormatOffset(tz.OffsetMinutes);
-            return "\n相手のタイムゾーンは" + label + "（" + TimezoneMemoryStore.FormatOffset(tz.OffsetMinutes)
+            var local = TimezoneMemoryStore.LocalNow(utcNow, offsetMinutes);
+            string zone = label.Length > 0 ? label
+                : TimezoneMemoryStore.FormatOffset(offsetMinutes.Value);
+            return "\n相手のタイムゾーンは" + zone + "（" + TimezoneMemoryStore.FormatOffset(offsetMinutes.Value)
                 + "）で、相手の現地時間は" + local.ToString("M月d日 HH:mm") + "、" + PeriodName(local.Hour)
-                + "です。挨拶は相手の時間帯に合わせてください（朝はおはよう、昼はこんにちは、夜はこんばんは、深夜は静かに）。"
-                + "時刻を聞かれたら相手の現地時間を答えてください（参考: 日本時間は" + jst.ToString("M月d日 HH:mm") + "です）。";
+                + "です。挨拶は相手の時間帯と言語に合わせてください（" + greetings + "）。"
+                + "時刻を聞かれたら、相手の現地時間（" + zone + "）であることを明示して答えてください"
+                + "（参考: 日本時間は" + jst.ToString("M月d日 HH:mm") + "です）。";
         }
 
         private string ConversationInstruction(UUID fromUUID, int type, bool isClose, bool isVoice,
@@ -993,10 +1034,10 @@ namespace SecondBot.Client {
             string language = "\nReply in the same language the other person is speaking. 相手が話している言語で返答してください。";
             string context = language + (isVoice
                 ? "\n入力は話者不明の「近くの声」の文字起こしです。発言ごとに話者が違う可能性があります。話者の名前や同一性を推測したり名前で呼んだりしないでください。"
-                : (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "相手の名前には「さん」を付けて呼んでください。")
+                : (isClose ? "相手は仲のいい友達です。名前は呼び捨てで呼んでください。「さん」付けはしないでください。" : "日本語で話すときは相手の名前には「さん」を付けて呼んでください。日本語以外の言語で話すときは「さん」を付けず、名前そのままで呼んでください。")
                     + NameMemoryStore.Instruction(this.EffectiveNameEntry(fromUUID))
                     + this.SummaryInstruction(fromUUID) + this.shared.SharedInstruction(fromUUID, type == 0)
-                    + this.CommandGuideInstruction());
+                    + this.CommandGuideInstruction(this.ReplyLanguage(message)));
             // 同じ質問の繰り返しなら、言い回しを変える固定指示を足す (issue #121)。
             // 発言内容はシステム指示へ引用せず、検知結果だけを診断ログに残す。
             var pastMessages = isVoice
@@ -1052,7 +1093,7 @@ namespace SecondBot.Client {
                     birthdayInstruction += "\n今日は相手のレズデイ（Second Lifeのアカウント作成記念日）です。返答の中で自然にお祝いしてください。";
                 }
             }
-            return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + this.TimeInstruction(fromUUID, isVoice)
+            return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + this.TimeInstruction(fromUUID, isVoice, message)
                 + birthdayInstruction
                 + (seasonalEvent != null ? SeasonalGreeting.Instruction(seasonalEvent) : "")
                 + (sleepyJst != null ? SleepyLateNight.Instruction() : "")
@@ -1094,10 +1135,10 @@ namespace SecondBot.Client {
                     return;
                 }
 
-                // 名前を覚えている相手は仲いい人として「さん」付けしない
                 bool isClose = !isVoice && this.shared.IsFriend(fromUUID);
                 string name = isVoice ? "" : this.shared.FriendName(fromUUID) ?? fromName;
-                string callName = isVoice ? "" : this.EffectiveNameEntry(fromUUID)?.CallName is { Length: > 0 } declared ? declared : (isClose ? name : name + "さん");
+                string callName = isVoice ? "" : CallNameFor(name, isClose,
+                    this.ReplyLanguage(message), this.EffectiveNameEntry(fromUUID)?.CallName);
 
                 // Gemini APIのcontents形式 (role: user / model)
                 var contents = new List<object>();
@@ -1164,7 +1205,7 @@ namespace SecondBot.Client {
                         }
                         if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
                         string? naturalAction = NaturalAction.Extract(answer, isVoice ? "" : fromUUID.ToString(), isVoice ? 1 : type, out string cleaned);
-                        if (cleaned.Length == 0) cleaned = "うん！";
+                        if (cleaned.Length == 0) cleaned = this.lang.GetFor(this.ReplyLanguage(message), "reply.empty_fallback");
                         if (!isVoice) Console.WriteLine(cleaned);
                         this.SendReply(fromUUID, cleaned, type, isVoice);
 
@@ -1183,7 +1224,7 @@ namespace SecondBot.Client {
                 Console.WriteLine(isVoice ? "voice: reply failed: " + e.GetType().Name : e.Message);
                 if (isVoice && cancellationToken.IsCancellationRequested) return;
                 // エラーの中身はログにだけ残し、チャットでは普通に返す
-                this.SendReply(fromUUID, this.lang.Get("reply.apology"), type, isVoice);
+                this.SendReply(fromUUID, this.lang.GetFor(this.ReplyLanguage(message), "reply.apology"), type, isVoice);
             } finally {
                 this.SetTyping(isVoice, false);
             }

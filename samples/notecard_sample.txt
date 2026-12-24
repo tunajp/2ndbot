@@ -117,6 +117,12 @@
     ブラックリストの人には、あなたの伝言も共有メモも届きません。
     相手のブラックリストにあなたが入っている場合も届きません。
 
+英語でも同じことができます:
+tell ○○: 本文 / leave a message for ○○: 本文 / say hi to ○○
+shared note: 本文 / tell everyone: 本文 / delete my shared notes
+blacklist ○○ / unblacklist ○○ / show my blacklist
+call me ○○ (呼び方の申告) / forget me (記憶の消去)
+
 ■その他問い合わせ先等
 In world:tunakan Manga
 GitHub:https://github.com/tunajp/2ndbot

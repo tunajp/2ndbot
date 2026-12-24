@@ -17,16 +17,22 @@ namespace SecondBot.Client {
         // 言語ごとの文字列。相手の発言言語で返したい定型文
         // (記憶消去の返答等) を GetFor で引くために持つ。
         private readonly Dictionary<string, Dictionary<string, string>> byLanguage;
+        // 言語ごとの配列。話題プールのように言語別に選びたいものと、
+        // 伝言パターンのように「どの言語のパターンに当たったか」で
+        // 返答言語を決めたいもののために持つ。
+        private readonly Dictionary<string, Dictionary<string, List<string>>> arraysByLanguage;
 
         private Lang(string language, Dictionary<string, string> strings,
                 Dictionary<string, List<string>> arrays,
                 Dictionary<string, Dictionary<string, string>>? byLanguage = null,
-                List<(string Key, int Value)>? numbers = null) {
+                List<(string Key, int Value)>? numbers = null,
+                Dictionary<string, Dictionary<string, List<string>>>? arraysByLanguage = null) {
             this.Language = language;
             this.strings = strings;
             this.arrays = arrays;
             this.byLanguage = byLanguage ?? new();
             this.numbers = numbers ?? new();
+            this.arraysByLanguage = arraysByLanguage ?? new();
         }
 
         // 言語コードの正規化。不明・空は日本語。将来の言語追加に備え
@@ -48,6 +54,7 @@ namespace SecondBot.Client {
             var arrays = new Dictionary<string, List<string>>();
             var numbers = new List<(string Key, int Value)>();
             var byLanguage = new Dictionary<string, Dictionary<string, string>>();
+            var arraysByLanguage = new Dictionary<string, Dictionary<string, List<string>>>();
             // 相手言語で返す定型文のため、選択言語が日本語でも英語分は読む。
             // 既定表示 (strings) への上書きは ja → 選択言語の順だけ。
             // 配列 (コマンドキーワード・抽出パターン) と数値表 (都市名等) は
@@ -68,6 +75,7 @@ namespace SecondBot.Client {
                     else numbers.Add((key, value));
                 }
                 byLanguage[code] = own;
+                arraysByLanguage[code] = ownArrays;
                 if (code == "ja" || code == lang) {
                     foreach (var kv in own) strings[kv.Key] = kv.Value;
                 }
@@ -82,7 +90,7 @@ namespace SecondBot.Client {
                     }
                 }
             }
-            return new Lang(lang, strings, arrays, byLanguage, numbers);
+            return new Lang(lang, strings, arrays, byLanguage, numbers, arraysByLanguage);
         }
 
         // ja → en → 選択言語 → 見つかったその他の言語ファイル (名前順)。
@@ -125,6 +133,7 @@ namespace SecondBot.Client {
             var arrays = new Dictionary<string, List<string>>();
             var numbers = new List<(string Key, int Value)>();
             var byLanguage = new Dictionary<string, Dictionary<string, string>>();
+            var arraysByLanguage = new Dictionary<string, Dictionary<string, List<string>>>();
             string lang = Normalize(language);
             // 1つ目を日本語、2つ目以降を選択言語として扱う (テスト用)。
             for (int i = 0; i < jsonTexts.Length; i++) {
@@ -133,10 +142,23 @@ namespace SecondBot.Client {
                     own = new Dictionary<string, string>();
                     byLanguage[code] = own;
                 }
-                MergeText(jsonTexts[i], own, arrays, numbers);
+                if (!arraysByLanguage.TryGetValue(code, out var ownArrays)) {
+                    ownArrays = new Dictionary<string, List<string>>();
+                    arraysByLanguage[code] = ownArrays;
+                }
+                MergeText(jsonTexts[i], own, ownArrays, numbers);
                 foreach (var kv in own) strings[kv.Key] = kv.Value;
+                foreach (var kv in ownArrays) {
+                    if (!arrays.TryGetValue(kv.Key, out var list)) {
+                        list = new List<string>();
+                        arrays[kv.Key] = list;
+                    }
+                    foreach (string v in kv.Value) {
+                        if (!list.Contains(v)) list.Add(v);
+                    }
+                }
             }
-            return new Lang(lang, strings, arrays, byLanguage, numbers);
+            return new Lang(lang, strings, arrays, byLanguage, numbers, arraysByLanguage);
         }
 
         private static void Merge(string path, Dictionary<string, string> strings,
@@ -239,6 +261,32 @@ namespace SecondBot.Client {
             this.arrays.TryGetValue(key, out var list)
                 ? new List<string>(list) : new List<string>();
 
+        // 指定言語の配列 (話題プール等、言語別に選びたいもの)。
+        // 無ければ日本語 → 選択言語の順に落とす。和集合にはしない
+        // (言語が混ざったプールから選ばないため)。
+        public List<string> PatternsFor(string? language, string key) {
+            foreach (string code in new[] { Normalize(language), "ja", this.Language }) {
+                if (this.arraysByLanguage.TryGetValue(code, out var own)
+                        && own.TryGetValue(key, out var list) && list.Count > 0) {
+                    return new List<string>(list);
+                }
+            }
+            return new List<string>();
+        }
+
+        // 全言語分の配列を (言語コード, 値) の一覧で返す。
+        // 伝言パターンのように、当たったパターンの言語で返答したいもの用。
+        public List<(string Language, string Pattern)> PatternsWithLanguage(string key) {
+            var result = new List<(string, string)>();
+            foreach (var (code, own) in this.arraysByLanguage) {
+                if (!own.TryGetValue(key, out var list)) continue;
+                foreach (string pattern in list) {
+                    if (!result.Contains((code, pattern))) result.Add((code, pattern));
+                }
+            }
+            return result;
+        }
+
         // 数値表。"extract.cities" のような接頭辞で引き、末尾の名前と値の
         // 一覧を出現順に返す (都市名→オフセット分など)。
         public List<(string Name, int Value)> Numbers(string prefix) {
@@ -252,10 +300,11 @@ namespace SecondBot.Client {
 
         // 抽出パターン (言語ファイルの正規表現) の照合。壊れたパターンや
         // 時間のかかるパターンで会話を止めないよう、失敗は不一致として扱う。
-        internal static Match? MatchPattern(string text, string pattern) {
+        internal static Match? MatchPattern(string text, string pattern,
+                RegexOptions options = RegexOptions.IgnoreCase) {
             try {
                 var match = Regex.Match(text, pattern,
-                    RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
+                    options, TimeSpan.FromMilliseconds(250));
                 return match.Success ? match : null;
             } catch (Exception ex) {
                 Console.WriteLine("lang: bad extract pattern: " + ex.Message);

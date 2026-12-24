@@ -200,9 +200,11 @@ ChatGPT. The BOT replies in the language the other person is speaking.
 ### Language files (lang/*.json)
 
 Setup questions, canned replies (apology on error, manual offers,
-version reply, etc.), command keywords and the patterns that pick up
-birthdays / time zones from conversation (the `extract` section) live
-in JSON language files,
+version reply, message-board replies, etc.), command keywords, the
+message board / shared notes / blacklist patterns (the `board`
+section), the topic pool for restarting a stalled conversation (the
+`topic` section) and the patterns that pick up birthdays / time zones
+from conversation (the `extract` section) live in JSON language files,
 `lang/ja.json` (default) and `lang/en.json` (.resx is not used because
 it does not fit single-file publishing). Switch with
 `<language>ja|en</language>` in `.settings.xml` (Japanese if absent).
@@ -212,12 +214,23 @@ it does not fit single-file publishing). Switch with
   gestures.json)
 - Missing keys fall back to Japanese. For a new language, add e.g.
   `lang/fr.json` and set `<language>fr</language>`
-- Command keywords (the `commands` arrays) and extraction patterns
-  (the `extract` arrays, the `cities` table, time-of-day `periods`,
-  `monthNames`) are merged from every language file found, so Japanese
-  commands keep working in English mode (and vice versa), and adding a
-  language file such as `lang/fr.json` makes birthday / time-zone
-  pickup work in that language too (even without selecting it)
+- Command keywords (the `commands` arrays), message-board patterns
+  (the `board` arrays) and extraction patterns (the `extract` arrays,
+  the `cities` table, time-of-day `periods`, `monthNames`) are merged
+  from every language file found, so Japanese commands keep working in
+  English mode (and vice versa), and adding a language file such as
+  `lang/fr.json` makes messages, birthday and time-zone pickup work in
+  that language too (even without selecting it). Message-board replies
+  come back in the language of the pattern that matched
+- `board` patterns are regular expressions and must start with the `^`
+  anchor. The recipient is captured as `(?<name>...)` and the text as
+  `(?<body>...)` (keep the separator between name and text strict, like
+  the colon in "tell ○○: message"). Patterns missing a required group
+  or the anchor are disabled and logged; broken or slow patterns count
+  as no match. An ambiguous recipient (two close friends with the same
+  name) is refused
+- The topic pool (`topic.topics`) is not merged; a topic is picked from
+  the other person's language pool (Japanese if missing)
 - `extract` patterns are regular expressions. `birthdayMonthDay`:
   group 1=month, 2=day; `birthdayDayMonth`: 1=day, 2=month;
   `birthdayMonthNameDay`: 1=month name, 2=day; `birthdayDayMonthName`:
@@ -394,7 +407,11 @@ Edits are picked up without a restart.
 
 - Per-person conversation memory in
   `bots/<firstname>_<lastname>/memory/<UUID>.json`, summarized and folded
-  after 24 turns. Saying 「関係を解消」 erases that person's memory
+  after 24 turns, in the language of the conversation. Saying
+  "forget me" (or 「関係を解消」) erases that person's memory. Saying
+  "call me ○○" / "my name is pronounced ○○" teaches the BOT how to
+  address you ("what do you call me?" checks, "forget what to call me"
+  erases)
 - Birthdays and Rez Days: if someone mentions their birthday in conversation
   ("my birthday is December 24"), only the month and day are kept in
   `memory/birthdays.json` (never the year, and the BOT never asks) and
@@ -429,6 +446,23 @@ Edits are picked up without a restart.
   and more. Many commands accept English; see the manual notecard
 - Vague requests get one kind correction with the right phrasing,
   instead of pretending to comply
+- If a conversation in local chat stalls for 5+ minutes while the other
+  person is still nearby, the BOT gently offers one topic from that
+  person's language pool (`topic.topics`), without quoting the
+  conversation or memory
+
+Message board, shared notes and blacklists (close friends only):
+
+- Messages: "tell ○○: text", "leave a message for ○○: text" or
+  "say hi to ○○" (Japanese: 「○○に伝えて：本文」) are held and delivered
+  by IM next time the recipient talks to the BOT, exactly as written.
+  The delivery note uses the recipient's language; the delivery
+  confirmation uses the language the message was left in
+- Shared notes: "shared note: text" / "tell everyone: text" registers
+  one; "delete my shared notes" deletes your own
+- Blacklists: "blacklist ○○", "unblacklist ○○", "show my blacklist".
+  Replies come by IM only. Your messages and shared notes reach neither
+  people on your blacklist nor people who blacklisted you
 
 ## Multiple BOTs and data folders
 
@@ -453,6 +487,104 @@ Placeholders in `prompt.txt` / `examples.txt`:
 - `{first_person}`: first-person pronoun from `<first_person>`
 - `{call_name}` / `{call_name_raw}`: how to address the other person /
   their raw name (`examples.txt` only)
+
+## Please cheer us on in your language (adding a new language)
+
+2ndbot currently speaks Japanese and English. But Second Life is full
+of people who speak all kinds of languages, and we would love your
+help: please make the files for your language and cheer this BOT on.
+It does not have to be complete. A partial translation, or a machine
+translation polished by a native speaker, is very welcome. Even just
+telling us "this is how we would naturally say it" helps a lot.
+
+### First, make `lang/xx.json` (required; this alone gets you far)
+
+Copy `lang/en.json` (or `lang/ja.json`), rename it with your language
+code (for example `lang/fr.json` for French) and translate the
+contents. Missing keys fall back to Japanese, so a little at a time is
+fine. The sections are:
+
+| Section | Contents | Notes |
+|---|---|---|
+| `commands` | Command keyword arrays | Merged from every language, so you are adding your language's phrasings |
+| `reply` | Canned replies (apology, manual offers, the `board_*` message-board replies, etc.) | Keep the `{0}` placeholders as they are |
+| `board` | Message board / shared notes / blacklist patterns (regular expressions) | Must start with the `^` anchor. Capture the recipient as `(?<name>...)` and the text as `(?<body>...)`, with a strict separator (like a colon) between name and text. Patterns missing a required group or the anchor are disabled and logged. The `board` sections of the bundled `lang/ja.json` / `lang/en.json` are worked examples |
+| `topic` | The `topics` pool for restarting a stalled conversation | Picked from the other person's language pool |
+| `extract` | Patterns and tables that pick up birthdays / time zones from conversation | See below |
+| `setup` | Setup wizard questions | The wizard's language choice is currently Japanese/English only, so this is for the future; translating it now still helps |
+
+How to write the `extract` section:
+
+- The array patterns are regular expressions. `birthdayMonthDay`:
+  group 1=month, 2=day; `birthdayDayMonth`: 1=day, 2=month;
+  `birthdayMonthNameDay`: 1=month name, 2=day;
+  `birthdayDayMonthName`: 1=day, 2=month name. Only write the ones
+  that match your language's word order
+- You can also add `birthdayForget` / `timezoneForget` (how to ask to
+  be forgotten), `birthdayToday` / `birthdayTomorrow`, and
+  `birthdayExclude` / `timezoneExclude` (phrasings that must not be
+  picked up, like someone else's birthday)
+- The tables are `cities` (city name to UTC offset in minutes,
+  standard time), `periods` (time-of-day word to representative hour)
+  and `monthNames` (month name to month number). `{city}` in
+  `cityResidence` and `{period}` in `periodPatterns` are replaced with
+  table entries (`{period:min2}` only for words of 2+ characters)
+- Broken or slow patterns count as no match and never stop the chat
+
+Where to put it and how to use it:
+
+- For your own BOT, just put `lang/xx.json` in the BOT folder (it
+  overrides the bundled file). Commands, message-board patterns and
+  extraction patterns merge across languages, so they work even if you
+  do not select the language
+- To make it the BOT's default language, write `<language>xx</language>`
+  in `.settings.xml`
+- To share it with everyone, send a pull request adding `lang/xx.json`
+  to the repository
+
+### The manual notecard in your language
+
+- For the repository: `samples/notecard_sample.xx.txt` (translate
+  `samples/notecard_sample.en.txt`, keeping `{name}` as it is)
+- For your own BOT: write the BOT folder's `notecard.txt` in your
+  language and it works today
+
+To be honest, though: the manual language routing (handing out the
+Japanese or English version based on the requester's language)
+currently covers Japanese and English only. Handing out a new
+language's version automatically needs a small code change in
+`Commands/NotecardLanguage.cs`. A pull request with both the
+translation and the code would make us happiest; if you send just the
+file, we will think about the code side.
+
+### Nice to have (optional)
+
+- The sample set in your language:
+  `samples/friends_sample.xx.json`, `samples/patrol_sample.xx.json`,
+  `samples/dances_sample.xx.json`, `samples/prompt_sample.xx.txt`,
+  `samples/examples_sample.xx.txt`, `samples/gestures_sample.xx.json`,
+  `samples/random-speech_sample.xx.json`,
+  `samples/security_sample.xx.json`, `samples/notecard_sample.xx.txt`.
+  The setup wizard's language choice is currently Japanese/English
+  only, so running setup in your language also needs a change in
+  `SetupWizard.cs` (pull requests welcome there too). For your own
+  BOT, writing `prompt.txt` / `examples.txt` and friends in your
+  language in the BOT folder works today
+- `README.xx.md`: a translation of this README
+
+### What is still Japanese/English only in code
+
+Honestly, some parts are beyond the language files: detecting the
+speaker's language (Japanese vs. everything else), the greeting
+examples for time of day, name declarations ("call me ○○" and
+friends) and farewell detection are currently Japanese/English in
+code. Even just opening an issue with examples from your language
+("we would say it like this, please pick it up") is a big help toward
+supporting it.
+
+If someone talks to the BOT in your language and it takes their
+message in your language, that has to be fun. We would be glad of
+your support, in whatever measure is easy for you.
 
 ## Tests
 

@@ -565,7 +565,7 @@ namespace SecondBot.Client {
         private bool IsAddressedToBot(string message, CancellationToken token = default) {
             token.ThrowIfCancellationRequested();
             if (ContainsNickname(message, this.nicknames)) return true;
-            if (this.idletalkcommand.IsJapanese(message)) {
+            if (IdleTalkCommand.IsJapanese(message)) {
                 lock (this.tagger) {
                     token.ThrowIfCancellationRequested();
                     return this.tagger.Parse(message).Any(n => this.nicknames.Contains(n.Surface.ToLower()));

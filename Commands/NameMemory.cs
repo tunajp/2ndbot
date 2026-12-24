@@ -151,7 +151,9 @@ namespace SecondBot.Client {
         }
     }
 
-    // 「私のことは○○って呼んで」等の自己申告を拾う。
+    // 「私のことは○○って呼んで」/ "call me X" 等の自己申告を拾う。
+    // 英語の "call me" は文の途中で誤爆しやすい (call me when...) ので、
+    // 名前は1〜2語で、文末か句読点か please で終わる形だけ受け付ける。
     internal static class NameCommandParser {
         private static readonly Regex CallNamePattern = new Regex(
             @"(?:私|わたし|ぼく|僕|俺|おれ)のことは(.{1,30}?)(?:って|と)呼んで");
@@ -162,16 +164,35 @@ namespace SecondBot.Client {
         private static readonly Regex AskPattern = new Regex(
             @"(?:なんて|何て)呼んで(?:る|いますか|ますか)");
 
+        private static readonly Regex CallNamePatternEn = new Regex(
+            @"\bcall me\s+([\p{L}][\p{L}\p{N}\-']*(?:\s+[\p{L}][\p{L}\p{N}\-']*)?)\s*(?:[.!]|$|\s+please\s*[.!]?$)",
+            RegexOptions.IgnoreCase);
+        private static readonly Regex ReadingPatternEn = new Regex(
+            @"\b(?:my name is pronounced|pronounce my name(?: as)?)\s+([\p{L}][\p{L}\p{N}\-']*(?:\s+[\p{L}][\p{L}\p{N}\-']*)?)\s*(?:[.!]|$)",
+            RegexOptions.IgnoreCase);
+        private static readonly Regex ForgetPatternEn = new Regex(
+            @"\bforget (?:what to call me|my call ?name|how to pronounce my name)\b",
+            RegexOptions.IgnoreCase);
+        private static readonly Regex AskPatternEn = new Regex(
+            @"\bwhat do you call me\b", RegexOptions.IgnoreCase);
+
         internal enum Kind { None, SetCallName, SetReading, Forget, Ask }
 
         internal static (Kind Kind, string Value) Parse(string message) {
             if (string.IsNullOrWhiteSpace(message)) return (Kind.None, "");
+            // 確認・消去を先に見る ("what do you call me" を申告と誤らないため)
+            if (ForgetPattern.IsMatch(message) || ForgetPatternEn.IsMatch(message))
+                return (Kind.Forget, "");
+            if (AskPattern.IsMatch(message) || AskPatternEn.IsMatch(message))
+                return (Kind.Ask, "");
             var call = CallNamePattern.Match(message);
+            if (call.Success) return (Kind.SetCallName, call.Groups[1].Value);
+            call = CallNamePatternEn.Match(message);
             if (call.Success) return (Kind.SetCallName, call.Groups[1].Value);
             var reading = ReadingPattern.Match(message);
             if (reading.Success) return (Kind.SetReading, reading.Groups[1].Value);
-            if (ForgetPattern.IsMatch(message)) return (Kind.Forget, "");
-            if (AskPattern.IsMatch(message)) return (Kind.Ask, "");
+            reading = ReadingPatternEn.Match(message);
+            if (reading.Success) return (Kind.SetReading, reading.Groups[1].Value);
             return (Kind.None, "");
         }
     }
