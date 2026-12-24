@@ -16,6 +16,7 @@ namespace SecondBot.Client {
         public string GesturesPath => Path.Combine(this.DirectoryPath, "gestures.json");
         public string RandomSpeechPath => Path.Combine(this.DirectoryPath, "random-speech.json");
         public string SecurityPath => Path.Combine(this.DirectoryPath, "security.json");
+        public string SocialPath => Path.Combine(this.DirectoryPath, "social.json");
         public string DancesPath => Path.Combine(this.DirectoryPath, "dances.json");
         public string PromptPath => Path.Combine(this.DirectoryPath, "prompt.txt");
         public string ExamplesPath => Path.Combine(this.DirectoryPath, "examples.txt");

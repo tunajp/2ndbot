@@ -1,0 +1,11 @@
+{
+  "_comment": "BOT単独のSNS投稿の下書き設定です。BOTフォルダへ social.json としてコピーして編集します。書かれていない項目は既定値のままです。編集は再起動なしで反映されます。現在は実投稿せず、診断ログ social: draft=... に下書きを出すだけです。",
+  "_comment_enabled": "下書き生成の有効/無効。既定はtrue。falseで緊急停止します。",
+  "enabled": true,
+  "_comment_mode": "draft=下書きのみ（既定）、off=無効。post（実投稿）は未実装で、書いても下書きのみになります。",
+  "mode": "draft",
+  "_comment_hourJst": "日本時間でこの時刻以降に1日1回まで下書きします。既定は21。",
+  "hourJst": 21,
+  "_comment_intervalDays": "下書きの間隔（日）。既定は1。1日1回が上限で、設定でも増やせません。",
+  "intervalDays": 1
+}

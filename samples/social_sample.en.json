@@ -1,0 +1,11 @@
+{
+  "_comment": "Settings for the bot's own social-media post drafts. Copy to the BOT folder as social.json and edit. Omitted items keep their defaults. Edits apply without restart. Nothing is actually posted yet; drafts only appear in the diagnostic log as social: draft=...",
+  "_comment_enabled": "Enable/disable draft generation. Default true. false is the kill switch.",
+  "enabled": true,
+  "_comment_mode": "draft = draft only (default), off = disabled. post (real posting) is not implemented yet and still only drafts.",
+  "mode": "draft",
+  "_comment_hourJst": "Draft at most once a day, at or after this hour JST. Default 21.",
+  "hourJst": 21,
+  "_comment_intervalDays": "Interval between drafts in days. Default 1. Once a day is the hard limit and cannot be raised by settings.",
+  "intervalDays": 1
+}

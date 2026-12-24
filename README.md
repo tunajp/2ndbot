@@ -254,6 +254,16 @@ UUIDの調べ方（ビューアーやバージョンで表示場所が違いま�
 - ボット同士の即レス往復でAPI枠を食い潰さないよう、同じ相手への返信間隔に下限があります（`replyIntervalSeconds`、既定10秒、0で無効。オーナーは対象外）。間隔内の連投は最後の1件だけに遅らせて返し、即レス往復が続くと間隔は倍々に伸びます（上限300秒、10分空けばリセット）。人間が考えて返す普通の会話では伸びません
 - 1日あたりの会話返信API呼び出しにも上限があります（`dailyApiLimit`、既定400回、0で無効。日本時間の日付でリセット）。超えると返信しなくなります。抑制や上限到達は `rate limit:` ログに残ります
 
+### social.json（BOT単独のSNS投稿の下書き）
+
+BOT自身が、自分の活動（居場所・誰かと話したこと・覚えた記念日など）を材料に、自分の言葉で短いSNS投稿文を生成します。運用者の代筆ではありません。**現在は実投稿せず、診断ログに `social: draft=...` と下書きを出すだけ**です。将来、XやInstagram等の新しいソーシャルネットワークへ投稿できる形を目指しています。
+
+- 材料は抽象化した事実だけです。個人名・UUID・IMの内容・伝言の内容は材料にも生成プロンプトにも入れません。人数も大まかにし、記念日の日付や相手は渡しません
+- 生成文にUUID形式・メールアドレス・URL・電話番号らしきもの・@メンションが混ざったら破棄し、`social: rejected reason=...` と理由だけログに残します
+- 材料がない日（誰とも話さなかった日など）は書きません。「静かだった」の連投はしません
+- 1日1回まで（日本時間21時以降、設定で時刻と間隔は変えられますが回数は増やせません）。生成は会話と同じAI（Gemini/ChatGPT）で、日次API上限にも数えます
+- 設定はBOTフォルダの `social.json`（`samples/social_sample.json` 参照）。`enabled: false` で緊急停止、`mode: "off"` でも止まります。`mode: "post"`（実投稿）は未実装で、書いても下書きのみです。編集は再起動なしで反映されます
+
 ### random-speech.json（ランダム発言の話題提供）と gestures.json（ジェスチャー）
 
 周りが静かなとき、RSS の記事から話題を1つ提供します。public chat にリンクは流さず、タイトルに一言添えるだけです。興味を持った人が「（nickname）リンクちょうだい」（英語では "link please"）と言ったら、そのときだけリンクを出します（直近2時間以内に提供した話題が対象）。同じ記事は繰り返さず、会話が続いている間は割り込みません。「（nickname）ランダム発言 OFF」で止められます。
@@ -358,7 +368,7 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 フォルダ内には `friends.json` (仲いい人)、`patrol.json` (巡回)、
 `dances.json` (ダンス一覧、`samples/dances_sample.json` 参照)、`prompt.txt`
 (システムプロンプト、`{name}` 置換可、`samples/prompt_sample.txt` 参照)、
-`notecard.txt` (取扱説明書)、`gestures.json` (キーワード反応・ランダムジェスチャー、`samples/gestures_sample.json` 参照)、`random-speech.json` (ランダム発言の取得元・テンプレート、`samples/random-speech_sample.json` 参照)、`security.json` (自動受諾の可否、`samples/security_sample.json` 参照)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
+`notecard.txt` (取扱説明書)、`gestures.json` (キーワード反応・ランダムジェスチャー、`samples/gestures_sample.json` 参照)、`random-speech.json` (ランダム発言の取得元・テンプレート、`samples/random-speech_sample.json` 参照)、`security.json` (自動受諾の可否、`samples/security_sample.json` 参照)、`social.json` (SNS投稿の下書き、`samples/social_sample.json` 参照)、`memory/` (会話記憶・伝言板)、`log/` を置きます。
 ファイルが無い項目は汎用の既定動作になります。
 サンプル類（`*_sample.*`）は `samples/` フォルダに置いてあります（英語版は `*_sample.en.*` で、英語セットアップではそちらが配布されます）。手動セットアップでは、
 使いたいものをBOTフォルダへコピーし、`_sample` を外した名前
@@ -420,7 +430,7 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 
 ### あると完璧なもの（任意）
 
-- サンプル一式の言語版: `samples/friends_sample.xx.json`、`samples/patrol_sample.xx.json`、`samples/dances_sample.xx.json`、`samples/prompt_sample.xx.txt`、`samples/examples_sample.xx.txt`、`samples/gestures_sample.xx.json`、`samples/random-speech_sample.xx.json`、`samples/security_sample.xx.json`、`samples/notecard_sample.xx.txt`。セットアップ画面の言語選択は現在日本語／英語のみなので、あなたの言語でセットアップできるようにするには `SetupWizard.cs` への対応も要ります（こちらもプルリクエスト歓迎です）。自分のBOTでは、`prompt.txt` / `examples.txt` 等をあなたの言語で書いてBOTフォルダに置けば今日から使えます
+- サンプル一式の言語版: `samples/friends_sample.xx.json`、`samples/patrol_sample.xx.json`、`samples/dances_sample.xx.json`、`samples/prompt_sample.xx.txt`、`samples/examples_sample.xx.txt`、`samples/gestures_sample.xx.json`、`samples/random-speech_sample.xx.json`、`samples/security_sample.xx.json`、`samples/social_sample.xx.json`、`samples/notecard_sample.xx.txt`。セットアップ画面の言語選択は現在日本語／英語のみなので、あなたの言語でセットアップできるようにするには `SetupWizard.cs` への対応も要ります（こちらもプルリクエスト歓迎です）。自分のBOTでは、`prompt.txt` / `examples.txt` 等をあなたの言語で書いてBOTフォルダに置けば今日から使えます
 - `README.xx.md`: このREADMEの翻訳
 
 ### まだコード側が日本語／英語だけのところ
