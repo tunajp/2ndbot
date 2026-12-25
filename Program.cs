@@ -51,15 +51,24 @@ namespace SecondBot.Client {
 
         private static MyApplication StartBot(BotConfig config) {
             Console.WriteLine(config.DisplayName + " " + config.NicknameList[0] + " ...starting");
-            var app = new MyApplication(
-                config.Firstname, config.Lastname, config.Password, config.Start,
-                config.NicknameList, config.Home, config.Bed,
-                config.OpenaiApikey, config.GeminiApikey, config.GeminiModel,
-                config.OpenaiModel, config.Script, config.ActiveGroup,
-                config.Owner, config.DataDir, config.FirstPerson, config.Language);
+            // コンストラクタの中でログインが始まるため、カウンタは先に
+            // 増やす。後だとログイン失敗が先に届いたときにカウンタが
+            // 負になり、終了判定をすり抜けて不在のまま残る (issue #149)。
+            myAppCount += 1;
+            MyApplication app;
+            try {
+                app = new MyApplication(
+                    config.Firstname, config.Lastname, config.Password, config.Start,
+                    config.NicknameList, config.Home, config.Bed,
+                    config.OpenaiApikey, config.GeminiApikey, config.GeminiModel,
+                    config.OpenaiModel, config.Script, config.ActiveGroup,
+                    config.Owner, config.DataDir, config.FirstPerson, config.Language);
+            } catch {
+                myAppCount -= 1;
+                throw;
+            }
             running[config.Key] = (config, app);
             apps.Add(app);
-            myAppCount += 1;
             return app;
         }
 

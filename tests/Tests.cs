@@ -80,6 +80,9 @@ public class UnitTests {
     public void SocialDraft() => SocialDraftTests.Run();
 
     [Fact]
+    public void LoginRetry() => LoginRetryTests.Run();
+
+    [Fact]
     public void TimezoneMemory() => TimezoneMemoryTests.Run();
 
     [Fact]

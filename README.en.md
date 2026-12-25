@@ -16,8 +16,12 @@ What it can do:
 - Message board, shared notes and blacklists among close friends
   (only what is explicitly entrusted is shared)
 - Hands out its manual as a notecard and kindly corrects vague requests
-- Auto-restart on unexpected disconnects or login failures (systemd),
-  log rotation, memory watch
+- Auto-restart on unexpected disconnects (systemd); login failures are
+  retried in-process with backoff (30s → 1m → 2m → 5m cap). Transient
+  network errors are retried for up to 12 hours, while permanent failures
+  (e.g. a wrong password) stop after 2 attempts and unclassified failures
+  after 5, so repeated authentication failures cannot lock the account.
+  Retries are logged with a `login retry:` prefix. Log rotation, memory watch
 
 ## Requirements
 
