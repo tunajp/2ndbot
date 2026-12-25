@@ -71,6 +71,14 @@ namespace SecondBot.Client {
         string? activeGroup;
         // 「立川君終了」による意図的なログアウトかどうか
         private bool intentionalExit = false;
+        // ログイン再試行 (issue #149) の状態。連続失敗回数と最初の失敗時刻、
+        // 待機中タスクのキャンセル用。countedOut はBOT数カウンタを
+        // 二重に減らさないための印 (失敗と切断が両方来ても1回だけ)。
+        private int loginFailureCount = 0;
+        private DateTime firstLoginFailureUtc = DateTime.MinValue;
+        private CancellationTokenSource? loginRetryCts;
+        private bool loginRetryPending = false;
+        private bool countedOut = false;
 
         List<string> nicknames;
         string? home;
@@ -344,6 +352,8 @@ namespace SecondBot.Client {
 
         public void exitApp() {
             this.intentionalExit = true;
+            // ログイン再試行の待機中なら、止めたはずのBOTが復活しないよう止める。
+            this.loginRetryCts?.Cancel();
             this.voiceProbe?.Dispose();
             this.loiter = false;
             this.stopDance();
@@ -399,10 +409,74 @@ namespace SecondBot.Client {
                 Console.WriteLine("failed to clear login failures: " + ex.Message);
             }
         }
+        // BOT数カウンタを1回だけ減らす。減らした結果0になったら true。
+        bool CountOut() {
+            if (this.countedOut) return false;
+            this.countedOut = true;
+            Program.myAppCount -= 1;
+            return Program.myAppCount == 0;
+        }
+
+        // ログイン失敗時の再試行 (issue #149)。プロセス終了とsystemdの
+        // 再起動に頼らず、このBOTだけ間隔を空けて再ログインを試みる。
+        // 打ち切りの判定は LoginRetry (分類と上限) に任せる。
+        void HandleLoginFailure(string? message) {
+            Console.WriteLine("Login Failed: " + message);
+            if (this.ManagedStop || this.intentionalExit) return;
+            var now = DateTime.UtcNow;
+            if (this.loginFailureCount == 0) this.firstLoginFailureUtc = now;
+            this.loginFailureCount += 1;
+            int failures30Min = RecordLoginFailure();
+            var kind = LoginRetry.Classify(message);
+            TimeSpan? delay = LoginRetry.NextDelay(
+                kind, this.loginFailureCount, now - this.firstLoginFailureUtc);
+            if (delay == null) {
+                Console.WriteLine(
+                    $"login retry: giving up after {this.loginFailureCount} failures"
+                    + $" kind={kind} failuresInLast30Min={failures30Min} reason={message}");
+                lock (this.tagger) this.tagger.Dispose();
+                if (CountOut()) {
+                    // 再試行を打ち切ったので、再起動ループにならないよう
+                    // 正常終了して止める (朝夜の定期報告で気づける)。
+                    Environment.Exit(0);
+                }
+                return;
+            }
+            Console.WriteLine(
+                $"login retry: attempt={this.loginFailureCount} kind={kind}"
+                + $" nextInSeconds={(int)delay.Value.TotalSeconds}"
+                + $" failuresInLast30Min={failures30Min} reason={message}");
+            this.loginRetryCts?.Cancel();
+            var cts = new CancellationTokenSource();
+            this.loginRetryCts = cts;
+            this.loginRetryPending = true;
+            _ = Task.Run(async () => {
+                try {
+                    await Task.Delay(delay.Value, cts.Token);
+                } catch (TaskCanceledException) {
+                    return;
+                }
+                this.loginRetryPending = false;
+                if (this.ManagedStop || this.intentionalExit) return;
+                Console.WriteLine("login retry: trying again");
+                this.mclient.Network.BeginLogin(this.ClientLogin);
+            });
+        }
+
         async void Network_OnLogin(object? sender, LoginProgressEventArgs e) {
+            // 失敗の処理はフィード取得より先にやる。取得が詰まると
+            // 再試行まで止まってしまうため (2026-12-24の長時間不在対策)。
+            if (e.Status == LoginStatus.Failed) {
+                HandleLoginFailure(e.Message);
+                return;
+            }
             String mes = await SecondLifeFeedCommand.feed();
             if (e.Status == LoginStatus.Success) {
                 Console.WriteLine("Login success");
+                this.loginFailureCount = 0;
+                this.firstLoginFailureUtc = DateTime.MinValue;
+                this.loginRetryPending = false;
+                this.loginRetryCts?.Cancel();
                 this.voiceProbe?.Dispose();
                 this.voiceProbe = new _2ndbot.Commands.VoiceProbe(this.mclient, this.gemini_apikey, this.gemini_model,
                     this.openai_apikey, this.openai_model, this.botData.DirectoryPath,
@@ -438,22 +512,6 @@ namespace SecondBot.Client {
                 this.loiterStartRegionPos = this.mclient.Self.SimPosition;
                 this.mclient.Self.Chat(mes, 0, ChatType.Normal);
             }
-            else if (e.Status == LoginStatus.Failed) {
-                Console.WriteLine("Login Failed: " + e.Message);
-                if (this.ManagedStop) return;
-                Program.myAppCount -= 1;
-                lock (this.tagger) this.tagger.Dispose();
-                if (Program.myAppCount == 0) {
-                    Console.WriteLine(mes);
-                    // ログイン失敗も異常終了にしてsystemdの自動再起動に任せる。
-                    // ただし30分以内に5回失敗したら、無限ループ防止のため
-                    // 正常終了して止める（朝夜の定期報告で気づける）。
-                    int failures = RecordLoginFailure();
-                    Console.WriteLine("login failures in last 30min: " + failures);
-                    Environment.Exit(failures >= 5 ? 0 : 1);
-                }
-                return;
-            }
         }
         void Network_OnSimConnected(object? sender, SimConnectedEventArgs e) {
             Console.WriteLine("Connected");
@@ -472,10 +530,16 @@ namespace SecondBot.Client {
                 lock (this.tagger) this.tagger.Dispose();
                 return;
             }
-            Program.myAppCount -= 1;
+            // ログイン失敗の再試行待ち中に来た切断は、再試行側で
+            // 数えているのでここでは減らさない (issue #149)。
+            if (this.loginRetryPending) {
+                Console.WriteLine("login retry: disconnected while waiting to retry, ignoring");
+                return;
+            }
+            bool last = CountOut();
             lock (this.tagger) this.tagger.Dispose();
             Console.WriteLine("残り:" + Program.myAppCount);
-            if (Program.myAppCount == 0) {
+            if (last) {
                 // 意図しない切断は異常終了として、systemdの自動再起動に任せる。
                 // 「立川君終了」のときだけ正常終了して再起動させない。
                 Environment.Exit(this.intentionalExit ? 0 : 1);
