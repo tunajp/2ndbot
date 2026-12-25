@@ -83,6 +83,9 @@ public class UnitTests {
     public void LoginRetry() => LoginRetryTests.Run();
 
     [Fact]
+    public void EnvironmentDiagnostics() => EnvironmentDiagnosticsTests.Run();
+
+    [Fact]
     public void TimezoneMemory() => TimezoneMemoryTests.Run();
 
     [Fact]

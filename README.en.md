@@ -460,6 +460,15 @@ Edits are picked up without a restart.
   and more. Many commands accept English; see the manual notecard
 - Vague requests get one kind correction with the right phrasing,
   instead of pretending to comply
+- SL environment (EEP) diagnostics: whenever the region changes, the BOT
+  tries to fetch the region/parcel environment settings (sky, clouds,
+  sun, day cycle) and logs an `environment: ...` line to the
+  console/journal. `isDefault=True` means the place uses the default
+  environment; `False` means a custom one is set. Failures log
+  `result=timeout` / `result=error` with the reason. The raw environment
+  OSD is never logged, only key names, counts, and a summary of
+  cloud/sun-like numbers. This is diagnostics only for now and is not
+  used in conversation yet
 - If a conversation in local chat stalls for 5+ minutes while the other
   person is still nearby, the BOT gently offers one topic from that
   person's language pool (`topic.topics`), without quoting the
