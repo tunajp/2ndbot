@@ -74,6 +74,9 @@ public class UnitTests {
     public void SeasonalGreeting() => SeasonalGreetingTests.Run();
 
     [Fact]
+    public void WeatherRemark() => WeatherRemarkTests.Run();
+
+    [Fact]
     public void BirthdayMemory() => BirthdayMemoryTests.Run();
 
     [Fact]
@@ -126,10 +129,11 @@ public class UnitTests {
                 "friends_sample.json", "patrol_sample.json", "dances_sample.json",
                 "gestures_sample.json", "random-speech_sample.json",
                 "security_sample.json", "social_sample.json",
+                "weather_sample.json",
                 "friends_sample.en.json", "patrol_sample.en.json",
                 "dances_sample.en.json", "gestures_sample.en.json",
                 "random-speech_sample.en.json", "security_sample.en.json",
-                "social_sample.en.json" }) {
+                "social_sample.en.json", "weather_sample.en.json" }) {
             using var doc = System.Text.Json.JsonDocument.Parse(
                 File.ReadAllText(Path.Combine(dir!, "samples", name)));
         }
@@ -167,6 +171,13 @@ public class UnitTests {
             SecondBot.Client.SecurityAction.GroupInvitation));
         Assert.False(securityEn.IsAllowed(SecondBot.Client.SecurityTier.Other,
             SecondBot.Client.SecurityAction.TeleportRequest));
+        // weather サンプルは既定で無効のまま読めること
+        var weather = SecondBot.Client.WeatherSettings.FromJson(
+            File.ReadAllText(Path.Combine(dir!, "samples", "weather_sample.json")));
+        Assert.False(weather.IsUsable);
+        var weatherEn = SecondBot.Client.WeatherSettings.FromJson(
+            File.ReadAllText(Path.Combine(dir!, "samples", "weather_sample.en.json")));
+        Assert.False(weatherEn.IsUsable);
         // セットアップの配布先は言語で切り替わること
         Assert.Contains("samples/friends_sample.en.json",
             SecondBot.Client.SetupWizard.SampleFiles("en").Keys);

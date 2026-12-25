@@ -1,0 +1,10 @@
+{
+  "_comment": "Settings for adding a weather remark on rainy or cold days. Copy this into the BOT folder as weather.json and edit it. It is disabled by default (enabled: false), and while disabled no weather is fetched at all. Edits apply without a restart.",
+  "_comment_enabled": "Set to true to enable. To disable again, set it back to false instead of breaking the file.",
+  "enabled": false,
+  "_comment_latitude_longitude": "Latitude and longitude of the place whose weather you want (the example is near Tokyo). Change them to your own area. A weather remark can hint at your rough location, so keep the coordinates coarse, around one decimal place (roughly 10 km), rather than pinpointing an address. The coordinates themselves never appear in logs or chat.",
+  "latitude": 35.7,
+  "longitude": 139.7,
+  "_comment_coldBelowCelsius": "At or below this temperature (Celsius) the day counts as cold and gets a remark. Default is 5. Rainy and snowy days get a remark regardless of temperature (at most once per person per day).",
+  "coldBelowCelsius": 5
+}

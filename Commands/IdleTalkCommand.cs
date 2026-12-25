@@ -49,6 +49,8 @@ namespace SecondBot.Client {
         private readonly SleepyLateNight sleepyLateNight = new SleepyLateNight();
         // 季節・行事の挨拶を相手ごとに1回だけ添える判定 (issue #142)。
         private readonly SeasonalGreeting seasonalGreeting = new SeasonalGreeting();
+        // 雨の日・寒い日の一言 (issue #151)。設定は weather.json (既定は無効)。
+        private readonly WeatherRemark weatherRemark;
         public DateTime LastChatAt = DateTime.Now;
         public DateTime LastIncomingAt = DateTime.MinValue;
         public List<string> RecentChatLines = new List<string>();
@@ -98,6 +100,8 @@ namespace SecondBot.Client {
             this.birthdayMemory = new BirthdayMemoryStore(botData.MemoryDirectory);
             this.timezoneMemory = new TimezoneMemoryStore(botData.MemoryDirectory);
             this.socialSettings = new SocialSettingsStore(botData.SocialPath);
+            this.weatherRemark = new WeatherRemark(
+                new WeatherSettingsStore(botData.WeatherPath));
             this.socialState = new SocialStateStore(botData.MemoryDirectory);
             // レズデイ (プロフィールの Born) の取得結果を受ける (issue #145)。
             this.mclient.Avatars.AvatarPropertiesReply += this.OnAvatarPropertiesReply;
@@ -1165,6 +1169,16 @@ namespace SecondBot.Client {
                 Console.WriteLine("seasonal greeting: event=" + seasonalEvent.Key
                     + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
             }
+            // 雨・雪・寒い日は天気の一言を相手ごとに1日1回だけ添える (issue #151)。
+            // ボイスは話者を分けられないので全体で1回。Gemini・ChatGPT共通。
+            var weatherRemark = this.weatherRemark.TryInstruction(DateTime.UtcNow,
+                isVoice ? "voice" : fromUUID.ToString());
+            if (weatherRemark != null) {
+                Console.WriteLine("weather remark: kind=" + weatherRemark.Kind
+                    + " temp=" + weatherRemark.TemperatureCelsius.ToString(
+                        "0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
+            }
             // 誕生日・レズデイ (issue #145)。ボイスは話者を分けられないので対象外。
             // IMで教えてもらった誕生日はIMでのみお祝いする (公開で明かさない)。
             // 今日かどうかは相手の現地時間で判定する (不明なら日本時間)。
@@ -1199,6 +1213,7 @@ namespace SecondBot.Client {
             return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + this.TimeInstruction(fromUUID, isVoice, message)
                 + birthdayInstruction
                 + (seasonalEvent != null ? SeasonalGreeting.Instruction(seasonalEvent) : "")
+                + (weatherRemark != null ? WeatherRemark.Instruction(weatherRemark) : "")
                 + (sleepyJst != null ? SleepyLateNight.Instruction() : "")
                 + (repeat != null ? RepeatQuestion.Instruction() : "")
                 + (maySkip ? SkipInstruction(recentLines, isVoice) : "")

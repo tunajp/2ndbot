@@ -356,6 +356,29 @@ The bot writes a short social-media post in its own words, from its own activity
 - At most once a day (at or after 21:00 JST; the hour and interval are configurable, the count is not). Generation uses the same AI as conversation (Gemini/ChatGPT) and counts toward the daily API limit
 - Settings live in `social.json` in the BOT folder (see `samples/social_sample.en.json`). `enabled: false` is the kill switch, and `mode: "off"` also stops it. `mode: "post"` (real posting) is not implemented yet and still only drafts. Edits apply without restart
 
+### weather.json (a remark on rainy or cold days)
+
+When enabled in `weather.json` in the BOT folder (see
+`samples/weather_sample.en.json`), the BOT fetches the current weather for
+the configured place (latitude/longitude) from Open-Meteo (no key needed)
+about once an hour. On rainy, snowy, or cold days (at or below
+`coldBelowCelsius`, default 5°C) it adds a short remark about its own
+side's weather, such as "it's raining over here" or "it's cold over
+here", in the other person's language, to its reply (at most once per
+person per day). It is disabled by default (`enabled: false`), and while
+disabled nothing is fetched. Edits apply without a restart.
+
+- The coordinates never appear in logs or chat, but a weather remark can
+  hint at your rough location, so keep them coarse, around one decimal
+  place (roughly 10 km)
+- The BOT never names the place, never speaks as if it were the other
+  person's local weather, and never turns the remark into advice for
+  them (such as worrying about their umbrella or clothing), since their
+  place may not be rainy or cold. When the topic does not fit, it leaves
+  the remark out
+- If fetching fails or only stale data is available, it simply replies
+  as usual without a remark
+
 ### random-speech.json (random topics) and gestures.json
 
 When things are quiet, the BOT brings up one topic from an RSS feed.
