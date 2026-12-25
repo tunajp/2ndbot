@@ -79,6 +79,10 @@ namespace SecondBot.Client {
         private CancellationTokenSource? loginRetryCts;
         private bool loginRetryPending = false;
         private bool countedOut = false;
+        // SL環境情報 (EEP) 診断 (issue #153)。同じリージョンで取得を
+        // 繰り返さないための印と、イベント受信回数。
+        private string lastEnvironmentRegion = "";
+        private int environmentEventCount = 0;
 
         List<string> nicknames;
         string? home;
@@ -311,6 +315,26 @@ namespace SecondBot.Client {
             // https://github.com/cinderblocks/libremetaverse/blob/master/LibreMetaverse.GUI/AvatarList.cs
             this.mclient.Grid.CoarseLocationUpdate += Grid_CoarseLocationUpdate;
             this.mclient.Network.SimChanged += Network_OnCurrentSimChanged;
+            // SL環境情報 (EEP) 診断 (issue #153)。サーバーから環境が
+            // 送られてくるか、リージョン／パーセル／レガシーの別に残す。
+            this.mclient.Environment.RegionEnvironmentUpdated += (sender, e) => {
+                this.environmentEventCount += 1;
+                Console.WriteLine(EnvironmentDiagnostics.Summarize("region-event",
+                    this.mclient.Network.CurrentSim?.Name ?? "", e.Environment)
+                    + " events=" + this.environmentEventCount);
+            };
+            this.mclient.Environment.ParcelEnvironmentUpdated += (sender, e) => {
+                this.environmentEventCount += 1;
+                Console.WriteLine(EnvironmentDiagnostics.Summarize("parcel-event",
+                    this.mclient.Network.CurrentSim?.Name ?? "", e.Environment)
+                    + " events=" + this.environmentEventCount);
+            };
+            this.mclient.Environment.LegacyEnvironmentUpdated += (sender, e) => {
+                this.environmentEventCount += 1;
+                Console.WriteLine(EnvironmentDiagnostics.SummarizeLegacy(
+                    this.mclient.Network.CurrentSim?.Name ?? "", e.Environment?.Settings)
+                    + " events=" + this.environmentEventCount);
+            };
             this.mclient.Objects.AvatarUpdate += Objects_OnNewAvatar;
             this.mclient.Objects.TerseObjectUpdate += Objects_OnObjectUpdated;
 
@@ -515,6 +539,7 @@ namespace SecondBot.Client {
         }
         void Network_OnSimConnected(object? sender, SimConnectedEventArgs e) {
             Console.WriteLine("Connected");
+            this.ProbeEnvironment("sim-connected");
             this.mclient.Self.RequestBalance();
             //this.mclient.Appearance.SetPreviousAppearance();
             //this.mclient.Groups.ActivateTitle()
@@ -1857,6 +1882,71 @@ namespace SecondBot.Client {
 
         void Network_OnCurrentSimChanged(object? sender, SimChangedEventArgs e) {
             Console.WriteLine("OnCurrentSimChanged:" + e.ToString());
+            this.ProbeEnvironment("sim-changed");
+        }
+
+        // SL環境情報 (EEP) の取得診断 (issue #153)。リージョンが
+        // 変わるたびにリージョン／パーセル環境の取得を試み、成否と
+        // 中身の要約を environment: ログに残す。取れない・イベントが
+        // 来ない場合も、その事実がログで分かる形にする。会話には
+        // まだ使わない。
+        void ProbeEnvironment(string trigger) {
+            var sim = this.mclient.Network.CurrentSim;
+            string regionName = sim?.Name ?? "";
+            string regionKey = regionName + "@" + (sim?.Handle.ToString() ?? "");
+            if (regionName.Length == 0 || regionKey == this.lastEnvironmentRegion) return;
+            this.lastEnvironmentRegion = regionKey;
+            int eventsBefore = this.environmentEventCount;
+            Console.WriteLine("environment: probe trigger=" + trigger
+                + " region=" + EnvironmentDiagnostics.SafeName(regionName)
+                + " events=" + eventsBefore);
+            _ = Task.Run(async () => {
+                // 移動直後はパーセル情報が追いついていないことがあるので少し待つ。
+                await Task.Delay(5000);
+                if (!this.mclient.Network.Connected
+                        || this.mclient.Network.CurrentSim?.Name != regionName) {
+                    Console.WriteLine("environment: probe skipped region="
+                        + EnvironmentDiagnostics.SafeName(regionName)
+                        + " reason=region-changed");
+                    return;
+                }
+                await this.FetchEnvironmentAsync("region", regionName,
+                    token => this.mclient.Environment.GetRegionEnvironmentAsync(token));
+                var parcel = this.mclient.Parcels.CurrentParcel;
+                if (parcel != null && parcel.LocalID > 0) {
+                    int parcelId = parcel.LocalID;
+                    await this.FetchEnvironmentAsync("parcel", regionName,
+                        token => this.mclient.Environment.GetParcelEnvironmentAsync(parcelId, token));
+                } else {
+                    Console.WriteLine("environment: scope=parcel region="
+                        + EnvironmentDiagnostics.SafeName(regionName)
+                        + " result=skipped reason=parcel-unknown");
+                }
+                Console.WriteLine("environment: probe done region="
+                    + EnvironmentDiagnostics.SafeName(regionName)
+                    + " events=" + this.environmentEventCount
+                    + " newEvents=" + (this.environmentEventCount - eventsBefore));
+            });
+        }
+
+        async Task FetchEnvironmentAsync(string scope, string regionName,
+                Func<CancellationToken, Task<LibreMetaverse.Messages.Linden.ExtEnvironmentMessage?>> fetch) {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            try {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                var message = await fetch(cts.Token);
+                Console.WriteLine(EnvironmentDiagnostics.Summarize(scope, regionName, message)
+                    + " elapsedMs=" + stopwatch.ElapsedMilliseconds);
+            } catch (OperationCanceledException) {
+                Console.WriteLine("environment: scope=" + scope + " region="
+                    + EnvironmentDiagnostics.SafeName(regionName)
+                    + " result=timeout elapsedMs=" + stopwatch.ElapsedMilliseconds);
+            } catch (Exception ex) {
+                Console.WriteLine("environment: scope=" + scope + " region="
+                    + EnvironmentDiagnostics.SafeName(regionName)
+                    + " result=error elapsedMs=" + stopwatch.ElapsedMilliseconds
+                    + " error=" + ex.GetType().Name + ": " + ex.Message);
+            }
         }
         void Grid_CoarseLocationUpdate(object? sender, CoarseLocationUpdateEventArgs e) {
             List<UUID> newEntries = new List<UUID>(e.NewEntries);
