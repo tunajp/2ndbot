@@ -3,16 +3,19 @@ using System.Text.Json;
 
 namespace SecondBot.Client {
 
-    // 雨の日・寒い日の一言 (issue #151)。
+    // 雨の日・暑い日・寒い日の一言 (issue #151)。
     // BOTフォルダの weather.json で有効化と場所 (緯度・経度) を設定すると、
-    // Open-Meteo (キー不要) の現在の天気を見て、雨・雪・寒いときだけ
+    // Open-Meteo (キー不要) の現在の天気を見て、雨・雪・暑い・寒いときだけ
     // 返答に天気の一言を添えるようシステム指示へ固定文を足す。
+    // 暑い・寒いは気温だけでなく湿度も入れた不快指数で判定する
+    // (既定は暑い80以上・寒い55以下。日本人の体感の目安で、
+    // weather.json で地域に合わせて変えられる)。
     //
     // - 既定は無効。ファイルが無い／enabled が false なら取得もしない。
     // - 取得は裏で非同期に行い、返答はキャッシュだけを見る (待たせない)。
     //   更新は1時間に1回まで、失敗時も次の試行まで間隔を空ける。
     //   キャッシュが3時間より古い場合は使わない (古い天気で喋らない)。
-    // - 外部APIの応答からは天気コード (整数) と気温 (数値) だけを
+    // - 外部APIの応答からは天気コード (整数)・気温・湿度 (数値) だけを
     //   範囲検証して使い、応答の文字列は指示へ引用しない。
     //   応答サイズには上限を付け、タイムアウトも付ける。
     // - 座標はログにも指示にも出さない。場所の名前も言わせない
@@ -20,8 +23,8 @@ namespace SecondBot.Client {
     //   座標を小数1桁程度に粗くするよう案内する)。
     // - 天気はBOT側のものとして言わせる (「こっちは雨だよ」等)。
     //   相手の現地の天気であるかのような言い方や、相手への注意喚起
-    //   (傘・服装の心配など) はさせない。相手が別の場所にいれば
-    //   そちらは雨・寒さとは限らないため。
+    //   (傘・水分補給・服装の心配など) はさせない。相手が別の場所に
+    //   いればそちらは雨・暑さ・寒さとは限らないため。
     // - 同じ相手には1日1回まで (日本時間の日付で判定、ボイスは全体で1回)。
     //   記録はプロセス内メモリのみで、再起動するとその日もう1回出る
     //   ことがある (季節の挨拶と同じ扱い)。
@@ -29,8 +32,11 @@ namespace SecondBot.Client {
         public bool Enabled { get; private set; }
         public double? Latitude { get; private set; }
         public double? Longitude { get; private set; }
-        // この気温 (℃) 以下なら「寒い」とみなす。
-        public double ColdBelowCelsius { get; private set; } = 5.0;
+        // 不快指数 (気温と湿度から計算) の閾値。
+        // この値以上なら「暑い」、この値以下なら「寒い」とみなす。
+        // 既定80/55は日本人の体感の目安 (READMEに体感の表と例がある)。
+        public double HotDiscomfortIndex { get; private set; } = 80.0;
+        public double ColdDiscomfortIndex { get; private set; } = 55.0;
 
         public bool IsUsable => this.Enabled
             && this.Latitude is double lat && lat >= -90 && lat <= 90
@@ -47,8 +53,16 @@ namespace SecondBot.Client {
             }
             settings.Latitude = ReadNumber(root, "latitude", -90, 90);
             settings.Longitude = ReadNumber(root, "longitude", -180, 180);
-            double? cold = ReadNumber(root, "coldBelowCelsius", -30, 30);
-            if (cold != null) settings.ColdBelowCelsius = cold.Value;
+            double? hot = ReadNumber(root, "hotDiscomfortIndex", 40, 120);
+            if (hot != null) settings.HotDiscomfortIndex = hot.Value;
+            double? cold = ReadNumber(root, "coldDiscomfortIndex", 0, 100);
+            if (cold != null) settings.ColdDiscomfortIndex = cold.Value;
+            // 暑い閾値が寒い閾値以下だと判定が矛盾するので、
+            // その組み合わせは既定に戻す (片方だけの書き間違い対策)。
+            if (settings.HotDiscomfortIndex <= settings.ColdDiscomfortIndex) {
+                settings.HotDiscomfortIndex = 80.0;
+                settings.ColdDiscomfortIndex = 55.0;
+            }
             return settings;
         }
 
@@ -100,11 +114,15 @@ namespace SecondBot.Client {
 
     public class WeatherRemark {
         public class Remark {
-            public string Kind { get; } // rain / snow / cold
+            public string Kind { get; } // rain / snow / hot / cold
             public double TemperatureCelsius { get; }
-            public Remark(string kind, double temperatureCelsius) {
+            // 湿度が取れたときの不快指数 (四捨五入済み)。診断ログ用。
+            public double? DiscomfortIndex { get; }
+            public Remark(string kind, double temperatureCelsius,
+                    double? discomfortIndex = null) {
                 this.Kind = kind;
                 this.TemperatureCelsius = temperatureCelsius;
+                this.DiscomfortIndex = discomfortIndex;
             }
         }
 
@@ -146,22 +164,52 @@ namespace SecondBot.Client {
             }
         }
 
-        // 天気コードと気温から一言の種類を決める。対象でなければ null。
-        // 雨・雪を寒さより優先する (雪の日は雪の話をする)。
+        // 不快指数 (temperature-humidity index)。
+        // 気温 (℃) と相対湿度 (%) から蒸し暑さ・肌寒さの体感を表す。
+        // 例: 29℃・湿度70% → 約80 (半数以上が不快に感じるあたり)、
+        // 10℃・湿度50% → 約52 (寒い)。体感の表と例はREADME参照。
+        public static double DiscomfortIndex(double temperatureCelsius,
+                double humidityPercent) {
+            return 0.81 * temperatureCelsius
+                + 0.01 * humidityPercent * (0.99 * temperatureCelsius - 14.3)
+                + 46.3;
+        }
+
+        // 天気コード・気温・湿度から一言の種類を決める。対象でなければ null。
+        // 雨・雪を暑さ・寒さより優先する (雪の日は雪の話をする)。
+        // 暑い・寒いは四捨五入した不快指数で判定する
+        // (READMEの例の値と判定がずれないように)。
+        // 湿度が無い (null) 場合は雨・雪だけ判定する。
         public static Remark? Classify(int weatherCode, double temperatureCelsius,
-                double coldBelowCelsius) {
+                double? humidityPercent,
+                double hotDiscomfortIndex, double coldDiscomfortIndex) {
             if (weatherCode < 0 || weatherCode > 99
                     || !double.IsFinite(temperatureCelsius)
                     || temperatureCelsius < -60 || temperatureCelsius > 60) return null;
-            if (SnowCodes.Contains(weatherCode)) return new Remark("snow", temperatureCelsius);
-            if (RainCodes.Contains(weatherCode)) return new Remark("rain", temperatureCelsius);
-            if (temperatureCelsius <= coldBelowCelsius) return new Remark("cold", temperatureCelsius);
+            double? index = null;
+            if (humidityPercent is double humidity) {
+                if (!double.IsFinite(humidity) || humidity < 0 || humidity > 100)
+                    return null;
+                index = Math.Round(DiscomfortIndex(temperatureCelsius, humidity));
+            }
+            if (SnowCodes.Contains(weatherCode))
+                return new Remark("snow", temperatureCelsius, index);
+            if (RainCodes.Contains(weatherCode))
+                return new Remark("rain", temperatureCelsius, index);
+            if (index is double value) {
+                if (value >= hotDiscomfortIndex)
+                    return new Remark("hot", temperatureCelsius, index);
+                if (value <= coldDiscomfortIndex)
+                    return new Remark("cold", temperatureCelsius, index);
+            }
             return null;
         }
 
-        // Open-Meteo の応答JSONから current の天気コードと気温だけを読む。
-        // 数値以外・範囲外・欠けている場合は null (文字列は一切使わない)。
-        public static Remark? ParseResponse(string json, double coldBelowCelsius) {
+        // Open-Meteo の応答JSONから current の天気コード・気温・湿度だけを読む。
+        // 数値以外・範囲外の場合は null (文字列は一切使わない)。
+        // 湿度だけ欠けている場合は雨・雪の判定だけ行う。
+        public static Remark? ParseResponse(string json,
+                double hotDiscomfortIndex, double coldDiscomfortIndex) {
             try {
                 using var doc = JsonDocument.Parse(json);
                 if (!doc.RootElement.TryGetProperty("current", out var current)
@@ -172,7 +220,14 @@ namespace SecondBot.Client {
                 if (!current.TryGetProperty("temperature_2m", out var temp)
                         || temp.ValueKind != JsonValueKind.Number
                         || !temp.TryGetDouble(out double temperature)) return null;
-                return Classify(weatherCode, temperature, coldBelowCelsius);
+                double? humidity = null;
+                if (current.TryGetProperty("relative_humidity_2m", out var hum)) {
+                    if (hum.ValueKind != JsonValueKind.Number
+                            || !hum.TryGetDouble(out double value)) return null;
+                    humidity = value;
+                }
+                return Classify(weatherCode, temperature, humidity,
+                    hotDiscomfortIndex, coldDiscomfortIndex);
             } catch (JsonException) {
                 return null;
             }
@@ -183,7 +238,7 @@ namespace SecondBot.Client {
                 + latitude.ToString("0.####", CultureInfo.InvariantCulture)
                 + "&longitude="
                 + longitude.ToString("0.####", CultureInfo.InvariantCulture)
-                + "&current=temperature_2m,weather_code";
+                + "&current=temperature_2m,relative_humidity_2m,weather_code";
         }
 
         // 今の返答に天気の一言の指示を足してよいか。
@@ -216,7 +271,8 @@ namespace SecondBot.Client {
             }
             double latitude = settings.Latitude!.Value;
             double longitude = settings.Longitude!.Value;
-            double coldBelow = settings.ColdBelowCelsius;
+            double hotIndex = settings.HotDiscomfortIndex;
+            double coldIndex = settings.ColdDiscomfortIndex;
             _ = Task.Run(async () => {
                 try {
                     using var response = await Http.GetAsync(
@@ -242,7 +298,7 @@ namespace SecondBot.Client {
                         return;
                     }
                     string json = System.Text.Encoding.UTF8.GetString(buffer, 0, total);
-                    var remark = ParseResponse(json, coldBelow);
+                    var remark = ParseResponse(json, hotIndex, coldIndex);
                     lock (this.gate) {
                         this.cached = remark;
                         this.cachedAtUtc = DateTime.UtcNow;
@@ -252,6 +308,10 @@ namespace SecondBot.Client {
                         + (remark != null
                             ? " temp=" + remark.TemperatureCelsius.ToString(
                                 "0.0", CultureInfo.InvariantCulture)
+                            : "")
+                        + (remark?.DiscomfortIndex is double thi
+                            ? " thi=" + thi.ToString(
+                                "0", CultureInfo.InvariantCulture)
                             : ""));
                 } catch (Exception e) {
                     // 例外メッセージにURL (座標入り) が混ざることがあるので出さない。
@@ -270,11 +330,13 @@ namespace SecondBot.Client {
             string situation = remark.Kind switch {
                 "rain" => "あなたのいるあたりでは今、雨が降っています",
                 "snow" => "あなたのいるあたりでは今、雪が降っています",
-                _ => "あなたのいるあたりは今、気温が低くて寒いです",
+                "hot" => "あなたのいるあたりは今、蒸し暑いです",
+                _ => "あなたのいるあたりは今、寒いです",
             };
             string example = remark.Kind switch {
                 "rain" => "「こっちは雨だよ」",
                 "snow" => "「こっちは雪だよ」",
+                "hot" => "「こっちは暑いよ」",
                 _ => "「こっちは寒いよ」",
             };
             string temp = Math.Round(remark.TemperatureCelsius)
@@ -285,7 +347,7 @@ namespace SecondBot.Client {
                 + "触れた短い一言を、相手の言語で自然に1回だけ添えてください"
                 + "（例:" + example + "）。"
                 + "相手の住む場所の天気であるかのように言ったり、"
-                + "傘や服装の心配のような相手への注意喚起にしたりしないでください。"
+                + "傘・水分補給・服装の心配のような相手への注意喚起にしたりしないでください。"
                 + "場所の名前も言わないでください。"
                 + "既にこの会話で言っていたり、話題が合わなかったりするときは"
                 + "無理に入れず、聞かれたことへの答えや重要な内容を省略しないでください。";

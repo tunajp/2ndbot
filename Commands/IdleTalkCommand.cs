@@ -49,7 +49,7 @@ namespace SecondBot.Client {
         private readonly SleepyLateNight sleepyLateNight = new SleepyLateNight();
         // 季節・行事の挨拶を相手ごとに1回だけ添える判定 (issue #142)。
         private readonly SeasonalGreeting seasonalGreeting = new SeasonalGreeting();
-        // 雨の日・寒い日の一言 (issue #151)。設定は weather.json (既定は無効)。
+        // 雨の日・暑い日・寒い日の一言 (issue #151)。設定は weather.json (既定は無効)。
         private readonly WeatherRemark weatherRemark;
         public DateTime LastChatAt = DateTime.Now;
         public DateTime LastIncomingAt = DateTime.MinValue;
@@ -1169,7 +1169,7 @@ namespace SecondBot.Client {
                 Console.WriteLine("seasonal greeting: event=" + seasonalEvent.Key
                     + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
             }
-            // 雨・雪・寒い日は天気の一言を相手ごとに1日1回だけ添える (issue #151)。
+            // 雨・雪・暑い・寒い日は天気の一言を相手ごとに1日1回だけ添える (issue #151)。
             // ボイスは話者を分けられないので全体で1回。Gemini・ChatGPT共通。
             var weatherRemark = this.weatherRemark.TryInstruction(DateTime.UtcNow,
                 isVoice ? "voice" : fromUUID.ToString());

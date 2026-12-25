@@ -356,26 +356,69 @@ The bot writes a short social-media post in its own words, from its own activity
 - At most once a day (at or after 21:00 JST; the hour and interval are configurable, the count is not). Generation uses the same AI as conversation (Gemini/ChatGPT) and counts toward the daily API limit
 - Settings live in `social.json` in the BOT folder (see `samples/social_sample.en.json`). `enabled: false` is the kill switch, and `mode: "off"` also stops it. `mode: "post"` (real posting) is not implemented yet and still only drafts. Edits apply without restart
 
-### weather.json (a remark on rainy or cold days)
+### weather.json (a remark on rainy, hot, or cold days)
 
 When enabled in `weather.json` in the BOT folder (see
 `samples/weather_sample.en.json`), the BOT fetches the current weather for
 the configured place (latitude/longitude) from Open-Meteo (no key needed)
-about once an hour. On rainy, snowy, or cold days (at or below
-`coldBelowCelsius`, default 5°C) it adds a short remark about its own
-side's weather, such as "it's raining over here" or "it's cold over
-here", in the other person's language, to its reply (at most once per
-person per day). It is disabled by default (`enabled: false`), and while
-disabled nothing is fetched. Edits apply without a restart.
+about once an hour. On rainy, snowy, hot, or cold days it adds a short
+remark about its own side's weather, such as "it's raining over here",
+"it's hot over here", or "it's cold over here", in the other person's
+language, to its reply (at most once per person per day). It is disabled
+by default (`enabled: false`), and while disabled nothing is fetched.
+Edits apply without a restart.
+
+Hot and cold are judged not by temperature alone but by the discomfort
+index (temperature-humidity index), which also takes humidity into
+account.
+
+```
+index = 0.81*T + 0.01*H*(0.99*T-14.3) + 46.3
+(T = temperature in Celsius, H = relative humidity in percent)
+```
+
+By default an index of 80 or above (`hotDiscomfortIndex`) counts as hot
+and 55 or below (`coldDiscomfortIndex`) counts as cold. These defaults
+follow Japanese comfort perception; roughly, the index feels like this:
+
+| Index | How it feels |
+| --- | --- |
+| below 50 | unbearably cold |
+| 50-55 | cold |
+| 55-60 | chilly |
+| 60-65 | neutral |
+| 65-70 | comfortable |
+| 70-75 | some people start to feel uncomfortable |
+| 75-80 | more than half of people feel uncomfortable |
+| 80-85 | everyone feels uncomfortable |
+| 85 and above | unbearably hot |
+
+Temperature and humidity examples (index rounded to the nearest integer):
+
+- 35°C, 60% humidity -> 87 (unbearably hot)
+- 30°C, 80% humidity -> 83 (everyone feels uncomfortable)
+- 29°C, 70% humidity -> 80 (the boundary where it counts as hot)
+- 27°C, 55% humidity -> 75 (where more than half feel uncomfortable)
+- 22°C, 50% humidity -> 68 (comfortable)
+- 15°C, 50% humidity -> 59 (chilly)
+- 10°C, 50% humidity -> 52 (cold)
+- 5°C, 50% humidity -> 46 (unbearably cold)
+
+If the defaults do not match how your region feels, use the table and
+examples above to adjust `hotDiscomfortIndex` / `coldDiscomfortIndex`.
+For example, if the BOT says "hot" every day in a region used to heat,
+raise `hotDiscomfortIndex` to 85; if it says "cold" every day in a cold
+region, lower `coldDiscomfortIndex` to 50. Rainy and snowy days get a
+remark regardless of the index.
 
 - The coordinates never appear in logs or chat, but a weather remark can
   hint at your rough location, so keep them coarse, around one decimal
   place (roughly 10 km)
 - The BOT never names the place, never speaks as if it were the other
   person's local weather, and never turns the remark into advice for
-  them (such as worrying about their umbrella or clothing), since their
-  place may not be rainy or cold. When the topic does not fit, it leaves
-  the remark out
+  them (such as worrying about their umbrella, hydration, or clothing),
+  since their place may not be rainy, hot, or cold. When the topic does
+  not fit, it leaves the remark out
 - If fetching fails or only stale data is available, it simply replies
   as usual without a remark
 
