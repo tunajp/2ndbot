@@ -23,6 +23,9 @@ namespace SecondBot.Client {
         public string Updated { get; set; } = "";
         // 取扱説明書の案内を済ませたバージョン (同じ案内を繰り返さないため)
         public int ManualVersionOffered { get; set; } = 0;
+        // 久しぶりの迎え待ち (issue #159)。迎えが出るまで最大3回の
+        // 送信済み返答・24時間だけ持ち越す。記憶削除と一緒に消える。
+        public LongTimeNoSeePending? PendingLongTimeNoSee { get; set; } = null;
     }
 
     public class ChatMemoryStore {
@@ -35,6 +38,9 @@ namespace SecondBot.Client {
         private readonly object lockObject = new object();
         private readonly Dictionary<UUID, ChatMemoryData> cache = new Dictionary<UUID, ChatMemoryData>();
         private readonly HashSet<UUID> compacting = new HashSet<UUID>();
+        // 迎え指示を渡した返答が生成中の相手。並行返答で同じ迎えを
+        // 二重に指示しないための一時的な確保で、保存はしない。
+        private readonly HashSet<UUID> longTimeNoSeeInFlight = new HashSet<UUID>();
 
         public ChatMemoryStore() : this(Path.Combine(AppContext.BaseDirectory, "memory")) {
         }
@@ -63,6 +69,11 @@ namespace SecondBot.Client {
                         data.Uuid = uuid.ToString();
                         if (data.Turns == null) data.Turns = new List<ChatMemoryTurn>();
                         if (data.Summary == null) data.Summary = "";
+                        if (data.PendingLongTimeNoSee != null) {
+                            data.PendingLongTimeNoSee.Kind ??= "";
+                            data.PendingLongTimeNoSee.Bucket ??= "";
+                            data.PendingLongTimeNoSee.DetectedAt ??= "";
+                        }
                     }
                 }
             } catch (Exception e) {
@@ -131,10 +142,93 @@ namespace SecondBot.Client {
             }
         }
 
+        // 久しぶりの迎え待ちを確保する (issue #159)。
+        // 既存の持ち越しがあればそれを使い、無ければ今回の検知
+        // (detectedKind/detectedBucket) から作る。期限切れ・壊れた
+        // 状態は消してから判定し直す。履歴なしの仲いい人への迎えは、
+        // 今も仲いい人リストにいる場合だけ続ける。
+        // 確保できた返答だけが迎え指示を受け取り、並行返答では
+        // Claimed=false で指示を渡さない。
+        public LongTimeNoSeeClaim ClaimLongTimeNoSee(UUID uuid,
+                string? detectedKind, string? detectedBucket, bool isClose, DateTime now) {
+            lock (this.lockObject) {
+                var result = new LongTimeNoSeeClaim();
+                var data = this.LoadLocked(uuid);
+                var existing = data.PendingLongTimeNoSee;
+                bool dirty = false;
+                if (existing != null && LongTimeNoSee.IsExpired(existing, now)) {
+                    result.Expired = existing.Clone();
+                    data.PendingLongTimeNoSee = null;
+                    existing = null;
+                    dirty = true;
+                } else if (existing != null
+                        && existing.Kind == "friend-no-history" && !isClose) {
+                    result.Cancelled = existing.Clone();
+                    data.PendingLongTimeNoSee = null;
+                    existing = null;
+                    dirty = true;
+                }
+                if (existing == null && detectedKind != null && detectedBucket != null
+                        && (detectedKind != "friend-no-history" || isClose)) {
+                    existing = LongTimeNoSee.NewPending(detectedKind, detectedBucket, now);
+                    data.PendingLongTimeNoSee = existing;
+                    dirty = true;
+                }
+                if (dirty) this.SaveLocked(data);
+                if (existing == null) return result;
+                result.Pending = existing.Clone();
+                result.Claimed = this.longTimeNoSeeInFlight.Add(uuid);
+                return result;
+            }
+        }
+
+        // 生成をやめた (黙る判断・エラー等) ときの確保解放。
+        // 迎え待ち自体は残り、回数も消費しない。
+        public void ReleaseLongTimeNoSeeClaim(UUID uuid) {
+            lock (this.lockObject) {
+                this.longTimeNoSeeInFlight.Remove(uuid);
+            }
+        }
+
+        // 送信済み返答の結果で迎え待ちを進める。
+        // 迎えが出ていれば完了、期限切れ・回数切れは消し、
+        // それ以外は残り回数を減らして持ち越す。
+        // state: completed / carry / expired / none
+        public string ResolveLongTimeNoSee(UUID uuid, LongTimeNoSeePending expected,
+                bool greeted, DateTime now, out int remaining) {
+            lock (this.lockObject) {
+                this.longTimeNoSeeInFlight.Remove(uuid);
+                remaining = 0;
+                var data = this.LoadLocked(uuid);
+                var existing = data.PendingLongTimeNoSee;
+                if (!LongTimeNoSee.SamePending(existing, expected)) return "none";
+                if (greeted) {
+                    data.PendingLongTimeNoSee = null;
+                    this.SaveLocked(data);
+                    return "completed";
+                }
+                if (LongTimeNoSee.IsExpired(existing, now)) {
+                    data.PendingLongTimeNoSee = null;
+                    this.SaveLocked(data);
+                    return "expired";
+                }
+                existing!.AttemptsLeft--;
+                if (existing.AttemptsLeft <= 0) {
+                    data.PendingLongTimeNoSee = null;
+                    this.SaveLocked(data);
+                    return "expired";
+                }
+                remaining = existing.AttemptsLeft;
+                this.SaveLocked(data);
+                return "carry";
+            }
+        }
+
         public void Clear(UUID uuid) {
             lock (this.lockObject) {
                 this.cache.Remove(uuid);
                 this.compacting.Remove(uuid);
+                this.longTimeNoSeeInFlight.Remove(uuid);
                 try {
                     string path = this.FilePath(uuid);
                     if (File.Exists(path)) File.Delete(path);

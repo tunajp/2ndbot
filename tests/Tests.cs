@@ -89,6 +89,9 @@ public class UnitTests {
     public void SkyRemark() => SkyRemarkTests.Run();
 
     [Fact]
+    public void LongTimeNoSee() => LongTimeNoSeeTests.Run();
+
+    [Fact]
     public void TimezoneMemory() => TimezoneMemoryTests.Run();
 
     [Fact]
