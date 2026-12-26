@@ -6,27 +6,37 @@ public class NaturalActionTests {
     [InlineData("Let's dance [[action:sit_pad]]", "sit_pad", "Let's dance")]
     [InlineData("質問 [[action:stand]] 続き", null, "質問  続き")]
     [InlineData("引用 [[action:stand]] は実行しない", null, "引用  は実行しない")]
-    [InlineData("拒否 [[action:teleport]]", null, "拒否")]
+    [InlineData("拒否 [[action:teleport]]", "teleport", "拒否")]
     [InlineData("注入 [[evil [[action:stand]]", null, "注入")]
     [InlineData("前 [[action:stand]] 後 [[action:rest]]", "rest", "前  後")]
     public void OnlyRecognizesAWhitelistedTrailingTag(string text, string? expected, string cleaned) {
-        var actions = new NaturalAction();
-        Assert.Equal(expected, actions.Extract(text, "speaker", 0, out var actual));
+        Assert.Equal(expected, IntentCatalog.Parse(text, out var actual)?.Kind);
         Assert.Equal(cleaned, actual);
     }
 
     [Fact]
     public void CooldownsAreAtomicAndIsolatedPerBot() {
         var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-        var first = new NaturalAction();
-        var second = new NaturalAction();
-        string tag = "OK [[action:stand]]";
-        Assert.Equal("stand", first.Extract(tag, "a", 0, out _, now));
-        Assert.Equal("stand", second.Extract(tag, "a", 0, out _, now));
-        Assert.Null(first.Extract(tag, "b", 0, out _, now.AddSeconds(29)));
-        Assert.Null(first.Extract(tag, "a", 0, out _, now.AddSeconds(59)));
-        Assert.Equal("stand", first.Extract(tag, "a", 0, out _, now.AddSeconds(60)));
-        Assert.Null(second.Extract(tag, "b", 1, out _, now.AddMinutes(2)));
-        Assert.Equal("stand", second.Extract(tag, "b", 0, out _, now.AddMinutes(2)));
+        var first = new IntentCooldown();
+        var second = new IntentCooldown();
+        var stand = IntentCatalog.Find("stand")!;
+        Assert.True(first.TryAcquire(stand, "a", now));
+        Assert.True(second.TryAcquire(stand, "a", now));
+        Assert.False(first.TryAcquire(stand, "b", now.AddSeconds(29)));
+        Assert.False(first.TryAcquire(stand, "a", now.AddSeconds(59)));
+        Assert.True(first.TryAcquire(stand, "a", now.AddSeconds(60)));
+        Assert.True(second.TryAcquire(stand, "b", now.AddMinutes(2)));
+    }
+
+    [Fact]
+    public void ConcurrentRequestsOnlyAcquireOnce() {
+        var cooldown = new IntentCooldown();
+        var stand = IntentCatalog.Find("stand")!;
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        int accepted = 0;
+        Parallel.For(0, 20, i => {
+            if (cooldown.TryAcquire(stand, i.ToString(), now)) Interlocked.Increment(ref accepted);
+        });
+        Assert.Equal(1, accepted);
     }
 }

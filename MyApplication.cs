@@ -201,7 +201,7 @@ namespace SecondBot.Client {
         private SharedMemoryStore sharedFriends;
         private readonly PraiseReaction praiseReaction = new PraiseReaction();
 
-        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null, string? language = null) {
+        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null, string? language = null, string intentMode = "tag") {
 
             AssemblyLoadContext.Default.Unloading += MethodInvokedOnSigTerm;
 
@@ -369,10 +369,11 @@ namespace SecondBot.Client {
 
             this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson, this.lang);
             this.idletalkcommand.OwnerName = this.owner;
+            this.idletalkcommand.IntentMode = intentMode;
+            this.idletalkcommand.OnIntentDenied = this.ReplyCommandDenied;
             this.idletalkcommand.SkySnapshotProvider = () => this.skySnapshot;
             this.idletalkcommand.FriendsListReadyProvider = () => this.friendsListReady;
-            this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, type) => {
-                // 自然な会話から拾った行動。ホワイトリスト検証はNaturalAction側で済んでいる。
+            this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, message, type) => {
                 switch (action) {
                     case "dance_solo": this.danceCommand(fromUUID, fromName, "", type); break;
                     case "sit_pad": this.sitDancePad(); break;
@@ -381,6 +382,14 @@ namespace SecondBot.Client {
                     case "loiter": this.loiterCommand(fromUUID, fromName, "", type); break;
                     case "stop": this.stopCommand(fromUUID, fromName, "", type); break;
                     case "rest": this.restCommand(fromUUID, fromName, "", type); break;
+                    case "gal_on": this.galmojiCommand(fromUUID, fromName, "ギャル文字 on", type); break;
+                    case "gal_off": this.galmojiCommand(fromUUID, fromName, "ギャル文字 off", type); break;
+                    case "help": this.helpCommand(fromUUID, fromName, message, type); break;
+                    case "manual": this.manualCommand(fromUUID, fromName, message, type); break;
+                    case "version": this.versionCommand(fromUUID, fromName, message, type); break;
+                    case "link": this.linkCommand(fromUUID, fromName, message, type); break;
+                    case "where": this.whereCommand(fromUUID, fromName, message, type); break;
+                    default: throw new InvalidOperationException("Unknown conversational intent.");
                 }
             };
             this.standupcommand = new StandupCommand(this.mclient);
@@ -637,9 +646,7 @@ namespace SecondBot.Client {
                             idletalkcommand.setKeys(this.chatApi, this.openai_apikey, this.gemini_apikey, this.gemini_model, this.openai_model);
                             // 全レスモードでも、自分宛てでない会話には黙っていい
                             lock (this.recentChatTimes) { idletalkcommand.RecentChatLines = new List<string>(this.recentChatLines); }
-                            idletalkcommand.MaySkipReply = true;
-                            idletalkcommand.Execute(e.SourceID, e.FromName, message, 0);
-                            idletalkcommand.MaySkipReply = false;
+                            idletalkcommand.ExecuteUnaddressed(e.SourceID, e.FromName, message);
                         } catch(Exception ex) {
                             Console.WriteLine(ex.Message);
                         }
@@ -795,18 +802,46 @@ namespace SecondBot.Client {
             }
         }
         bool commandSearch(UUID fromUUID, string fromName, string message ,int type) {
-            foreach (var comm in commandDic) {
-                foreach(var comstring in comm.Value) {
-                    Console.WriteLine(comstring);
-                    if (message.ToLower().Contains(comstring.ToLower())) {
-                        Type t = this.GetType();
-                        MethodInfo? mi = t.GetMethod(comm.Key, BindingFlags.InvokeMethod | BindingFlags.NonPublic | BindingFlags.Instance);
-                        if (mi != null) mi.Invoke(this, new object[] {fromUUID, fromName, message, type});
-                        return true;
-                    }
-                }
+            var match = LegacyCommandMatcher.Match(message, this.nicknames, this.commandDic);
+            if (match == null) return false;
+            var definition = IntentCatalog.Find(match.Command)!;
+            if (!LegacyCommandMatcher.ValidArguments(match)) {
+                Console.WriteLine("security: legacy command=" + match.Command + " result=denied reason=arguments");
+                return false;
             }
-            return false;
+            var speaker = this.IsOwner(fromName) ? SecurityTier.Owner
+                : this.sharedFriends.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
+            if (!IntentCatalog.Allowed(definition, speaker, type, addressed: true)) {
+                Console.WriteLine("security: legacy command=" + match.Command + " result=denied reason=permission");
+                this.ReplyCommandDenied(fromUUID, message);
+                return true;
+            }
+            string commandText = match.Text;
+            if (match.Command == "channelChatCommand") commandText = "チャンネルチャット " + match.Arguments;
+            if (match.Command == "buttonClickCommand")
+                commandText = "ボタンクリック " + string.Join(" ", match.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+            if (match.Command == "chatModeCommand" && match.Arguments.Equals("all", StringComparison.OrdinalIgnoreCase))
+                commandText = "チャットモード 全レス";
+            if (match.Command == "chatModeCommand" && match.Arguments.Equals("nominate", StringComparison.OrdinalIgnoreCase))
+                commandText = "チャットモード 指名";
+            MethodInfo? method = this.GetType().GetMethod(match.Command, BindingFlags.InvokeMethod | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (method == null) throw new InvalidOperationException("Command handler missing: " + match.Command);
+            method.Invoke(this, new object[] {fromUUID, fromName, commandText, type});
+            return true;
+        }
+
+        private void ReplyCommandDenied(UUID fromUUID, string message) {
+            if (!this.security.Current.ReplyOnDenyEnabled) return;
+            if (!this.denyReplyLimiter.TryAcquire(fromUUID.ToString(), DateTime.UtcNow)) {
+                Console.WriteLine("security: command deny reply suppressed");
+                return;
+            }
+            string language = DetectMessageLanguage(message) ?? this.lang.Language;
+            try {
+                this.mclient.Say(fromUUID, this.lang.GetFor(language, "reply.board_cannot"), 0, 1);
+            } catch (Exception ex) {
+                Console.WriteLine("security: command deny reply failed: " + ex.GetType().Name);
+            }
         }
 
 #region commands
@@ -1279,11 +1314,6 @@ namespace SecondBot.Client {
             }
         }
         void attachCommand(UUID fromUUID, string fromName, string message ,int type) {
-            if (!IsOwner(fromName)) {
-                string mes = "attach order revoked." + fromName + "," + this.owner;
-                this.mclient.Say(fromUUID, mes, 0, type);
-                return;
-            }
             var arr1 = message.Split(' ');
             if (arr1.Length == 1) {
                 string mes = "アイテム名称を指定してください";
