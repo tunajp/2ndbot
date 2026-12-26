@@ -100,6 +100,7 @@ namespace SecondBot.Client {
         string? script;
         string? activeGroupName;
         string owner;
+        UUID? ownerUuid;
 
         // SLのユーザー名は大文字小文字を区別せず、違いだけの別アカウントは
         // 作れない。設定に小文字で書かれていてもオーナー判定が落ちないよう
@@ -109,7 +110,8 @@ namespace SecondBot.Client {
                 && string.Equals(fromName.Trim(), owner.Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
-        bool IsOwner(string fromName) => IsOwnerName(fromName, this.owner);
+        bool IsOwner(UUID fromUUID, string fromName) =>
+            OwnerIdentity.Matches(fromUUID, fromName, this.owner, this.ownerUuid, diagnostic: true);
 
         private readonly SecurityDenyReplyLimiter denyReplyLimiter = new();
 
@@ -118,7 +120,7 @@ namespace SecondBot.Client {
         // 同じ相手への返信は10分に1回まで (連投対策)。
         bool CheckSecurity(SecurityAction action, UUID fromUUID, string fromName,
                 string? message = null) {
-            var tier = IsOwner(fromName) ? SecurityTier.Owner
+            var tier = IsOwner(fromUUID, fromName) ? SecurityTier.Owner
                 : this.sharedFriends.IsFriend(fromUUID) ? SecurityTier.Friend
                 : SecurityTier.Other;
             bool allowed = this.security.Current.IsAllowed(tier, action);
@@ -201,7 +203,7 @@ namespace SecondBot.Client {
         private SharedMemoryStore sharedFriends;
         private readonly PraiseReaction praiseReaction = new PraiseReaction();
 
-        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null, string? language = null, string intentMode = "tag") {
+        public MyApplication(string firstname, string lastname, string pass, string start, List<string> nicknames, string? home,string? bed, string? openai_apikey, string? gemini_apikey, string? gemini_model, string? openai_model, string? script, string? active_group, string owner, string? data_dir = null, string? first_person = null, string? language = null, string intentMode = "tag", UUID? ownerUuid = null) {
 
             AssemblyLoadContext.Default.Unloading += MethodInvokedOnSigTerm;
 
@@ -246,6 +248,7 @@ namespace SecondBot.Client {
             this.script = script;
             this.activeGroupName = active_group;
             this.owner = owner;
+            this.ownerUuid = ownerUuid;
 
             this.tagger = MeCabIpaDicTagger.Create();
 
@@ -369,6 +372,7 @@ namespace SecondBot.Client {
 
             this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson, this.lang);
             this.idletalkcommand.OwnerName = this.owner;
+            this.idletalkcommand.OwnerUuid = this.ownerUuid;
             this.idletalkcommand.IntentMode = intentMode;
             this.idletalkcommand.OnIntentDenied = this.ReplyCommandDenied;
             this.idletalkcommand.SkySnapshotProvider = () => this.skySnapshot;
@@ -804,14 +808,14 @@ namespace SecondBot.Client {
         bool commandSearch(UUID fromUUID, string fromName, string message ,int type) {
             var match = LegacyCommandMatcher.Match(message, this.nicknames, this.commandDic);
             if (match == null) return false;
-            var definition = IntentCatalog.Find(match.Command)!;
             if (!LegacyCommandMatcher.ValidArguments(match)) {
                 Console.WriteLine("security: legacy command=" + match.Command + " result=denied reason=arguments");
                 return false;
             }
-            var speaker = this.IsOwner(fromName) ? SecurityTier.Owner
+            var definition = IntentCatalog.LegacyPolicyDefinition(match);
+            var speaker = this.IsOwner(fromUUID, fromName) ? SecurityTier.Owner
                 : this.sharedFriends.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
-            if (!IntentCatalog.Allowed(definition, speaker, type, addressed: true)) {
+            if (!IntentCatalog.Allowed(definition, speaker, type, addressed: true, this.security.Current)) {
                 Console.WriteLine("security: legacy command=" + match.Command + " result=denied reason=permission");
                 this.ReplyCommandDenied(fromUUID, message);
                 return true;
@@ -978,7 +982,7 @@ namespace SecondBot.Client {
             teleportcommand.Execute(fromUUID, fromName, message, type);
         }
         void exitCommand(UUID fromUUID, string fromName, string message ,int type) {
-            if (!IsOwner(fromName)) {
+            if (!IsOwner(fromUUID, fromName)) {
                 string mes = "Exit order revoked.";
                 this.mclient.Say(fromUUID, mes, 0, type);
                 return;
@@ -1189,12 +1193,12 @@ namespace SecondBot.Client {
             movecommand.Left();
         }
         void patrolPauseCommand(UUID fromUUID, string fromName, string message ,int type) {
-            if (!IsOwner(fromName)) return;
+            if (!IsOwner(fromUUID, fromName)) return;
             this.patrol.Pause();
             this.mclient.Say(fromUUID, "巡回を止めたよ", 0, type);
         }
         void patrolResumeCommand(UUID fromUUID, string fromName, string message ,int type) {
-            if (!IsOwner(fromName)) return;
+            if (!IsOwner(fromUUID, fromName)) return;
             this.patrol.Resume();
             this.mclient.Say(fromUUID, "巡回を再開するよ", 0, type);
         }

@@ -6,6 +6,8 @@
   "replyIntervalSeconds": 10,
   "_comment_dailyApiLimit": "1日あたりの会話返信API呼び出し上限（回）。既定は400。日本時間の日付でリセットされ、超えると返信しなくなります。0で無効。",
   "dailyApiLimit": 400,
+  "_comment_intents": "意図の最低権限を変更できます。other=全員、friend=仲いい人以上、owner=オーナーのみ。例: {\"l2\":\"other\",\"teleportCommand\":\"friend\"} はテレポートを除くL2を全員可にします。知らない相手も旧コマンドを実行できるため注意。個別指定が階層指定に優先し、L2+/L3は緩和できません。空なら安全な既定値です。",
+  "intents": {},
   "_comment_friends": "friends.json に載っている仲いい人からの要求。trueにすると自動で受けます。既定は全部true（可）です。",
   "friends": {
     "_comment_friendRequest": "フレンド要求を自動で受けるか",

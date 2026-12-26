@@ -38,6 +38,9 @@ namespace SecondBot.Client {
 
         public TierSettings? Friends { get; set; }
         public TierSettings? Others { get; set; }
+        public JsonElement? Intents { get; set; }
+        private readonly Dictionary<string, SecurityTier> intentOverrides = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> invalidIntentOverrides = new(StringComparer.OrdinalIgnoreCase);
 
         // 拒否したときに相手へIMで一言返すか。既定は返す。
         // 判定基準 (friends.json 等) は文面に含めない。
@@ -74,10 +77,79 @@ namespace SecondBot.Client {
             return tierSettings?.Get(action) ?? DefaultAllowed(tier, action);
         }
 
+        internal SecurityTier MinimumFor(IntentDefinition entry) {
+            string kind = IntentCatalog.PolicyKey(entry.Kind);
+            string tier = entry.Tier switch {
+                IntentTier.L0 => "l0",
+                IntentTier.L1 => "l1",
+                IntentTier.L2 => "l2",
+                IntentTier.L2Plus => "l2plus",
+                _ => "l3"
+            };
+            if (this.invalidIntentOverrides.Contains(kind)) return entry.Minimum;
+            if (this.intentOverrides.TryGetValue(kind, out var individual)) return individual;
+            if (kind is "gal_on" or "gal_off") {
+                if (this.invalidIntentOverrides.Contains("galmojiCommand")) return entry.Minimum;
+                if (this.intentOverrides.TryGetValue("galmojiCommand", out var galmoji)) return galmoji;
+            }
+            if (this.invalidIntentOverrides.Contains(tier)) return entry.Minimum;
+            return this.intentOverrides.TryGetValue(tier, out var group) ? group : entry.Minimum;
+        }
+
         internal static SecuritySettings FromJson(string json) {
             var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-            return JsonSerializer.Deserialize<SecuritySettings>(json, options)
+            var settings = JsonSerializer.Deserialize<SecuritySettings>(json, options)
                 ?? new SecuritySettings();
+            if (settings.Intents is not JsonElement intents || intents.ValueKind == JsonValueKind.Null)
+                return settings;
+            if (intents.ValueKind != JsonValueKind.Object) {
+                Console.WriteLine("security: intent override ignored reason=invalid-section");
+                return settings;
+            }
+            foreach (var item in intents.EnumerateObject()) {
+                string key = item.Name;
+                var definition = IntentCatalog.Find(key);
+                bool group = key.Equals("l0", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("l1", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("l2", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("l2plus", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("l3", StringComparison.OrdinalIgnoreCase);
+                if (!group && definition == null) {
+                    Console.WriteLine("security: intent override ignored reason=unknown-kind");
+                    continue;
+                }
+                key = IntentCatalog.PolicyKey(key);
+                if (item.Value.ValueKind != JsonValueKind.String
+                        || !TryMinimum(item.Value.GetString(), out var minimum)) {
+                    settings.invalidIntentOverrides.Add(key);
+                    settings.intentOverrides.Remove(key);
+                    Console.WriteLine("security: intent override ignored reason=invalid-value");
+                    continue;
+                }
+                bool hardLimit = definition?.Tier is IntentTier.L2Plus or IntentTier.L3
+                    || key.Equals("l2plus", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("l3", StringComparison.OrdinalIgnoreCase);
+                if (hardLimit && minimum != SecurityTier.Owner) {
+                    settings.invalidIntentOverrides.Add(key);
+                    settings.intentOverrides.Remove(key);
+                    Console.WriteLine("security: intent override ignored reason=hard-limit");
+                    continue;
+                }
+                settings.invalidIntentOverrides.Remove(key);
+                settings.intentOverrides[key] = minimum;
+                Console.WriteLine("security: intent override kind=" + (definition?.Kind ?? key.ToLowerInvariant())
+                    + " minimum=" + minimum.ToString().ToLowerInvariant());
+            }
+            return settings;
+        }
+
+        private static bool TryMinimum(string? value, out SecurityTier result) {
+            switch (value?.Trim().ToLowerInvariant()) {
+                case "other": result = SecurityTier.Other; return true;
+                case "friend": result = SecurityTier.Friend; return true;
+                case "owner": result = SecurityTier.Owner; return true;
+                default: result = default; return false;
+            }
         }
     }
 

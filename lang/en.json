@@ -148,6 +148,15 @@
     "naturalMessage": [
       "^say\\s+(?<body>hi|hello)\\s+to\\s+(?<name>.+?)\\s*[.!]*$",
       "^give\\s+(?<name>.+?)\\s+(?<body>my regards)\\s*[.!]*$"
+    ],
+    "naturalBlacklistAdd": [
+      "^please add\\s+(?<name>.+?)\\s+to my blacklist\\s*[.!]*$"
+    ],
+    "naturalBlacklistRemove": [
+      "^please remove\\s+(?<name>.+?)\\s+from my blacklist\\s*[.!]*$"
+    ],
+    "naturalNoteAdd": [
+      "^please (?:save|remember) for everyone\\s*:\\s*(?<body>.+)$"
     ]
   },
   "topic": {
@@ -183,6 +192,7 @@
     "nickname_others": "Other nicknames (comma-separated, optional, e.g. Tachikawa, tachikun; the firstname always works as a nickname)",
     "owner_firstname": "Your firstname (owner; can use strong operations, e.g. yourname)",
     "owner_lastname": "Your lastname (e.g. Smith; newer accounts have none, just press Enter)",
+    "owner_uuid": "Owner UUID (optional; leave blank to match by name)",
     "password": "BOT password (the Second Life login password)",
     "password_hidden": " (input is hidden): "
   },

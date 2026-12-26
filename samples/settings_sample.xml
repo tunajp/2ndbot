@@ -16,6 +16,7 @@
     <!-- <nickname>example-chan</nickname> -->
     <!-- オーナーは "Firstname Lastname" 形式。lastnameが無い人は "Firstname Resident" -->
     <owner>OwnerFirstname OwnerLastname</owner>
+    <!-- 任意: <owner_uuid>ここにオーナーのUUID</owner_uuid>。指定時はUUIDだけで照合 -->
     <!-- 任意: <data_dir>bots/Example_Resident</data_dir> -->
     <!-- 任意: <first_person>ボク</first_person> -->
     <!-- 任意: 言語 ja/en (既定ja)。定型文・コマンドキーワードが lang/<言語>.json から読まれる -->

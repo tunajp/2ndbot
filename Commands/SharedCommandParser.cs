@@ -27,6 +27,9 @@ namespace SecondBot.Client {
             // 「○○によろしく言っといて」等の自然な言い方。宛先が仲いい人
             // リストにいる場合だけ扱い、そうでなければ通常会話に回す。
             NaturalMessage,
+            NaturalBlacklistAdd,
+            NaturalBlacklistRemove,
+            NaturalNoteAdd,
         }
 
         internal readonly record struct Result(
@@ -44,6 +47,9 @@ namespace SecondBot.Client {
             (Kind.NoteAdd, "board.noteAdd", false, true),
             (Kind.Message, "board.message", true, true),
             (Kind.NaturalMessage, "board.naturalMessage", true, true),
+            (Kind.NaturalBlacklistAdd, "board.naturalBlacklistAdd", true, false),
+            (Kind.NaturalBlacklistRemove, "board.naturalBlacklistRemove", true, false),
+            (Kind.NaturalNoteAdd, "board.naturalNoteAdd", false, true),
         };
 
         // 無効パターンのログは同じものについて1回だけ (会話のたびに流さない)。

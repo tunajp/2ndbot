@@ -32,6 +32,7 @@ namespace SecondBot.Client {
 
         // オーナーのアカウント名。返信間隔の制限から外す (MyApplicationが設定)。
         public string? OwnerName;
+        public UUID? OwnerUuid;
         // ボット同士の無限会話対策 (issue #138)。設定は security.json。
         private readonly ReplyRateLimiter replyRateLimiter = new();
         private readonly SecuritySettingsStore securitySettings;
@@ -527,15 +528,22 @@ namespace SecondBot.Client {
                     return true;
                 }
                 case SharedCommandParser.Kind.BlacklistAdd:
-                case SharedCommandParser.Kind.BlacklistRemove: {
+                case SharedCommandParser.Kind.BlacklistRemove:
+                case SharedCommandParser.Kind.NaturalBlacklistAdd:
+                case SharedCommandParser.Kind.NaturalBlacklistRemove: {
                     // 宛先解決は曖昧 (同名複数) なら null で拒否される。
                     var target = this.shared.ResolveFriend(parsed.Name);
-                    var result = parsed.Kind == SharedCommandParser.Kind.BlacklistAdd
+                    bool natural = parsed.Kind is SharedCommandParser.Kind.NaturalBlacklistAdd
+                        or SharedCommandParser.Kind.NaturalBlacklistRemove;
+                    if (natural && target == null) return false;
+                    bool add = parsed.Kind is SharedCommandParser.Kind.BlacklistAdd
+                        or SharedCommandParser.Kind.NaturalBlacklistAdd;
+                    var result = add
                         ? this.shared.AddBlacklist(fromUUID, target)
                         : this.shared.RemoveBlacklist(fromUUID, target);
                     string reply = result == BoardResult.Ok
                         ? this.lang.FormatFor(language,
-                            parsed.Kind == SharedCommandParser.Kind.BlacklistAdd
+                            add
                                 ? "reply.board_blacklist_added" : "reply.board_blacklist_removed",
                             target.Name)
                         : Cannot();
@@ -553,7 +561,8 @@ namespace SecondBot.Client {
                         : this.lang.GetFor(language, "reply.board_notes_none"), 0, type);
                     return true;
                 }
-                case SharedCommandParser.Kind.NoteAdd: {
+                case SharedCommandParser.Kind.NoteAdd:
+                case SharedCommandParser.Kind.NaturalNoteAdd: {
                     var result = this.shared.AddNote(fromUUID, fromName, parsed.Body);
                     string reply = result switch {
                         BoardResult.Ok => this.lang.GetFor(language, "reply.board_note_saved"),
@@ -866,7 +875,7 @@ namespace SecondBot.Client {
         private void DispatchReply(UUID fromUUID, string fromName, string message,
                 int type, bool maySkip) {
             var settings = this.securitySettings.Current;
-            int intervalSeconds = MyApplication.IsOwnerName(fromName, this.OwnerName)
+            int intervalSeconds = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
                 ? 0 : settings.ReplyIntervalSecondsValue;
             int dailyLimit = settings.DailyApiLimitValue;
             string key = fromUUID.ToString();
@@ -1098,14 +1107,14 @@ namespace SecondBot.Client {
             }
             if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
             var tag = IntentCatalog.Parse(answer, out string cleaned);
-            SecurityTier speaker = MyApplication.IsOwnerName(fromName, this.OwnerName) ? SecurityTier.Owner
+            SecurityTier speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true) ? SecurityTier.Owner
                 : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
             bool useDecision = !isVoice && isGemini
                 && this.IntentMode is "auto" or "decision" && !string.IsNullOrWhiteSpace(this.gemini_apikey);
             var selected = isVoice ? new IntentSelection(null, "tag")
                 : await IntentSelector.SelectAsync(tag, useDecision,
                     token => new IntentDecisionClient(this.gemini_apikey!, this.voiceHttpClient?.Invoke())
-                        .DecideAsync(message, speaker, type, !maySkip, token), cancellationToken);
+                        .DecideAsync(message, speaker, type, !maySkip, token, this.securitySettings.Current), cancellationToken);
             if (!isVoice && selected.Source == "decision" && tag != null) {
                 Console.WriteLine(IntentCatalog.Diagnostic(tag.Kind, IntentCatalog.Find(tag.Kind),
                     type, "tag", "denied", "decision-preferred"));
@@ -1134,7 +1143,7 @@ namespace SecondBot.Client {
             if (selected.Candidate != null) {
                 var definition = IntentCatalog.Find(selected.Candidate.Kind);
                 string? reason = definition == null ? "unknown"
-                    : !IntentCatalog.Allowed(definition, speaker, type, !maySkip) ? "permission"
+                    : !IntentCatalog.Allowed(definition, speaker, type, !maySkip, this.securitySettings.Current) ? "permission"
                     : !definition.Conversational ? "not-enabled"
                     : this.OnNaturalAction == null ? "no-handler"
                     : definition.Tier == IntentTier.L1 && !this.intentCooldown.TryAcquire(definition, fromUUID.ToString(), DateTime.UtcNow) ? "cooldown"
@@ -1406,9 +1415,9 @@ namespace SecondBot.Client {
                 + (repeat != null ? RepeatQuestion.Instruction() : "")
                 + (maySkip ? SkipInstruction(recentLines, isVoice) : "")
                 + (!isVoice ? IntentCatalog.Instruction(
-                    MyApplication.IsOwnerName(fromName, this.OwnerName)
+                    OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
                         ? SecurityTier.Owner : isClose ? SecurityTier.Friend : SecurityTier.Other,
-                    type, !maySkip) : "");
+                    type, !maySkip, this.securitySettings.Current) : "");
         }
 
         // 全レスモードでも、自分宛てでない会話には黙るための指示。

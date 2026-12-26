@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using LibreMetaverse;
 
 namespace SecondBot.Client {
     // .settings.xml の <bot> 1件分。パスワード・APIキーを含むので
@@ -21,7 +22,8 @@ namespace SecondBot.Client {
         string? DataDir,
         string? FirstPerson,
         string Language = "ja",
-        string IntentMode = "tag") {
+        string IntentMode = "tag",
+        UUID? OwnerUuid = null) {
         // 同一BOTの判定キー。名前を変えたら「削除+追加」になる。
         public string Key => (this.Firstname + "_" + this.Lastname).ToLowerInvariant();
         public string DisplayName => this.Firstname + " " + this.Lastname;
@@ -82,6 +84,14 @@ namespace SecondBot.Client {
                 string intentMode = (bot.Element("intent_mode")?.Value ?? "tag").Trim().ToLowerInvariant();
                 if (intentMode is not ("tag" or "auto" or "decision"))
                     throw new InvalidDataException("intent_mode must be tag, auto, or decision.");
+                string? ownerUuidText = bot.Element("owner_uuid")?.Value.Trim();
+                UUID? ownerUuid = null;
+                if (!string.IsNullOrEmpty(ownerUuidText)) {
+                    if (UUID.TryParse(ownerUuidText, out UUID parsedOwner) && parsedOwner != UUID.Zero)
+                        ownerUuid = parsedOwner;
+                    else
+                        Console.WriteLine("security: invalid owner_uuid; falling back to owner name");
+                }
                 var config = new BotConfig(
                     firstname, lastname, password,
                     bot.Element("start")?.Value ?? "last",
@@ -98,7 +108,7 @@ namespace SecondBot.Client {
                     bot.Element("data_dir")?.Value,
                     bot.Element("first_person")?.Value,
                     Lang.Normalize(bot.Element("language")?.Value),
-                    intentMode);
+                    intentMode, ownerUuid);
                 if (!seen.Add(config.Key)) {
                     throw new InvalidDataException(
                         "Duplicate bot in .settings.xml: " + config.DisplayName);
