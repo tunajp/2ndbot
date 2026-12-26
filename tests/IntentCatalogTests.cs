@@ -26,6 +26,29 @@ public class IntentCatalogTests {
     }
 
     [Fact]
+    public void InstructionTreatsInvitationsAsRequestsAndForbidsCommandTeaching() {
+        string instruction = IntentCatalog.Instruction(SecurityTier.Other, 0, true);
+        Assert.Contains("invitation or suggestion where you yourself are the one who would act", instruction);
+        Assert.Contains("疲れたから座ろうか", instruction);
+        Assert.Contains("Never reply by teaching a command phrasing", instruction);
+        Assert.Contains("requests or invitations to someone else", instruction);
+        // rest の誘い例が指示に入り、権限のない L2 意図とその例は入らない
+        Assert.Contains("座って休もう", instruction);
+        Assert.DoesNotContain("teleportCommand", instruction);
+        Assert.DoesNotContain("こっち来て", instruction);
+    }
+
+    [Fact]
+    public void CommandGuideDoesNotTeachCommandPhrasingUnlessExplicitlyAsked() {
+        string guide = IdleTalkCommand.BuildCommandGuideInstruction("manual-body");
+        Assert.Contains("コマンドの言い方を教えず、自然に受けて実行", guide);
+        Assert.Contains("明示的に聞いたときだけ", guide);
+        Assert.Contains("manual-body", guide);
+        Assert.DoesNotContain("休憩』って言ってみて", guide);
+        Assert.DoesNotContain("正しい言い方を1つだけ優しく教えて", guide);
+    }
+
+    [Fact]
     public void UnknownAndLegacyCommandsAreNotConversational() {
         Assert.Null(IntentCatalog.Find("teleport"));
         Assert.True(IntentCatalog.Find("teleportCommand")!.Conversational);
