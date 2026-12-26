@@ -83,6 +83,9 @@ namespace SecondBot.Client {
         // 繰り返さないための印と、イベント受信回数。
         private string lastEnvironmentRegion = "";
         private int environmentEventCount = 0;
+        // 周囲プリム実データ診断 (issue #163 第0段階)。同じリージョンで
+        // 繰り返さないための印 (別のリージョンへ行って戻れば再調査する)。
+        private string lastPrimSurveyRegion = "";
         // SLの空の一言 (issue #155) に使う最新の環境情報。
         // リージョンが変わったら古い空を使わないよう捨てる。
         private volatile SkyRemark.SkySnapshot? skySnapshot;
@@ -575,6 +578,7 @@ namespace SecondBot.Client {
         void Network_OnSimConnected(object? sender, SimConnectedEventArgs e) {
             Console.WriteLine("Connected");
             this.ProbeEnvironment("sim-connected");
+            this.ProbePrimSurvey("sim-connected");
             this.mclient.Self.RequestBalance();
             //this.mclient.Appearance.SetPreviousAppearance();
             //this.mclient.Groups.ActivateTitle()
@@ -2071,6 +2075,107 @@ namespace SecondBot.Client {
         void Network_OnCurrentSimChanged(object? sender, SimChangedEventArgs e) {
             Console.WriteLine("OnCurrentSimChanged:" + e.ToString());
             this.ProbeEnvironment("sim-changed");
+            this.ProbePrimSurvey("sim-changed");
+        }
+
+        // 周囲プリムの実データ診断 (issue #163 第0段階)。「あれに
+        // 座って」の対象解決へ進む前に、子プリム比率・名前取得の
+        // 成功率と所要時間・座席らしい名前の分布・占有判定の可否を
+        // intent: prim-survey ログへ要約する。オブジェクト名・UUID・
+        // 所有者は出さず、分類件数だけを出す。候補選択や実行はしない。
+        void ProbePrimSurvey(string trigger) {
+            var sim = this.mclient.Network.CurrentSim;
+            string regionName = sim?.Name ?? "";
+            string regionKey = regionName + "@" + (sim?.Handle.ToString() ?? "");
+            if (regionName.Length == 0 || regionKey == this.lastPrimSurveyRegion) return;
+            this.lastPrimSurveyRegion = regionKey;
+            _ = Task.Run(async () => {
+                try {
+                    // 到着直後は周囲オブジェクトがまだ届いていないことが
+                    // あるので、落ち着くまで待ってから数える。
+                    await Task.Delay(30000);
+                    var current = this.mclient.Network.CurrentSim;
+                    if (!this.mclient.Network.Connected || current == null
+                            || current.Name != regionName) {
+                        Console.WriteLine("intent: prim-survey skipped region="
+                            + EnvironmentDiagnostics.SafeName(regionName)
+                            + " reason=region-changed");
+                        // 戻ってきたときに再調査できるよう印を外す。
+                        if (this.lastPrimSurveyRegion == regionKey)
+                            this.lastPrimSurveyRegion = "";
+                        return;
+                    }
+                    await this.SurveyPrimsAsync(trigger, regionName, current);
+                } catch (Exception ex) {
+                    Console.WriteLine("intent: prim-survey error region="
+                        + EnvironmentDiagnostics.SafeName(regionName)
+                        + " error=" + ex.GetType().Name + ": " + ex.Message);
+                }
+            });
+        }
+
+        async Task SurveyPrimsAsync(string trigger, string regionName, Simulator sim) {
+            var prims = sim.ObjectsPrimitives.Values.ToList();
+            var avatars = sim.ObjectsAvatars.Values.ToList();
+            var avatarLocalIds = new HashSet<uint>(avatars.Select(a => a.LocalID));
+            var nodes = prims.Select(p => new PrimSurveyDiagnostics.PrimNode(
+                p.LocalID, p.ParentID, p.Position.X, p.Position.Y, p.Position.Z)).ToList();
+            var resolved = PrimSurveyDiagnostics.ResolveWorldPositions(nodes, avatarLocalIds);
+            Vector3 self = this.mclient.Self.SimPosition;
+            double Distance(PrimSurveyDiagnostics.ResolvedPrim p) {
+                double dx = p.X - self.X, dy = p.Y - self.Y, dz = p.Z - self.Z;
+                return Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            }
+            var nearby = resolved.Where(p => p.Resolved && Distance(p) < 20).ToList();
+            var primLocalIds = new HashSet<uint>(prims.Select(p => p.LocalID));
+            int avatarsParented = avatars.Count(a => a.ParentID != 0);
+            int avatarParentResolved = avatars.Count(
+                a => a.ParentID != 0 && primLocalIds.Contains(a.ParentID));
+
+            // 名前取得の標本: 近くの非装着プリムを近い順に最大60件。
+            // 既存の共有待ち行列 (PrimsWaiting) と競合しないよう、
+            // 専用ハンドラで受けてタイムアウトつきで待つ。
+            var byLocalId = prims.ToDictionary(p => p.LocalID);
+            var sample = nearby.Where(p => !p.Attached)
+                .OrderBy(Distance).Take(60)
+                .Select(p => byLocalId[p.LocalId]).ToList();
+            var names = new System.Collections.Concurrent.ConcurrentDictionary<UUID, string>();
+            var sampleIds = new HashSet<UUID>(sample.Select(p => p.ID));
+            var allReceived = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            EventHandler<ObjectPropertiesEventArgs> handler = (sender, e) => {
+                if (!sampleIds.Contains(e.Properties.ObjectID)) return;
+                names[e.Properties.ObjectID] = e.Properties.Name ?? "";
+                if (names.Count >= sampleIds.Count) allReceived.TrySetResult(true);
+            };
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            if (sample.Count > 0) {
+                this.mclient.Objects.ObjectProperties += handler;
+                try {
+                    this.mclient.Objects.SelectObjects(sim,
+                        sample.Select(p => p.LocalID).ToArray());
+                    await Task.WhenAny(allReceived.Task, Task.Delay(8000));
+                } finally {
+                    this.mclient.Objects.ObjectProperties -= handler;
+                }
+            }
+            stopwatch.Stop();
+
+            Console.WriteLine(PrimSurveyDiagnostics.Summarize(
+                new PrimSurveyDiagnostics.Survey(
+                    trigger, regionName,
+                    prims.Count,
+                    prims.Count(p => p.ParentID == 0),
+                    prims.Count(p => p.ParentID != 0),
+                    resolved.Count(p => p.Attached),
+                    resolved.Count(p => !p.Resolved),
+                    nearby.Count,
+                    nearby.Count(p => p.ParentId == 0),
+                    nearby.Count(p => p.ParentId != 0),
+                    nearby.Count(p => p.Attached),
+                    avatars.Count, avatarsParented, avatarParentResolved,
+                    sample.Count, names.Count, stopwatch.ElapsedMilliseconds,
+                    names.Values.ToList())));
         }
 
         // SL環境情報 (EEP) の取得診断 (issue #153)。リージョンが
