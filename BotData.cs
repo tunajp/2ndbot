@@ -33,6 +33,7 @@ namespace SecondBot.Client {
             Directory.CreateDirectory(this.LogDirectory);
             Directory.CreateDirectory(this.MemoryDirectory);
             this.Migrate(baseDir);
+            this.LogInventory();
         }
 
         // データバージョンを見て、必要なマイグレーションを順に適用する。
@@ -124,6 +125,35 @@ namespace SecondBot.Client {
                 copied += CopyDirectory(dir, Path.Combine(dst, Path.GetFileName(dir)));
             }
             return copied;
+        }
+
+        // 起動時にBOTフォルダの中身の有無と記憶件数をログへ残す。
+        // デプロイで bots/ を引き継ぎ忘れると新規フォルダとして静かに
+        // 作り直されてしまう (2026-12-23の事故) ため、件数が見える形にする。
+        // ファイル名一覧やUUIDは出さず、既知の設定ファイルの有無と件数だけ。
+        private void LogInventory() {
+            try {
+                int memoryFiles = Directory.GetFiles(this.MemoryDirectory).Length;
+                string Present(string path) => File.Exists(path) ? "yes" : "no";
+                Console.WriteLine("bot data: inventory for " + this.BotName
+                    + " memoryFiles=" + memoryFiles
+                    + " patrol=" + Present(this.PatrolPath)
+                    + " friends=" + Present(this.FriendsPath)
+                    + " security=" + Present(this.SecurityPath)
+                    + " prompt=" + Present(this.PromptPath)
+                    + " examples=" + Present(this.ExamplesPath)
+                    + " gestures=" + Present(this.GesturesPath)
+                    + " dances=" + Present(this.DancesPath)
+                    + " notecard=" + Present(this.NotecardPath));
+                if (memoryFiles == 0 && !File.Exists(this.PatrolPath)
+                        && !File.Exists(this.FriendsPath) && !File.Exists(this.PromptPath)) {
+                    Console.WriteLine("bot data: WARNING " + this.BotName
+                        + " folder looks empty/new (no memory, patrol, friends or prompt);"
+                        + " if this is not a first run, check that bots/ was carried over on deploy");
+                }
+            } catch (Exception ex) {
+                Console.WriteLine("bot data: inventory failed for " + this.BotName + ": " + ex.Message);
+            }
         }
 
         // prompt.txt があればそれ、無ければ汎用プロンプト

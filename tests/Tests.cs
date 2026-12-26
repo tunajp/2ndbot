@@ -101,6 +101,9 @@ public class UnitTests {
     public void Patrol() => CoreTests.RunPatrol();
 
     [Fact]
+    public void DataSafety() => DataSafetyTests.Run();
+
+    [Fact]
     public async Task VoiceTranscription() => await VoiceTranscriptionTests.RunAsync();
 
     [Fact]

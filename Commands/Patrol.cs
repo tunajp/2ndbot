@@ -60,6 +60,7 @@ namespace SecondBot.Client {
         private readonly string configPath;
         private PatrolConfig config = new PatrolConfig();
         private DateTime configMtime = DateTime.MinValue;
+        private bool warnedMissingConfig = false;
         private bool paused = false;
         private DateTime suspendUntil = DateTime.MinValue; // 手動テレポ後の抑制
         private string currentPlaceName = "";              // 最後に巡回で移動した (or いるはずの) 場所
@@ -92,7 +93,17 @@ namespace SecondBot.Client {
 
         private void ReloadConfig() {
             try {
-                if (!File.Exists(this.configPath)) return;
+                if (!File.Exists(this.configPath)) {
+                    // patrol.json が無いと巡回は無効になる。無言で止まると
+                    // デプロイで引き継ぎ忘れても気づけない (2026-12-23の事故) ため、
+                    // 無い状態に入ったときに1回だけ警告する。
+                    if (!this.warnedMissingConfig) {
+                        this.warnedMissingConfig = true;
+                        Console.WriteLine("patrol: WARNING patrol.json not found, patrol disabled");
+                    }
+                    return;
+                }
+                this.warnedMissingConfig = false;
                 DateTime mtime = File.GetLastWriteTimeUtc(this.configPath);
                 if (mtime == this.configMtime) return;
                 string json = File.ReadAllText(this.configPath);

@@ -498,6 +498,14 @@ a `<bot>` logs that BOT in, removing one logs only that BOT out (its
 data folder stays), changing one restarts only that BOT. Broken or
 incomplete edits keep the current state and are logged.
 
+When deploying a new build to a VM, do not swap folders by hand: use
+`scripts/deploy-to-vm.sh <publish.tar.gz>`. It carries over `.settings.xml`
+and the whole `bots/` folder, verifies the file list and memory count match
+the previous install before starting (rolling back if not), and checks for
+`Login success` and `patrol: config loaded` after start. The backup script
+(`scripts/backup-from-vm.sh`) likewise refuses to prune old generations and
+warns if a new archive shrank to less than half of the previous one.
+
 Per-BOT data lives in `bots/<firstname>_<lastname>/` by default
 (changeable with `<data_dir>`): `friends.json`, `patrol.json`,
 `dances.json`, `prompt.txt` (system prompt, `{name}` substitution),

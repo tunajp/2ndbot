@@ -11,6 +11,7 @@
 #   APP_DIR   (既定 /opt/2ndbot)
 #   BACKUP_DIR(既定 ~/tachikawa-backups)
 #   KEEP      (既定 14 世代)
+#   SHRINK_OK (1なら前回比の大幅な縮小を許容する。意図的にデータを消したときだけ)
 set -euo pipefail
 
 VM_NAME="${VM_NAME:-tachikawavm}"
@@ -67,6 +68,21 @@ if tar tzf "$local_file" | grep -q 'settings\.xml'; then
   echo "backup: .settings.xml found in archive, deleting" >&2
   rm -f "$local_file"
   exit 1
+fi
+
+# 前回比で中身が大きく減っていたら知らせる (2026-12-23にBOTフォルダが
+# 消えたままバックアップだけ成功し続け、191KB→16KBの激減に気づけなかった反省)。
+# 新しいアーカイブは残し、世代管理 (古いものの削除) はせずに失敗として報告する。
+prev_file="$(ls -1t "$BACKUP_DIR"/tachikawa-backup-*.tar.gz 2>/dev/null | grep -v "^$local_file$" | head -n 1 || true)"
+if [ -n "$prev_file" ] && [ "${SHRINK_OK:-0}" != "1" ]; then
+  prev_entries="$(tar tzf "$prev_file" | wc -l)"
+  new_entries="$(tar tzf "$local_file" | wc -l)"
+  prev_size="$(stat -c %s "$prev_file")"
+  new_size="$(stat -c %s "$local_file")"
+  if [ "$prev_entries" -ge 10 ] && { [ "$new_entries" -lt $((prev_entries / 2)) ] || [ "$new_size" -lt $((prev_size / 2)) ]; }; then
+    echo "backup: WARNING archive shrank sharply vs previous (entries $prev_entries -> $new_entries, bytes $prev_size -> $new_size); BOT data may be missing on the VM. Kept $local_file and skipped generation pruning." >&2
+    exit 1
+  fi
 fi
 
 # 世代管理: 新しい順に KEEP 世代だけ残す
