@@ -89,6 +89,9 @@ public class UnitTests {
     public void SkyRemark() => SkyRemarkTests.Run();
 
     [Fact]
+    public void PrimSurveyDiagnostics() => PrimSurveyDiagnosticsTests.Run();
+
+    [Fact]
     public void LongTimeNoSee() => LongTimeNoSeeTests.Run();
 
     [Fact]
