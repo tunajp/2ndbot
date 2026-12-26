@@ -467,8 +467,11 @@ Edits are picked up without a restart.
   environment; `False` means a custom one is set. Failures log
   `result=timeout` / `result=error` with the reason. The raw environment
   OSD is never logged, only key names, counts, and a summary of
-  cloud/sun-like numbers. This is diagnostics only for now and is not
-  used in conversation yet
+  cloud/sun-like numbers. A fetched environment is also used for an
+  occasional remark about the sky (sunset, night sky, cloudy sky, ...)
+  in local chat / voice, at most once every 3 hours; it never claims
+  rain or snow is falling. When it fires, a `sky remark: ...` line
+  logs the day-cycle phase, frame name, cloud value and classification
 - If a conversation in local chat stalls for 5+ minutes while the other
   person is still nearby, the BOT gently offers one topic from that
   person's language pool (`topic.topics`), without quoting the
