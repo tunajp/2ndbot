@@ -1,5 +1,6 @@
 using LibreMetaverse;
 using SecondBot.Client;
+using System.Text.Json;
 
 internal static class LongTimeNoSeeTests {
     public static void Run() {
@@ -8,6 +9,7 @@ internal static class LongTimeNoSeeTests {
         TestHasNoHistory();
         TestInstruction();
         TestFriendNoHistoryInstruction();
+        TestGreetingEligibilityAndSource();
         TestContainsGreeting();
         TestPendingCarry();
     }
@@ -115,6 +117,47 @@ internal static class LongTimeNoSeeTests {
         }
     }
 
+    static void TestGreetingEligibilityAndSource() {
+        // SLフレンドだけでも挨拶対象になるが、由来は分けて記録する。
+        // isClose 自体を広げる判定ではないことを、組み合わせで固定する。
+        if (LongTimeNoSee.EligibleForFriendNoHistory(false, false))
+            throw new Exception("neither list should not be eligible");
+        if (!LongTimeNoSee.EligibleForFriendNoHistory(true, false)
+                || !LongTimeNoSee.EligibleForFriendNoHistory(false, true)
+                || !LongTimeNoSee.EligibleForFriendNoHistory(true, true)) {
+            throw new Exception("either list should be eligible for greeting only");
+        }
+        if (LongTimeNoSee.Source(false, false) != "none"
+                || LongTimeNoSee.Source(true, false) != "json"
+                || LongTimeNoSee.Source(false, true) != "sl"
+                || LongTimeNoSee.Source(true, true) != "both") {
+            throw new Exception("greeting source should distinguish json and sl");
+        }
+
+        var pending = LongTimeNoSee.NewPending("friend-no-history", "none",
+            new DateTime(2026, 12, 26, 17, 0, 0));
+        pending.Source = "sl";
+        string diagnostic = LongTimeNoSee.Diagnostic(
+            pending, type: 1, state: "pending", remaining: 3);
+        if (!diagnostic.Contains("source=sl")
+                || !diagnostic.Contains("channel=im")) {
+            throw new Exception("diagnostic should carry only the source category");
+        }
+        // 由来は都度照合する一時値で、記憶ファイルへ保存しない。
+        string json = JsonSerializer.Serialize(pending);
+        if (json.Contains("Source") || json.Contains("\"sl\""))
+            throw new Exception("greeting source should not be persisted");
+
+        // 長期不在の迎えでは、リスト由来を診断ログへ混ぜない。
+        pending = LongTimeNoSee.NewPending("absence", "year",
+            new DateTime(2026, 12, 26, 17, 0, 0));
+        pending.Source = "both";
+        diagnostic = LongTimeNoSee.Diagnostic(
+            pending, type: 0, state: "pending", remaining: 3);
+        if (!diagnostic.Contains("source=none"))
+            throw new Exception("absence diagnostic should not claim a list source");
+    }
+
     static void TestContainsGreeting() {
         foreach (string text in new[] {
                 "久しぶりだね、元気だった？答えはこれだよ。",
@@ -202,6 +245,20 @@ internal static class LongTimeNoSeeTests {
             claim = reopened.ClaimLongTimeNoSee(other, null, null, false, now.AddMinutes(2));
             if (claim.Pending != null || claim.Cancelled == null)
                 throw new Exception("friend greeting should cancel when no longer a friend");
+
+            // SLフレンドだけが由来でも eligible=true として同じ迎え待ちを
+            // 持ち越し、どちらのリストからも外れたら取り消す。
+            claim = reopened.ClaimLongTimeNoSee(other,
+                "friend-no-history", "none", true, now);
+            if (!claim.Claimed || claim.Pending!.Kind != "friend-no-history")
+                throw new Exception("SL-friend-only greeting should create pending state");
+            state = reopened.ResolveLongTimeNoSee(other, claim.Pending,
+                greeted: false, now.AddMinutes(1), out remaining);
+            if (state != "carry" || remaining != 2)
+                throw new Exception("SL-friend-only greeting should carry");
+            claim = reopened.ClaimLongTimeNoSee(other, null, null, false, now.AddMinutes(2));
+            if (claim.Pending != null || claim.Cancelled == null)
+                throw new Exception("greeting should cancel when eligible becomes false");
 
             // 最大3回の送信済み返答で打ち切る。
             claim = reopened.ClaimLongTimeNoSee(other, "absence", "month", false, now);

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 
 namespace SecondBot.Client {
 
@@ -10,11 +11,14 @@ namespace SecondBot.Client {
     // - 正確な日付・時刻・日数はシステム指示にもログにも出さず、
     //   空きの長さの区分だけを使う。数年空いていても最上位区分で
     //   迎え、期間そのものは言わせない。
-    // - 仲いい人リスト (friends.json) にいるのに会話記憶が無い相手は、
-    //   運用者が知っている相手として「懐かしい感じ」で迎える。
+    // - 仲いい人リスト (friends.json) かSLフレンドリストにいるのに
+    //   会話記憶が無い相手は、「懐かしい感じ」で迎える。
     //   ただし実際に以前会ったことや覚えていることは主張しない。
-    //   リスト外で記憶が無い相手は、セットアップ直後などデータが
-    //   無いだけの可能性があるため通常通り迎える。
+    //   どちらにもいなくて記憶が無い相手は、セットアップ直後など
+    //   データが無いだけの可能性があるため通常通り迎える。
+    //   SLフレンドはこの挨拶判定だけに読み取り専用で使い、
+    //   仲いい人判定 (呼び捨て・共有メモ・セキュリティ区分等) は
+    //   広げない。由来は永続保存せず、判定の都度リストと照合する。
     // - 相手本人の会話記憶だけを使い、本人への返答にだけ使う。
     //   ボイスは話者を分けられないため呼び出し側で対象外にする。
     // - 公開チャットでは、周りの人に不在期間や関係を推測させない
@@ -42,6 +46,10 @@ namespace SecondBot.Client {
         public string DetectedAt { get; set; } = "";
         // 残りの返答機会。送信済み返答で迎えが出なかったときだけ減る。
         public int AttemptsLeft { get; set; } = 0;
+        // 診断ログ用の由来 (json / sl / both / none)。判定の都度
+        // 最新のリストから決める一時値で、記憶ファイルには保存しない。
+        [JsonIgnore]
+        public string Source { get; set; } = "none";
 
         public LongTimeNoSeePending Clone() {
             return new LongTimeNoSeePending {
@@ -49,6 +57,7 @@ namespace SecondBot.Client {
                 Bucket = this.Bucket,
                 DetectedAt = this.DetectedAt,
                 AttemptsLeft = this.AttemptsLeft,
+                Source = this.Source,
             };
         }
     }
@@ -101,6 +110,37 @@ namespace SecondBot.Client {
         // 説明書案内済みなどのメタ情報だけでは会話履歴とはみなさない。
         public static bool HasNoHistory(int turnCount, string? summary) {
             return turnCount == 0 && string.IsNullOrWhiteSpace(summary);
+        }
+
+        // 履歴なし迎えの対象か。SLフレンドは挨拶だけに使い、
+        // 仲いい人判定そのものは広げないため、ここで分けて受ける。
+        public static bool EligibleForFriendNoHistory(bool isClose, bool isSlFriend) {
+            return isClose || isSlFriend;
+        }
+
+        // 診断ログ用の由来区分。名前・IDは含めない。
+        public static string Source(bool isClose, bool isSlFriend) {
+            if (isClose && isSlFriend) return "both";
+            if (isClose) return "json";
+            if (isSlFriend) return "sl";
+            return "none";
+        }
+
+        // 診断ログ1行。相手を特定する情報や正確な不在期間は含めない。
+        public static string Diagnostic(LongTimeNoSeePending pending, int type,
+                string state, int remaining, string? reason = null) {
+            string source = pending.Kind == "friend-no-history"
+                ? pending.Source : "none";
+            if (source != "json" && source != "sl" && source != "both") {
+                source = "none";
+            }
+            return "long time no see: kind=" + pending.Kind
+                + " bucket=" + pending.Bucket
+                + " source=" + source
+                + " channel=" + (type == 0 ? "public" : "im")
+                + " state=" + state
+                + (reason != null ? " reason=" + reason : "")
+                + " remaining=" + remaining;
         }
 
         public static LongTimeNoSeePending NewPending(string kind, string bucket, DateTime now) {
@@ -211,8 +251,8 @@ namespace SecondBot.Client {
                 + Guardrails();
         }
 
-        // 仲いい人リストにいるが会話記憶が無い相手への固定指示。
-        // 運用者が知っている相手でも、BOT自身が以前会ったことや
+        // 仲いい人リスト／SLフレンドリストにいるが会話記憶が無い
+        // 相手への固定指示。どちらの由来でも、BOT自身が以前会ったことや
         // 覚えていることは主張せず、感じとしてだけ伝える。
         // リストに登録されていることも明かさない。
         public static string FriendNoHistoryInstruction(bool isIm) {

@@ -145,12 +145,15 @@ namespace SecondBot.Client {
         // 久しぶりの迎え待ちを確保する (issue #159)。
         // 既存の持ち越しがあればそれを使い、無ければ今回の検知
         // (detectedKind/detectedBucket) から作る。期限切れ・壊れた
-        // 状態は消してから判定し直す。履歴なしの仲いい人への迎えは、
-        // 今も仲いい人リストにいる場合だけ続ける。
+        // 状態は消してから判定し直す。履歴なし迎えは、今も挨拶対象
+        // (仲いい人リストかSLフレンドリスト) にいる場合だけ続ける。
+        // eligible は挨拶専用で、仲いい人判定や権限には使わない。
+        // SLフレンドリスト未準備で対象か確定できない間も true を
+        // 渡し、既存の迎え待ちを誤って取り消さない。
         // 確保できた返答だけが迎え指示を受け取り、並行返答では
         // Claimed=false で指示を渡さない。
         public LongTimeNoSeeClaim ClaimLongTimeNoSee(UUID uuid,
-                string? detectedKind, string? detectedBucket, bool isClose, DateTime now) {
+                string? detectedKind, string? detectedBucket, bool eligible, DateTime now) {
             lock (this.lockObject) {
                 var result = new LongTimeNoSeeClaim();
                 var data = this.LoadLocked(uuid);
@@ -162,14 +165,14 @@ namespace SecondBot.Client {
                     existing = null;
                     dirty = true;
                 } else if (existing != null
-                        && existing.Kind == "friend-no-history" && !isClose) {
+                        && existing.Kind == "friend-no-history" && !eligible) {
                     result.Cancelled = existing.Clone();
                     data.PendingLongTimeNoSee = null;
                     existing = null;
                     dirty = true;
                 }
                 if (existing == null && detectedKind != null && detectedBucket != null
-                        && (detectedKind != "friend-no-history" || isClose)) {
+                        && (detectedKind != "friend-no-history" || eligible)) {
                     existing = LongTimeNoSee.NewPending(detectedKind, detectedBucket, now);
                     data.PendingLongTimeNoSee = existing;
                     dirty = true;

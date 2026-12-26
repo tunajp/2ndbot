@@ -53,6 +53,10 @@ namespace SecondBot.Client {
         // MyApplication が保持し、ここへ渡す。
         private readonly SkyRemarkGate skyRemarkGate = new SkyRemarkGate();
         public Func<SkyRemark.SkySnapshot?>? SkySnapshotProvider;
+        // SLフレンドリストの準備完了状態 (MyApplicationが設定)。
+        // 未設定なら準備済みとして扱う。未準備の間は新規検知を
+        // 安全側に倒し、既存の迎え待ちも取り消さない。
+        public Func<bool>? FriendsListReadyProvider;
         public DateTime LastChatAt = DateTime.Now;
         public DateTime LastIncomingAt = DateTime.MinValue;
         public List<string> RecentChatLines = new List<string>();
@@ -1147,15 +1151,11 @@ namespace SecondBot.Client {
         }
 
         // 久しぶりの迎え待ちの診断ログ。相手を特定する情報や
-        // 正確な不在期間は出さず、種別・区分・結果だけを残す。
+        // 正確な不在期間は出さず、種別・区分・由来・結果だけを残す。
         private static void LogLongTimeNoSee(LongTimeNoSeePending pending, int type,
                 string state, int remaining, string? reason = null) {
-            Console.WriteLine("long time no see: kind=" + pending.Kind
-                + " bucket=" + pending.Bucket
-                + " channel=" + (type == 0 ? "public" : "im")
-                + " state=" + state
-                + (reason != null ? " reason=" + reason : "")
-                + " remaining=" + remaining);
+            Console.WriteLine(LongTimeNoSee.Diagnostic(
+                pending, type, state, remaining, reason));
         }
 
         // 送信済み返答に迎えが出ていたかで迎え待ちを進める。
@@ -1202,17 +1202,26 @@ namespace SecondBot.Client {
             }
             // 久しぶりの相手には迎えの一言を添える (issue #159)。
             // 前回会話時刻は相手本人の会話記憶だけから読み、区分だけを
-            // 使う。仲いい人リストにいるのに会話記憶が無い相手は、
-            // 「懐かしい感じ」で迎える。リスト外で記憶が無い相手は、
-            // セットアップ直後などデータが無いだけの可能性があるため
-            // 通常通り。ボイスは話者を分けられないので対象外。
+            // 使う。仲いい人リストかSLフレンドリストにいるのに会話
+            // 記憶が無い相手は、「懐かしい感じ」で迎える。どちらにも
+            // いなくて記憶が無い相手は、セットアップ直後などデータが
+            // 無いだけの可能性があるため通常通り。SLフレンドは挨拶
+            // 判定だけに使い、isClose (呼び捨て・共有メモ・権限等) は
+            // 広げない。ボイスは話者を分けられないので対象外。
             // 迎えが出なかった返答の後も機会を失わないよう、迎え待ち
             // 状態を持ち越す。確保は指示組み立ての最後に行う。
             // Gemini・ChatGPT共通のこの指示に足すので両方に効く。
             string? longTimeBucket = isVoice || pastTurns.Count == 0
                 ? null
                 : LongTimeNoSee.Bucket(pastTurns[pastTurns.Count - 1].Time, DateTime.Now);
-            bool friendNoHistory = !isVoice && longTimeBucket == null && isClose
+            bool isSlFriend = !isVoice
+                && this.mclient.Friends.FriendList.ContainsKey(fromUUID);
+            bool friendsListReady = this.FriendsListReadyProvider?.Invoke() ?? true;
+            bool greetingEligible = LongTimeNoSee.EligibleForFriendNoHistory(
+                isClose, isSlFriend);
+            string greetingSource = LongTimeNoSee.Source(isClose, isSlFriend);
+            bool friendNoHistory = !isVoice && longTimeBucket == null
+                && greetingEligible
                 && LongTimeNoSee.HasNoHistory(pastTurns.Count,
                     this.memory.GetSummary(fromUUID));
             string? detectedKind = longTimeBucket != null ? "absence"
@@ -1283,13 +1292,22 @@ namespace SecondBot.Client {
             // 並行返答が先に確保していたら、この返答には指示を渡さない。
             string longTimeInstruction = "";
             if (!isVoice) {
+                // リスト未準備では「SLフレンドでない」と確定できないので、
+                // 既存の迎え待ちを取り消さない。新規検知は上の
+                // greetingEligible (実際にリストにいる場合だけ) で行う。
                 var claim = this.memory.ClaimLongTimeNoSee(fromUUID,
-                    detectedKind, detectedBucket, isClose, DateTime.Now);
+                    detectedKind, detectedBucket,
+                    greetingEligible || !friendsListReady, DateTime.Now);
                 if (claim.Expired != null) {
+                    claim.Expired.Source = greetingSource;
                     LogLongTimeNoSee(claim.Expired, type, "expired", 0);
                 }
                 if (claim.Cancelled != null) {
+                    claim.Cancelled.Source = greetingSource;
                     LogLongTimeNoSee(claim.Cancelled, type, "cancelled", 0, "not-friend");
+                }
+                if (claim.Pending != null) {
+                    claim.Pending.Source = greetingSource;
                 }
                 if (claim.Pending != null && claim.Claimed) {
                     longTimePending = claim.Pending;
