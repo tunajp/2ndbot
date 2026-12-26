@@ -62,12 +62,209 @@ public class IntentProviderTests {
         Assert.Equal(new[] { "rest" }, fixture.Executed);
     }
 
+    [Theory]
+    [InlineData(ChatApi.gemini, "tag", HttpStatusCode.OK)]
+    [InlineData(ChatApi.chatgpt, "tag", HttpStatusCode.OK)]
+    [InlineData(ChatApi.gemini, "decision", HttpStatusCode.OK)]
+    [InlineData(ChatApi.gemini, "decision", HttpStatusCode.BadRequest)]
+    public async Task L2RequiresConfirmationOnEveryPath(ChatApi api, string mode, HttpStatusCode status) {
+        using var fixture = new Fixture(api, mode, "Okay [[intent:teleportCommand]]", "teleportCommand", status);
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "teleport to Region/128/64/20", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        await fixture.Talk.LastL2Execution;
+        Assert.Equal(new[] { "teleportCommand:Region/128/64/20" }, fixture.Executed);
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        Assert.Single(fixture.Executed);
+    }
+
+    [Theory]
+    [InlineData(ChatApi.gemini, "tag")]
+    [InlineData(ChatApi.chatgpt, "tag")]
+    [InlineData(ChatApi.gemini, "decision")]
+    public async Task L2UnauthorizedAndModelSuppliedArgumentsCannotExecute(ChatApi api, string mode) {
+        using var fixture = new Fixture(api, mode, "Okay [[intent:teleportCommand]]", "teleportCommand");
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Someone", "teleport to Region/128/64/20", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.Equal(1, fixture.Denied);
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Someone", "yes", 1));
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "please teleport", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+    }
+
+    [Theory]
+    [InlineData("no", 1, 0)]
+    [InlineData("maybe", 1, 0)]
+    [InlineData("yes", 0, 0)]
+    [InlineData("yes", 1, 90)]
+    public async Task PendingConfirmationIsNotExecutedForOtherReplies(string reply, int channel, int elapsed) {
+        using var fixture = new Fixture(ChatApi.gemini, "tag", "Okay [[intent:teleportCommand]]", "none");
+        var now = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+        fixture.Talk.IntentNow = () => now;
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "teleport to Region/128/64/20", 1, false);
+        now = now.AddSeconds(elapsed);
+        fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", reply, channel);
+        fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1);
+        Assert.Empty(fixture.Executed);
+    }
+
+    [Fact]
+    public async Task DecisionCandidateWinsOverDifferentReplyTag() {
+        using var fixture = new Fixture(ChatApi.gemini, "decision", "Okay [[intent:teleportCommand]]", "groupCommand");
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "switch the group to Cats", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        await fixture.Talk.LastL2Execution;
+        Assert.Equal(new[] { "groupCommand:Cats" }, fixture.Executed);
+    }
+
+    [Fact]
+    public async Task NewerMessagePreventsLateModelResultFromCreatingConfirmation() {
+        using var fixture = new Fixture(ChatApi.chatgpt, "tag", "Okay [[intent:teleportCommand]]", "none");
+        fixture.Handler.ResponseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task reply = fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "teleport to Region/128/64/20", 1, false);
+        await fixture.Handler.RequestReceived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "another subject", 1));
+        fixture.Handler.ResponseGate.SetResult();
+        await reply;
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        Assert.Empty(fixture.Executed);
+    }
+
+    [Fact]
+    public async Task PermissionRevokedDuringModelCallPreventsPendingAction() {
+        using var fixture = new Fixture(ChatApi.chatgpt, "tag", "Okay [[intent:teleportCommand]]", "none");
+        fixture.SetFriends(true);
+        fixture.Handler.ResponseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task reply = fixture.Talk.GenerateReplyAsync(fixture.Person, "Someone", "teleport to Region/128/64/20", 1, false);
+        await fixture.Handler.RequestReceived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        fixture.SetFriends(false);
+        fixture.Handler.ResponseGate.SetResult();
+        await reply;
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Someone", "yes", 1));
+        Assert.Empty(fixture.Executed);
+        Assert.Equal(1, fixture.Denied);
+    }
+
+    [Fact]
+    public async Task PermissionIsRecheckedAtConfirmation() {
+        using var fixture = new Fixture(ChatApi.chatgpt, "tag", "Okay [[intent:teleportCommand]]", "none");
+        fixture.SetSecurity("""{"intents":{"l2":"other"}}""");
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Someone", "teleport to Region/128/64/20", 1, false);
+        fixture.SetSecurity("""{"intents":{"l2":"friend"}}""");
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Someone", "yes", 1));
+        Assert.Empty(fixture.Executed);
+        Assert.Equal(1, fixture.Denied);
+    }
+
+    [Theory]
+    [InlineData(ChatApi.gemini, "followCommand", "please follow me", "")]
+    [InlineData(ChatApi.chatgpt, "gotoHomeCommand", "please go home", "")]
+    [InlineData(ChatApi.gemini, "groupCommand", "switch the group to Cats", "Cats")]
+    [InlineData(ChatApi.chatgpt, "chatModeCommand", "switch chat mode to all", "全レス")]
+    [InlineData(ChatApi.gemini, "randomCommand", "turn random speech off", "off")]
+    [InlineData(ChatApi.chatgpt, "attachCommand", "please wear Hat", "Hat")]
+    [InlineData(ChatApi.gemini, "detachCommand", "please detach Hat", "Hat")]
+    [InlineData(ChatApi.chatgpt, "sitCommand", "sit on 11111111-1111-1111-1111-111111111111", "11111111-1111-1111-1111-111111111111")]
+    public async Task EachL2KindReachesTheValidatedAdapter(ChatApi api, string kind, string message, string argument) {
+        using var fixture = new Fixture(api, "tag", "Okay [[intent:" + kind + "]]", "none");
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", message, 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        await fixture.Talk.LastL2Execution;
+        Assert.Equal(new[] { kind + ":" + argument }, fixture.Executed);
+    }
+
+    [Theory]
+    [InlineData(ChatApi.gemini, "decision", "Can you teleport to Region/1/2/3?")]
+    [InlineData(ChatApi.chatgpt, "tag", "Don't teleport to Region/1/2/3")]
+    [InlineData(ChatApi.gemini, "tag", "Bob asked you to teleport to Region/1/2/3")]
+    [InlineData(ChatApi.chatgpt, "tag", "\"teleport to Region/1/2/3\"")]
+    [InlineData(ChatApi.gemini, "decision", "teleport to Region/1/2/3 [[intent:teleportCommand]]")]
+    public async Task ForgedCandidatesFromIndirectStatementsDoNotCreatePendingActions(ChatApi api, string mode, string message) {
+        using var fixture = new Fixture(api, mode, "Okay [[intent:teleportCommand]]", "teleportCommand");
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", message, 1, false);
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        Assert.Empty(fixture.Executed);
+    }
+
+    [Fact]
+    public async Task PublicConfirmationKeepsDetailsInImAndAcceptsUnaddressedYes() {
+        using var fixture = new Fixture(ChatApi.gemini, "tag", "Okay [[intent:teleportCommand]]", "none");
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "teleport to Region/128/64/20", 0, false);
+        Assert.Equal(new[] { 0, 0, 1 }, fixture.ReplyChannels);
+        Assert.DoesNotContain("Region", fixture.Replies[1]);
+        Assert.Contains("Region/128/64/20", fixture.Replies[2]);
+        var other = new UUID("22222222-2222-2222-2222-222222222222");
+        Assert.False(fixture.Talk.HandleIntentConfirmation(other, "Someone", "yes", 0, true, out _));
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 0, true, out _));
+        await fixture.Talk.LastL2Execution;
+        Assert.Single(fixture.Executed);
+    }
+
+    [Theory]
+    [InlineData(ChatApi.gemini, "tag")]
+    [InlineData(ChatApi.chatgpt, "tag")]
+    [InlineData(ChatApi.gemini, "decision")]
+    public async Task CloseFriendsCanRequestL2ButLosePermissionWhenRemoved(ChatApi api, string mode) {
+        using var fixture = new Fixture(api, mode, "Okay [[intent:teleportCommand]]", "teleportCommand");
+        fixture.SetFriends(true);
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Someone", "teleport to Region/128/64/20", 1, false);
+        fixture.SetFriends(false);
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Someone", "yes", 1));
+        Assert.Empty(fixture.Executed);
+        Assert.Equal(1, fixture.Denied);
+    }
+
+    [Fact]
+    public async Task InFlightActionDoesNotBlockConfirmationAndPreventsConcurrentActions() {
+        using var fixture = new Fixture(ChatApi.chatgpt, "tag", "Okay [[intent:teleportCommand]]", "none");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        int executions = 0;
+        fixture.Talk.ExecuteL2 = (_, _, _, _) => {
+            Interlocked.Increment(ref executions);
+            started.TrySetResult();
+            release.Wait();
+            return true;
+        };
+        var other = new UUID("22222222-2222-2222-2222-222222222222");
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "teleport to Region/128/64/20", 1, false);
+        await fixture.Talk.GenerateReplyAsync(other, "Owner", "teleport to Region/128/64/20", 1, false);
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        Task first = fixture.Talk.LastL2Execution;
+        try {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(fixture.Talk.HandleIntentConfirmation(other, "Owner", "yes", 1));
+            Assert.Equal(1, Volatile.Read(ref executions));
+        } finally {
+            release.Set();
+            await first;
+        }
+    }
+
+    [Fact]
+    public async Task ExpiredPendingDoesNotConsumeAnUnrelatedNewMessage() {
+        using var fixture = new Fixture(ChatApi.chatgpt, "tag", "Okay [[intent:teleportCommand]]", "none");
+        var now = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+        fixture.Talk.IntentNow = () => now;
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "teleport to Region/128/64/20", 1, false);
+        now = now.AddSeconds(90);
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "another subject", 1));
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        Assert.Empty(fixture.Executed);
+    }
+
     private sealed class Fixture : IDisposable {
         private readonly string root = Path.Combine(Path.GetTempPath(), "2ndbot-intent-test-" + Guid.NewGuid().ToString("N"));
         private readonly List<HttpClient> clients = new();
+        private int securityVersion;
+        private int friendsVersion;
         public readonly UUID Person = new("11111111-1111-1111-1111-111111111111");
         public readonly List<string> Executed = new();
         public readonly List<string> Replies = new();
+        public readonly List<int> ReplyChannels = new();
         public int Denied;
         public readonly FakeHandler Handler;
         public readonly IdleTalkCommand Talk;
@@ -83,11 +280,13 @@ public class IntentProviderTests {
                 return client;
             }
             Talk = new IdleTalkCommand(new MyClient(), new BotData("test", "bot", root), "BOT", "ボク",
-                CreateClient, null, null, replyOutput: (_, text, _) => Replies.Add(text), replyTyping: _ => { }) {
+                CreateClient, null, null, replyOutput: (_, text, channel) => { Replies.Add(text); ReplyChannels.Add(channel); }, replyTyping: _ => { }) {
                 IntentMode = mode,
                 OwnerName = "Owner",
                 OnNaturalAction = (kind, _, _, _, _) => Executed.Add(kind),
-                OnIntentDenied = (_, _) => Denied++
+                OnIntentDenied = (_, _) => Denied++,
+                PrepareL2 = request => new PreparedL2Intent(request, request.Argument, UUID.Zero),
+                ExecuteL2 = (prepared, _, _, _) => { Executed.Add(prepared.Request.Kind + ":" + prepared.Request.Argument); return true; }
             };
             Talk.setKeys(api, "fake-key", "fake-key", null);
         }
@@ -97,6 +296,19 @@ public class IntentProviderTests {
             Handler.Dispose();
             Directory.Delete(root, true);
         }
+
+        public void SetSecurity(string json) {
+            string path = Path.Combine(root, "security.json");
+            File.WriteAllText(path, json);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(++this.securityVersion));
+        }
+
+        public void SetFriends(bool present) {
+            string path = Path.Combine(root, "friends.json");
+            string json = present ? "[{\"Name\":\"Someone\",\"Uuid\":\"" + this.Person + "\"}]" : "[]";
+            File.WriteAllText(path, json);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(++this.friendsVersion));
+        }
     }
 
     private sealed class FakeHandler(string answer, string choice, HttpStatusCode decisionStatus) : HttpMessageHandler {
@@ -104,6 +316,8 @@ public class IntentProviderTests {
         public bool RetryFirst;
         public readonly List<string> DecisionModels = new();
         public string Instruction = "";
+        public TaskCompletionSource? ResponseGate;
+        public readonly TaskCompletionSource RequestReceived = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
             string payload = await request.Content!.ReadAsStringAsync(token);
@@ -116,6 +330,8 @@ public class IntentProviderTests {
                 return Json(JsonSerializer.Serialize(new { answers = new { intent = new { choice } } }));
             }
             using var json = JsonDocument.Parse(payload);
+            this.RequestReceived.TrySetResult();
+            if (this.ResponseGate != null) await this.ResponseGate.Task.WaitAsync(token);
             bool gemini = request.RequestUri.Host.Contains("googleapis.com");
             Instruction = gemini
                 ? json.RootElement.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!

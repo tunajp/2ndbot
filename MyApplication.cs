@@ -373,8 +373,11 @@ namespace SecondBot.Client {
             this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson, this.lang);
             this.idletalkcommand.OwnerName = this.owner;
             this.idletalkcommand.OwnerUuid = this.ownerUuid;
+            this.idletalkcommand.IntentBotNames = this.nicknames;
             this.idletalkcommand.IntentMode = intentMode;
             this.idletalkcommand.OnIntentDenied = this.ReplyCommandDenied;
+            this.idletalkcommand.PrepareL2 = this.PrepareConversationalL2;
+            this.idletalkcommand.ExecuteL2 = this.ExecuteConversationalL2;
             this.idletalkcommand.SkySnapshotProvider = () => this.skySnapshot;
             this.idletalkcommand.FriendsListReadyProvider = () => this.friendsListReady;
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, message, type) => {
@@ -644,6 +647,8 @@ namespace SecondBot.Client {
                     message = message.Replace("　", " ");
                     this.command(e.SourceID, e.FromName, message, 0);
                 } else {
+                    if (this.idletalkcommand.HandleIntentConfirmation(e.SourceID, e.FromName, message, 0,
+                            onlyIfPending: true, out _)) return;
                     if (this.chatMode == ChatMode.All) {
                         Console.WriteLine(this.mclient.Self.AgentID + " " + e.SourceID);
                         try {
@@ -788,6 +793,8 @@ namespace SecondBot.Client {
         }
 
         void command(UUID fromUUID, string fromName, string message ,int type) {
+            if (this.idletalkcommand.HandleIntentConfirmation(fromUUID, fromName, message, type,
+                    onlyIfPending: false, out long revision)) return;
             bool idleTalkExecute = false;
             bool commandFound = false;
 
@@ -799,7 +806,7 @@ namespace SecondBot.Client {
             if(idleTalkExecute) {
                 try {
                     idletalkcommand.setKeys(this.chatApi, this.openai_apikey, this.gemini_apikey, this.gemini_model, this.openai_model);
-                    idletalkcommand.Execute(fromUUID, fromName, message, type);
+                    idletalkcommand.ExecuteIncoming(fromUUID, fromName, message, type, revision);
                 } catch(Exception e) {
                     Console.WriteLine(e.Message);
                 }
@@ -849,6 +856,134 @@ namespace SecondBot.Client {
         }
 
 #region commands
+        private PreparedL2Intent? PrepareConversationalL2(IntentL2Request request) {
+            UUID target = UUID.Zero;
+            var (summary, english) = request.Kind switch {
+                "followCommand" => ("あなたの後を追いかける", "following you"),
+                "gotoHomeCommand" => ("家に帰る", "going home"),
+                "teleportCommand" => ("テレポート先: " + request.Argument, "teleporting to " + request.Argument),
+                "groupCommand" => ("グループ変更先: " + request.Argument, "switching the group to " + request.Argument),
+                "chatModeCommand" => ("チャットモード変更: " + request.Argument, "changing the chat mode to " + request.Argument),
+                "randomCommand" => ("ランダム発言の変更: " + request.Argument, "turning random speech " + request.Argument),
+                "attachCommand" => ("装着: " + request.Argument, "attaching " + request.Argument),
+                "detachCommand" => ("解除: " + request.Argument, "detaching " + request.Argument),
+                "sitCommand" => ("座るオブジェクト: " + request.Argument, "sitting on object " + request.Argument),
+                _ => ("", "")
+            };
+            if (summary.Length == 0) return null;
+            if (request.Kind == "gotoHomeCommand") {
+                if (string.IsNullOrWhiteSpace(this.home) || !IntentL2Arguments.ValidLocation(this.home)) return null;
+                request = request with { Argument = this.home };
+            } else if (request.Kind == "groupCommand") {
+                target = this.ResolveConversationalGroup(request.Argument);
+                if (target == UUID.Zero) return null;
+            } else if (request.Kind is "attachCommand" or "detachCommand") {
+                var item = this.ResolveConversationalItem(request.Argument);
+                if (item == null) return null;
+                target = item.UUID;
+            } else if (request.Kind == "sitCommand") {
+                if (!UUID.TryParse(request.Argument, out target) || target == UUID.Zero
+                        || this.mclient.Network.CurrentSim == null
+                        || !this.mclient.Network.CurrentSim.ObjectsPrimitives.Values.Any(p => p.ID == target)) return null;
+            }
+            return new PreparedL2Intent(request, summary, target, english);
+        }
+
+        private UUID ResolveConversationalGroup(string name) {
+            if (this.mclient.GroupsCache == null || this.mclient.GroupsCache.Count == 0)
+                this.mclient.ReloadGroupsCache();
+            var cache = this.mclient.GroupsCache;
+            if (cache == null) return UUID.Zero;
+            lock (cache) {
+                return IntentL2Arguments.ResolveUnique(name,
+                    cache.Values.Select(g => (g.Name, g.ID)));
+            }
+        }
+
+        private InventoryItem? ResolveConversationalItem(string name) {
+            var store = this.mclient.Inventory.Store;
+            var root = store?.RootFolder;
+            if (store == null || root == null) return null;
+            var contents = store.GetContents(root.UUID);
+            if (contents == null) return null;
+            var folders = contents.OfType<InventoryFolder>().Where(f => f.Name == "Objects").ToArray();
+            if (folders.Length != 1) return null;
+            var items = this.FolderContentsSync(folders[0].UUID);
+            if (items == null) return null;
+            var inventory = items.OfType<InventoryItem>().ToArray();
+            UUID target = IntentL2Arguments.ResolveUnique(name, inventory.Select(i => (i.Name, i.UUID)));
+            return target == UUID.Zero ? null : inventory.First(i => i.UUID == target
+                && string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private bool ExecuteConversationalL2(PreparedL2Intent prepared, UUID fromUUID, string fromName, int type) {
+            var request = prepared.Request;
+            switch (request.Kind) {
+                case "followCommand":
+                    this.followCommand(fromUUID, fromName, "", type);
+                    return true;
+                case "gotoHomeCommand":
+                case "teleportCommand":
+                    if (!IntentL2Arguments.ValidLocation(request.Argument)) return false;
+                    if (request.Kind == "gotoHomeCommand" && this.home != request.Argument) return false;
+                    this.patrol.SuspendForManualMove();
+                    this.loiter = false;
+                    this.stopDance();
+                    this.dancing = false;
+                    this.standupcommand.setCurrentAnims(this.currentAnims);
+                    this.standupcommand.Execute(fromUUID, fromName, "", type);
+                    return this.teleportcommand.TryTeleport(request.Argument, fromUUID, type);
+                case "groupCommand":
+                    if (this.ResolveConversationalGroup(request.Argument) != prepared.Target) return false;
+                    return this.ActivateConversationalGroup(prepared.Target);
+                case "chatModeCommand":
+                    this.chatModeCommand(fromUUID, fromName, request.Argument, type);
+                    return true;
+                case "randomCommand":
+                    this.randomCommand(fromUUID, fromName, request.Argument, type);
+                    return true;
+                case "attachCommand":
+                case "detachCommand": {
+                    var item = this.ResolveConversationalItem(request.Argument);
+                    if (item == null || item.UUID != prepared.Target) return false;
+                    if (request.Kind == "attachCommand") this.mclient.Appearance.Attach(item, AttachmentPoint.Default);
+                    else this.mclient.Appearance.Detach(item);
+                    return true;
+                }
+                case "sitCommand":
+                    if (this.mclient.Network.CurrentSim == null
+                            || !this.mclient.Network.CurrentSim.ObjectsPrimitives.Values.Any(p => p.ID == prepared.Target)) return false;
+                    this.standupcommand.setCurrentAnims(this.currentAnims);
+                    this.standupcommand.Execute(fromUUID, fromName, "", type);
+                    this.mclient.Self.RequestSit(prepared.Target, Vector3.Zero);
+                    this.mclient.Self.Sit();
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private readonly object conversationalGroupGate = new();
+        private bool ActivateConversationalGroup(UUID group) {
+            lock (this.conversationalGroupGate) {
+                var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                EventHandler<PacketReceivedEventArgs> callback = (_, e) => {
+                    var packet = (AgentDataUpdatePacket)e.Packet;
+                    if (packet.AgentData.AgentID == this.mclient.Self.AgentID
+                            && packet.AgentData.ActiveGroupID == group) {
+                        completed.TrySetResult();
+                    }
+                };
+                this.mclient.Network.RegisterCallback(PacketType.AgentDataUpdate, callback);
+                try {
+                    this.mclient.Groups.ActivateGroup(group);
+                    return completed.Task.Wait(TimeSpan.FromSeconds(30));
+                } finally {
+                    this.mclient.Network.UnregisterCallback(PacketType.AgentDataUpdate, callback);
+                }
+            }
+        }
+
         void helpCommand(UUID fromUUID, string fromName, string message ,int type) {
             string commandList = Constants.COMMANDS;
             this.mclient.Say(fromUUID, commandList, 0, type, false);
@@ -950,7 +1085,6 @@ namespace SecondBot.Client {
 
             //followTarget = e.SourceID;
             followTarget = fromName;
-            Console.WriteLine(followTarget.ToString());
         }
         void stopCommand(UUID fromUUID, string fromName, string message ,int type) {
             followTarget = null;

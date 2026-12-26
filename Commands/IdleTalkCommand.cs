@@ -27,6 +27,13 @@ namespace SecondBot.Client {
         // 自然な会話から拾った行動の実行先 (MyApplicationが設定する)
         public Action<string, UUID, string, string, int>? OnNaturalAction;
         public Action<UUID, string>? OnIntentDenied;
+        internal Func<IntentL2Request, PreparedL2Intent?>? PrepareL2;
+        internal Func<PreparedL2Intent, UUID, string, int, bool>? ExecuteL2;
+        internal IReadOnlyList<string> IntentBotNames = Array.Empty<string>();
+        internal Func<DateTimeOffset> IntentNow = () => DateTimeOffset.UtcNow;
+        private readonly IntentConfirmation intentConfirmations = new();
+        private int executingL2;
+        internal Task LastL2Execution { get; private set; } = Task.CompletedTask;
         private readonly IntentCooldown intentCooldown = new();
         public string IntentMode = "tag";
 
@@ -820,12 +827,103 @@ namespace SecondBot.Client {
         }
 
         public override void Execute(UUID fromUUID, string fromName, string message ,int type) =>
-            this.ExecuteCore(fromUUID, fromName, message, type, maySkip: false);
+            this.ExecuteCore(fromUUID, fromName, message, type, maySkip: false, this.intentConfirmations.Revision(fromUUID.ToString()));
+
+        internal void ExecuteIncoming(UUID fromUUID, string fromName, string message, int type, long revision) =>
+            this.ExecuteCore(fromUUID, fromName, message, type, maySkip: false, revision);
 
         internal void ExecuteUnaddressed(UUID fromUUID, string fromName, string message) =>
-            this.ExecuteCore(fromUUID, fromName, message, 0, maySkip: true);
+            this.ExecuteCore(fromUUID, fromName, message, 0, maySkip: true, this.intentConfirmations.Revision(fromUUID.ToString()));
 
-        private void ExecuteCore(UUID fromUUID, string fromName, string message, int type, bool maySkip) {
+        internal bool HandleIntentConfirmation(UUID fromUUID, string fromName, string message, int type) =>
+            this.HandleIntentConfirmation(fromUUID, fromName, message, type, false, out _);
+
+        internal bool HandleIntentConfirmation(UUID fromUUID, string fromName, string message, int type,
+                bool onlyIfPending, out long revision) {
+            string text = message.Trim();
+            foreach (string name in this.IntentBotNames.Where(n => !string.IsNullOrWhiteSpace(n)).OrderByDescending(n => n.Length)) {
+                if (!text.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (text.Length > name.Length && char.IsAsciiLetterOrDigit(name[^1])
+                        && char.IsAsciiLetterOrDigit(text[name.Length])) continue;
+                text = text.Substring(name.Length).TrimStart(' ', '　', ',', '、', ':', '：');
+                break;
+            }
+            var (result, pending) = this.intentConfirmations.Incoming(fromUUID.ToString(), text, type,
+                this.IntentNow(), onlyIfPending, out revision);
+            if (pending == null) return false;
+            var definition = IntentCatalog.Find(pending.Kind);
+            string diagnosticResult = result switch {
+                ConfirmationResult.Confirmed => "confirmed",
+                ConfirmationResult.Expired => "expired",
+                _ => "cancelled"
+            };
+            string reason = result == ConfirmationResult.Pending ? "new-message"
+                : pending.Channel != type ? "channel-changed" : "confirmation";
+            Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, pending.Channel, pending.Source, diagnosticResult, reason));
+            if (result == ConfirmationResult.Pending || pending.Channel != type) return false;
+            bool ja = this.ReplyLanguage(message) == "ja";
+            if (result == ConfirmationResult.Expired) {
+                this.SendReply(fromUUID, ja ? "確認の期限が過ぎたよ。もう一度頼んでね。" : "That confirmation expired; please ask again.", type, false);
+                return IntentConfirmation.IsResponse(text);
+            }
+            if (result == ConfirmationResult.Cancelled) {
+                this.SendReply(fromUUID, ja ? "うん、やめておくね。" : "Okay, I won't do it.", type, false);
+                return true;
+            }
+            SecurityTier speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
+                ? SecurityTier.Owner : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
+            if (definition == null || definition.Tier != IntentTier.L2 || pending.Prepared == null
+                    || !IntentCatalog.Allowed(definition, speaker, type, pending.Addressed, this.securitySettings.Current)
+                    || this.ExecuteL2 == null) {
+                Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source, "denied", "permission-or-handler"));
+                this.OnIntentDenied?.Invoke(fromUUID, message);
+                return true;
+            }
+            if (Interlocked.CompareExchange(ref this.executingL2, 1, 0) != 0) {
+                Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source, "denied", "busy"));
+                this.SendReply(fromUUID, ja ? "今の依頼が終わってから、もう一度頼んでね。" : "Please ask again when the current request finishes.", type, false);
+                return true;
+            }
+            if (!this.intentCooldown.TryAcquire(definition, fromUUID.ToString(), DateTime.UtcNow)) {
+                Interlocked.Exchange(ref this.executingL2, 0);
+                Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source, "denied", "cooldown"));
+                this.SendReply(fromUUID, ja ? "少し待ってからもう一度頼んでね。" : "Please wait a little before asking again.", type, false);
+                return true;
+            }
+            var execute = this.ExecuteL2;
+            this.LastL2Execution = Task.Run(() => {
+                try {
+                    SecurityTier currentSpeaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
+                        ? SecurityTier.Owner : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
+                    if (!IntentCatalog.Allowed(definition, currentSpeaker, type, pending.Addressed, this.securitySettings.Current)) {
+                        Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source, "denied", "permission"));
+                        this.OnIntentDenied?.Invoke(fromUUID, message);
+                        return;
+                    }
+                    bool executed;
+                    try {
+                        executed = execute(pending.Prepared, fromUUID, fromName, type);
+                    } catch (Exception ex) {
+                        Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source,
+                            "denied", "execution-error-" + ex.GetType().Name));
+                        this.SendReply(fromUUID, ja ? "ごめんね、実行できなかったよ。" : "Sorry, I couldn't carry out the request.", type, false);
+                        return;
+                    }
+                    Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source,
+                        executed ? "executed" : "denied", executed ? "ok" : "execution-failed"));
+                    this.SendReply(fromUUID, executed
+                        ? (ja ? "うん、依頼を受け付けたよ。" : "Okay, I've sent the request.")
+                        : (ja ? "ごめんね、実行できなかったよ。" : "Sorry, I couldn't carry out the request."), type, false);
+                } catch (Exception ex) {
+                    Console.WriteLine("intent-reply: failed reason=" + ex.GetType().Name);
+                } finally {
+                    Interlocked.Exchange(ref this.executingL2, 0);
+                }
+            });
+            return true;
+        }
+
+        private void ExecuteCore(UUID fromUUID, string fromName, string message, int type, bool maySkip, long revision) {
             this.LastIncomingAt = DateTime.Now;
             if (fromUUID != UUID.Zero && fromUUID != this.mclient.Self.AgentID)
                 this.RecordSocialActivity(() => this.socialTalkedWith.Add(fromUUID.ToString()));
@@ -866,14 +964,14 @@ namespace SecondBot.Client {
             this.DeliverPendingMessages(fromUUID, message);
             this.MaybeOfferManual(fromUUID);
 
-            this.DispatchReply(fromUUID, fromName, message, type, maySkip);
+            this.DispatchReply(fromUUID, fromName, message, type, maySkip, revision);
             this.LastChatAt = DateTime.Now;
         }
 
         // 返信間隔・日次上限の歯止めを通してからAPIへ回す (issue #138)。
         // 間隔内の連投は最後の1件だけに遅らせて返し、それ以外は捨てる。
         private void DispatchReply(UUID fromUUID, string fromName, string message,
-                int type, bool maySkip) {
+                int type, bool maySkip, long revision) {
             var settings = this.securitySettings.Current;
             int intervalSeconds = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
                 ? 0 : settings.ReplyIntervalSecondsValue;
@@ -902,7 +1000,7 @@ namespace SecondBot.Client {
             }
             if (pending == null) {
                 this.CommitAndReply(key, fromUUID, fromName, message, type,
-                    maySkip, incomingAt, intervalSeconds, dailyLimit);
+                    maySkip, incomingAt, intervalSeconds, dailyLimit, revision);
                 return;
             }
             Console.WriteLine("rate limit: delaying reply "
@@ -925,27 +1023,30 @@ namespace SecondBot.Client {
                     }
                 }
                 this.CommitAndReply(key, fromUUID, fromName, message, type,
-                    maySkip, incomingAt, intervalSeconds, dailyLimit);
+                    maySkip, incomingAt, intervalSeconds, dailyLimit, revision);
             });
         }
 
         private void CommitAndReply(string key, UUID fromUUID, string fromName,
                 string message, int type, bool maySkip, DateTime incomingAt,
-                int intervalSeconds, int dailyLimit) {
+                int intervalSeconds, int dailyLimit, long revision) {
             if (!this.replyRateLimiter.Commit(key, DateTime.UtcNow, incomingAt,
                     intervalSeconds, dailyLimit)) {
                 Console.WriteLine("rate limit: daily api limit reached ("
                     + dailyLimit + ") from=" + fromName);
                 return;
             }
-            _ = this.GenerateReplyAsync(fromUUID, fromName, message, type, maySkip);
+            _ = this.GenerateReplyAsync(fromUUID, fromName, message, type, maySkip, revision: revision);
         }
 
         internal Task GenerateReplyAsync(UUID fromUUID, string fromName, string message, int type,
-                bool maySkip, bool isVoice = false, CancellationToken cancellationToken = default) =>
-            this.chatApi == ChatApi.chatgpt
-                ? this.chatgpt(fromUUID, fromName, message, type, maySkip, isVoice, cancellationToken)
-                : this.gemini(fromUUID, fromName, message, type, maySkip, isVoice, cancellationToken);
+                bool maySkip, bool isVoice = false, CancellationToken cancellationToken = default,
+                long? revision = null) {
+            long turnRevision = revision ?? this.intentConfirmations.Revision(fromUUID.ToString());
+            return this.chatApi == ChatApi.chatgpt
+                ? this.chatgpt(fromUUID, fromName, message, type, maySkip, isVoice, turnRevision, cancellationToken)
+                : this.gemini(fromUUID, fromName, message, type, maySkip, isVoice, turnRevision, cancellationToken);
+        }
 
         internal Task ExecuteVoiceAsync(string message, bool maySkip, CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1014,7 +1115,7 @@ namespace SecondBot.Client {
         }
 
         async Task chatgpt(UUID fromUUID, string fromName, string message, int type, bool maySkip,
-            bool isVoice = false, CancellationToken cancellationToken = default) {
+            bool isVoice, long revision, CancellationToken cancellationToken) {
             var recentLines = isVoice ? new List<string>() : new List<string>(this.RecentChatLines);
             LongTimeNoSeePending? longTimePending = null;
 
@@ -1069,7 +1170,7 @@ namespace SecondBot.Client {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (answer.Length == 0) throw new Exception("ChatGPT returned empty answer");
                 await this.ProcessAnswerAsync(answer, fromUUID, fromName, message, type, maySkip, isVoice, false,
-                    longTimePending, () => longTimePending = null, cancellationToken);
+                    longTimePending, () => longTimePending = null, revision, cancellationToken);
 
             } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
                 if (isVoice) Console.WriteLine("voice: reply cancelled");
@@ -1088,7 +1189,7 @@ namespace SecondBot.Client {
 
         private async Task ProcessAnswerAsync(string answer, UUID fromUUID, string fromName, string message,
                 int type, bool maySkip, bool isVoice, bool isGemini, LongTimeNoSeePending? longTimePending,
-                Action clearLongTimePending, CancellationToken cancellationToken) {
+                Action clearLongTimePending, long revision, CancellationToken cancellationToken) {
             if (maySkip && answer.Contains("[[skip]]")) {
                 var skipped = IntentCatalog.Parse(answer, out _);
                 if (!isVoice && skipped != null) {
@@ -1141,16 +1242,72 @@ namespace SecondBot.Client {
                 throw;
             }
             if (selected.Candidate != null) {
+                speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
+                    ? SecurityTier.Owner : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
                 var definition = IntentCatalog.Find(selected.Candidate.Kind);
                 string? reason = definition == null ? "unknown"
                     : !IntentCatalog.Allowed(definition, speaker, type, !maySkip, this.securitySettings.Current) ? "permission"
                     : !definition.Conversational ? "not-enabled"
-                    : this.OnNaturalAction == null ? "no-handler"
+                    : definition.Tier == IntentTier.L2 && (this.PrepareL2 == null || this.ExecuteL2 == null) ? "no-handler"
+                    : definition.Tier < IntentTier.L2 && this.OnNaturalAction == null ? "no-handler"
                     : definition.Tier == IntentTier.L1 && !this.intentCooldown.TryAcquire(definition, fromUUID.ToString(), DateTime.UtcNow) ? "cooldown"
                     : null;
                 if (reason != null) {
                     Console.WriteLine(IntentCatalog.Diagnostic(selected.Candidate.Kind, definition, type, selected.Source, "denied", reason));
                     if (reason == "permission") this.OnIntentDenied?.Invoke(fromUUID, message);
+                    return;
+                }
+                if (definition!.Tier == IntentTier.L2) {
+                    var request = IntentL2Arguments.Parse(definition.Kind, message, this.IntentBotNames);
+                    if (request == null) {
+                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "arguments"));
+                        this.SendReply(fromUUID, this.ReplyLanguage(message) == "ja"
+                            ? "ごめんね、依頼の内容をもう少し具体的に教えてね。"
+                            : "Could you tell me the request more specifically?", type, false);
+                        return;
+                    }
+                    PreparedL2Intent? prepared;
+                    try {
+                        prepared = this.PrepareL2!(request);
+                    } catch {
+                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "prepare-error"));
+                        throw;
+                    }
+                    if (prepared == null) {
+                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "target-unavailable"));
+                        this.SendReply(fromUUID, this.ReplyLanguage(message) == "ja"
+                            ? "ごめんね、対象を確認できなかったよ。"
+                            : "Sorry, I couldn't identify the target.", type, false);
+                        return;
+                    }
+                    if (prepared.Request.Kind != request.Kind
+                            || (request.Kind != "gotoHomeCommand" && prepared.Request.Argument != request.Argument)) {
+                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "prepare-mismatch"));
+                        return;
+                    }
+                    if (!this.intentConfirmations.SetIfCurrent(fromUUID.ToString(), prepared, type, !maySkip,
+                            selected.Source, revision, this.IntentNow())) {
+                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "cancelled", "newer-message"));
+                        return;
+                    }
+                    bool ja = this.ReplyLanguage(message) == "ja";
+                    string details = ja ? "「" + prepared.Summary + "」を実行していい？ はい・いいえで教えてね。"
+                        : "May I proceed with " + (prepared.EnglishSummary ?? prepared.Summary) + "? Please reply yes or no.";
+                    try {
+                        if (type == 0) {
+                            this.SendReply(fromUUID, ja ? "確認をIMで送ったよ。ここで「はい」か「いいえ」で教えてね。"
+                                : "I sent the details by IM. Please reply yes or no here.", 0, false);
+                            this.SendReply(fromUUID, details, 1, false);
+                        } else this.SendReply(fromUUID, details, type, false);
+                    } catch {
+                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "confirmation-reply-error"));
+                        throw;
+                    }
+                    if (!this.intentConfirmations.ArmIfCurrent(fromUUID.ToString(), prepared, revision)) {
+                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "cancelled", "newer-message"));
+                        return;
+                    }
+                    Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "pending", "confirmation"));
                     return;
                 }
                 try {
@@ -1435,7 +1592,7 @@ namespace SecondBot.Client {
         }
 
         async Task gemini(UUID fromUUID, string fromName, string message, int type, bool maySkip,
-            bool isVoice = false, CancellationToken cancellationToken = default) {
+            bool isVoice, long revision, CancellationToken cancellationToken) {
             var recentLines = isVoice ? new List<string>() : new List<string>(this.RecentChatLines);
             LongTimeNoSeePending? longTimePending = null;
 
@@ -1518,7 +1675,7 @@ namespace SecondBot.Client {
                             throw new Exception(isVoice ? "Gemini API returned empty answer" : "Gemini API returned empty answer: " + responseText);
                         }
                         await this.ProcessAnswerAsync(answer, fromUUID, fromName, message, type, maySkip, isVoice, true,
-                            longTimePending, () => longTimePending = null, cancellationToken);
+                            longTimePending, () => longTimePending = null, revision, cancellationToken);
                     }
                 }
 

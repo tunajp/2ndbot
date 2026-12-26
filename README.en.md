@@ -203,13 +203,17 @@ Copy `samples/settings_sample.xml` and edit. Main fields:
 The conversation API is Gemini if a Gemini key is present, otherwise
 ChatGPT. The BOT replies in the language the other person is speaking.
 
-### Conversational requests (phase 1)
+### Conversational requests (phase 2)
 
-Ask for help, the manual, version, link or current location, or request dancing, sitting, standing, wandering, stopping, resting or gal-moji on/off. Information is delivered separately with a deterministic result. The BOT validates one trailing `[[intent:...]]` tag and also accepts the older `[[action:...]]` format. Voice is excluded; existing message-board and memory parsers remain in place.
+Ask for help, the manual, version, link or current location, or request dancing, sitting, standing, wandering, stopping, resting or gal-moji on/off. L2 requests also cover follow, home, teleport, group, chat mode, random speech, attach/detach and sitting on an object UUID. Information is delivered separately with a deterministic result. The BOT validates one trailing `[[intent:...]]` tag and also accepts the older `[[action:...]]` format. Voice is excluded; existing message-board and memory parsers remain in place.
+
+**Every conversational L2 request requires confirmation.** After reviewing the summary, the same person must reply with just “yes” or “no” in the same channel within 90 seconds. Ambiguous replies or another message discard the pending request. In public chat the details are sent by IM, and the confirmation is given in public chat. Permissions and targets are rechecked before execution. Explicit legacy commands remain compatible and execute directly without this confirmation.
+
+For example, say “please teleport to Region Name/128/64/20”, “switch the group to Cats”, or “turn random speech off”. Coordinates, names, UUIDs and modes are extracted strictly from the original message; missing or ambiguous values do not execute. Group and item names must have exactly one full match. Model-generated arguments are not used. L2+/L3 cannot be executed through conversation tags.
 
 Shared notes also accept “please remember for everyone: meeting tomorrow”, and the blacklist accepts “please add Alice to my blacklist”. Blacklist names must resolve uniquely in the close-friend list.
 
-Default permissions: L0/L1 (reads and reversible self-movement) are available to everyone; L2 (follow, home, teleport, group, chat mode, random speech, attach/detach) requires a close friend from `friends.json` or the owner; L2+ (channel chat, button click, appearance, shoot) requires the owner via IM; L3 (exit and patrol) requires the owner. The existing shared-note, blacklist and message-board features also require the owner to be in `friends.json`. People can delete their own conversation memory. Owners are matched by UUID when configured, otherwise by account name; close friends are matched by UUID. Unaddressed public messages cannot run L2 or above. Legacy commands use the same permissions and must start at the command position. Executing L2 or above through conversation tags is not yet implemented.
+Default permissions: L0/L1 (reads and reversible self-movement) are available to everyone; L2 (follow, home, teleport, group, chat mode, random speech, attach/detach) requires a close friend from `friends.json` or the owner; L2+ (channel chat, button click, appearance, shoot) requires the owner via IM; L3 (exit and patrol) requires the owner. The existing shared-note, blacklist and message-board features also require the owner to be in `friends.json`. People can delete their own conversation memory. Owners are matched by UUID when configured, otherwise by account name; close friends are matched by UUID. Unaddressed public messages cannot run L2 or above. Legacy commands use the same permissions and must start at the command position.
 
 The `intents` section of `security.json` overrides minimum permissions by tier or intent. Values are `other` (everyone), `friend` (close friends and owner), and `owner` (owner only). For example, the following allows everyone to use L2, except teleport which still requires a close friend. **This lets strangers execute the other L2 legacy commands.**
 
@@ -219,7 +223,7 @@ The `intents` section of `security.json` overrides minimum permissions by tier o
 
 Individual settings take precedence over tier settings. L2+/L3 cannot be relaxed; unknown names and invalid values are ignored in favor of safe defaults. Changes are reloaded without restarting, and malformed JSON retains the previous settings. Existing close-friend requirements for shared notes, messages and the blacklist are unchanged.
 
-On Gemini installations with access to the decision models, add `<intent_mode>auto</intent_mode>` or `<intent_mode>decision</intent_mode>` to the BOT configuration to prefer decision-based intent classification. It tries `gemini-decision-1`, with `gemini-decision-2` as the model fallback; failures and timeouts fall back to the reply tag, without double execution. The default `tag` makes no additional API calls. The optional modes incur separate API usage and cost, not counted by the conversation reply daily limit. ChatGPT uses only the common tag path regardless of this setting, with the same L0/L1 capabilities.
+On Gemini installations with access to the decision models, add `<intent_mode>auto</intent_mode>` or `<intent_mode>decision</intent_mode>` to the BOT configuration to prefer decision-based intent classification. It tries `gemini-decision-1`, with `gemini-decision-2` as the model fallback; failures and timeouts fall back to the reply tag, without double execution. The default `tag` makes no additional API calls. The optional modes incur separate API usage and cost, not counted by the conversation reply daily limit. ChatGPT uses only the common tag path regardless of this setting, with the same L0–L2 capabilities.
 
 ### Language files (lang/*.json)
 
