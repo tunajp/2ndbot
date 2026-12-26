@@ -53,6 +53,10 @@ namespace SecondBot.Client {
         // MyApplication が保持し、ここへ渡す。
         private readonly SkyRemarkGate skyRemarkGate = new SkyRemarkGate();
         public Func<SkyRemark.SkySnapshot?>? SkySnapshotProvider;
+        // SLフレンドリストの準備完了状態 (MyApplicationが設定)。
+        // 未設定なら準備済みとして扱う。未準備の間は新規検知を
+        // 安全側に倒し、既存の迎え待ちも取り消さない。
+        public Func<bool>? FriendsListReadyProvider;
         public DateTime LastChatAt = DateTime.Now;
         public DateTime LastIncomingAt = DateTime.MinValue;
         public List<string> RecentChatLines = new List<string>();
@@ -987,6 +991,7 @@ namespace SecondBot.Client {
         async Task chatgpt(UUID fromUUID, string fromName, string message, int type, bool maySkip,
             bool isVoice = false, CancellationToken cancellationToken = default) {
             var recentLines = isVoice ? new List<string>() : new List<string>(this.RecentChatLines);
+            LongTimeNoSeePending? longTimePending = null;
 
             this.SetTyping(isVoice, true);
 
@@ -1015,7 +1020,7 @@ namespace SecondBot.Client {
                     }
                 }
 
-                string systemInstruction = this.ConversationInstruction(fromUUID, type, isClose, isVoice, maySkip, recentLines, message);
+                string systemInstruction = this.ConversationInstruction(fromUUID, type, isClose, isVoice, maySkip, recentLines, message, out longTimePending);
                 messages.Insert(0, Betalgo.Ranul.OpenAI.ObjectModels.RequestModels.ChatMessage.FromSystem(systemInstruction));
                 if (!isVoice) {
                     foreach (var item in this.memory.GetTurns(fromUUID)) {
@@ -1041,6 +1046,10 @@ namespace SecondBot.Client {
                 if (maySkip && answer.Contains("[[skip]]")) {
                     if (isVoice) Console.WriteLine("voice: reply skipped");
                     else Console.WriteLine("skip reply (not addressed to me): " + fromName + ": " + message);
+                    if (longTimePending != null) {
+                        this.ReleaseLongTimeNoSee(fromUUID, longTimePending, type, "skip");
+                        longTimePending = null;
+                    }
                     return;
                 }
                 if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
@@ -1050,6 +1059,10 @@ namespace SecondBot.Client {
                 this.SendReply(fromUUID, cleaned, type, isVoice);
                 if (isVoice) this.RecordVoiceTurn(message, cleaned);
                 else this.RecordTurn(fromUUID, fromName, message, cleaned, type);
+                if (longTimePending != null) {
+                    this.ResolveLongTimeNoSee(fromUUID, longTimePending, cleaned, type);
+                    longTimePending = null;
+                }
                 if (naturalAction != null) {
                     Console.WriteLine("natural action: " + naturalAction + " (invited by " + fromName + ")");
                     this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
@@ -1062,6 +1075,10 @@ namespace SecondBot.Client {
                 if (isVoice && cancellationToken.IsCancellationRequested) return;
                 this.SendReply(fromUUID, this.lang.GetFor(this.ReplyLanguage(message), "reply.apology"), type, isVoice);
             } finally {
+                if (longTimePending != null) {
+                    this.ReleaseLongTimeNoSee(fromUUID, longTimePending, type, "error");
+                    longTimePending = null;
+                }
                 this.SetTyping(isVoice, false);
             }
         }
@@ -1133,8 +1150,34 @@ namespace SecondBot.Client {
                 + "（参考: 日本時間は" + jst.ToString("M月d日 HH:mm") + "です）。";
         }
 
+        // 久しぶりの迎え待ちの診断ログ。相手を特定する情報や
+        // 正確な不在期間は出さず、種別・区分・由来・結果だけを残す。
+        private static void LogLongTimeNoSee(LongTimeNoSeePending pending, int type,
+                string state, int remaining, string? reason = null) {
+            Console.WriteLine(LongTimeNoSee.Diagnostic(
+                pending, type, state, remaining, reason));
+        }
+
+        // 送信済み返答に迎えが出ていたかで迎え待ちを進める。
+        private void ResolveLongTimeNoSee(UUID fromUUID,
+                LongTimeNoSeePending pending, string answer, int type) {
+            bool greeted = LongTimeNoSee.ContainsGreeting(answer);
+            string state = this.memory.ResolveLongTimeNoSee(fromUUID, pending,
+                greeted, DateTime.Now, out int remaining);
+            LogLongTimeNoSee(pending, type, state, remaining);
+        }
+
+        // 黙る判断・エラー等で返答しなかったときは回数を消費せず持ち越す。
+        private void ReleaseLongTimeNoSee(UUID fromUUID,
+                LongTimeNoSeePending pending, int type, string reason) {
+            this.memory.ReleaseLongTimeNoSeeClaim(fromUUID);
+            LogLongTimeNoSee(pending, type, "carry", pending.AttemptsLeft, reason);
+        }
+
         private string ConversationInstruction(UUID fromUUID, int type, bool isClose, bool isVoice,
-            bool maySkip, List<string> recentLines, string message) {
+            bool maySkip, List<string> recentLines, string message,
+            out LongTimeNoSeePending? longTimePending) {
+            longTimePending = null;
             // 相手の言語で返答する (国際化 issue #125)。Gemini・ChatGPT共通。
             string language = "\nReply in the same language the other person is speaking. 相手が話している言語で返答してください。";
             string context = language + (isVoice
@@ -1145,15 +1188,45 @@ namespace SecondBot.Client {
                     + this.CommandGuideInstruction(this.ReplyLanguage(message)));
             // 同じ質問の繰り返しなら、言い回しを変える固定指示を足す (issue #121)。
             // 発言内容はシステム指示へ引用せず、検知結果だけを診断ログに残す。
+            var pastTurns = isVoice
+                ? new List<ChatMemoryTurn>()
+                : this.memory.GetTurns(fromUUID);
             var pastMessages = isVoice
                 ? this.VoiceHistory().Select(t => t.User).ToList()
-                : this.memory.GetTurns(fromUUID).Select(t => t.User).ToList();
+                : pastTurns.Select(t => t.User).ToList();
             var repeat = RepeatQuestion.Find(pastMessages, message);
             if (repeat != null) {
                 Console.WriteLine("repeat question: turnsAgo=" + repeat.Value.TurnsAgo
                     + " similarity=" + repeat.Value.Similarity.ToString("F2")
                     + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
             }
+            // 久しぶりの相手には迎えの一言を添える (issue #159)。
+            // 前回会話時刻は相手本人の会話記憶だけから読み、区分だけを
+            // 使う。仲いい人リストかSLフレンドリストにいるのに会話
+            // 記憶が無い相手は、「懐かしい感じ」で迎える。どちらにも
+            // いなくて記憶が無い相手は、セットアップ直後などデータが
+            // 無いだけの可能性があるため通常通り。SLフレンドは挨拶
+            // 判定だけに使い、isClose (呼び捨て・共有メモ・権限等) は
+            // 広げない。ボイスは話者を分けられないので対象外。
+            // 迎えが出なかった返答の後も機会を失わないよう、迎え待ち
+            // 状態を持ち越す。確保は指示組み立ての最後に行う。
+            // Gemini・ChatGPT共通のこの指示に足すので両方に効く。
+            string? longTimeBucket = isVoice || pastTurns.Count == 0
+                ? null
+                : LongTimeNoSee.Bucket(pastTurns[pastTurns.Count - 1].Time, DateTime.Now);
+            bool isSlFriend = !isVoice
+                && this.mclient.Friends.FriendList.ContainsKey(fromUUID);
+            bool friendsListReady = this.FriendsListReadyProvider?.Invoke() ?? true;
+            bool greetingEligible = LongTimeNoSee.EligibleForFriendNoHistory(
+                isClose, isSlFriend);
+            string greetingSource = LongTimeNoSee.Source(isClose, isSlFriend);
+            bool friendNoHistory = !isVoice && longTimeBucket == null
+                && greetingEligible
+                && LongTimeNoSee.HasNoHistory(pastTurns.Count,
+                    this.memory.GetSummary(fromUUID));
+            string? detectedKind = longTimeBucket != null ? "absence"
+                : friendNoHistory ? "friend-no-history" : null;
+            string? detectedBucket = longTimeBucket ?? (friendNoHistory ? "none" : null);
             // 夜遅くは眠そうな一言をたまに混ぜる (issue #140、2時間に1回まで)。
             // Gemini・ChatGPT共通のこの指示に足すので両方に効く。
             string? sleepyJst = this.sleepyLateNight.TryInstruction(DateTime.UtcNow);
@@ -1214,9 +1287,44 @@ namespace SecondBot.Client {
                     birthdayInstruction += "\n今日は相手のレズデイ（Second Lifeのアカウント作成記念日）です。返答の中で自然にお祝いしてください。";
                 }
             }
+            // 迎え待ちを確保する。持ち越し中は前回会話が直近になっていて
+            // 検知し直せなくても、保存済み状態から指示を続ける。
+            // 並行返答が先に確保していたら、この返答には指示を渡さない。
+            string longTimeInstruction = "";
+            if (!isVoice) {
+                // リスト未準備では「SLフレンドでない」と確定できないので、
+                // 既存の迎え待ちを取り消さない。新規検知は上の
+                // greetingEligible (実際にリストにいる場合だけ) で行う。
+                var claim = this.memory.ClaimLongTimeNoSee(fromUUID,
+                    detectedKind, detectedBucket,
+                    greetingEligible || !friendsListReady, DateTime.Now);
+                if (claim.Expired != null) {
+                    claim.Expired.Source = greetingSource;
+                    LogLongTimeNoSee(claim.Expired, type, "expired", 0);
+                }
+                if (claim.Cancelled != null) {
+                    claim.Cancelled.Source = greetingSource;
+                    LogLongTimeNoSee(claim.Cancelled, type, "cancelled", 0, "not-friend");
+                }
+                if (claim.Pending != null) {
+                    claim.Pending.Source = greetingSource;
+                }
+                if (claim.Pending != null && claim.Claimed) {
+                    longTimePending = claim.Pending;
+                    longTimeInstruction = claim.Pending.Kind == "friend-no-history"
+                        ? LongTimeNoSee.FriendNoHistoryInstruction(type == 1)
+                        : LongTimeNoSee.Instruction(claim.Pending.Bucket, type == 1);
+                    LogLongTimeNoSee(claim.Pending, type, "pending",
+                        claim.Pending.AttemptsLeft);
+                } else if (claim.Pending != null) {
+                    LogLongTimeNoSee(claim.Pending, type, "carry",
+                        claim.Pending.AttemptsLeft, "in-flight");
+                }
+            }
             return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + this.TimeInstruction(fromUUID, isVoice, message)
                 + birthdayInstruction
                 + skyInstruction
+                + longTimeInstruction
                 + (seasonalEvent != null ? SeasonalGreeting.Instruction(seasonalEvent) : "")
                 + (sleepyJst != null ? SleepyLateNight.Instruction() : "")
                 + (repeat != null ? RepeatQuestion.Instruction() : "")
@@ -1241,6 +1349,7 @@ namespace SecondBot.Client {
         async Task gemini(UUID fromUUID, string fromName, string message, int type, bool maySkip,
             bool isVoice = false, CancellationToken cancellationToken = default) {
             var recentLines = isVoice ? new List<string>() : new List<string>(this.RecentChatLines);
+            LongTimeNoSeePending? longTimePending = null;
 
             this.SetTyping(isVoice, true);
 
@@ -1286,7 +1395,7 @@ namespace SecondBot.Client {
                 }
                 AddTurn("user", message);
 
-                string systemInstruction = this.ConversationInstruction(fromUUID, type, isClose, isVoice, maySkip, recentLines, message);
+                string systemInstruction = this.ConversationInstruction(fromUUID, type, isClose, isVoice, maySkip, recentLines, message, out longTimePending);
                 var requestObject = new {
                     systemInstruction = new {
                         parts = new[] { new { text = systemInstruction } }
@@ -1323,6 +1432,10 @@ namespace SecondBot.Client {
                         if (maySkip && answer.Contains("[[skip]]")) {
                             if (isVoice) Console.WriteLine("voice: reply skipped");
                             else Console.WriteLine("skip reply (not addressed to me): " + fromName + ": " + message);
+                            if (longTimePending != null) {
+                                this.ReleaseLongTimeNoSee(fromUUID, longTimePending, type, "skip");
+                                longTimePending = null;
+                            }
                             return;
                         }
                         if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
@@ -1333,6 +1446,10 @@ namespace SecondBot.Client {
 
                         if (isVoice) this.RecordVoiceTurn(message, cleaned);
                         else this.RecordTurn(fromUUID, fromName, message, cleaned, type);
+                        if (longTimePending != null) {
+                            this.ResolveLongTimeNoSee(fromUUID, longTimePending, cleaned, type);
+                            longTimePending = null;
+                        }
                         if (naturalAction != null) {
                             Console.WriteLine("natural action: " + naturalAction + " (invited by " + fromName + ")");
                             this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
@@ -1348,6 +1465,10 @@ namespace SecondBot.Client {
                 // エラーの中身はログにだけ残し、チャットでは普通に返す
                 this.SendReply(fromUUID, this.lang.GetFor(this.ReplyLanguage(message), "reply.apology"), type, isVoice);
             } finally {
+                if (longTimePending != null) {
+                    this.ReleaseLongTimeNoSee(fromUUID, longTimePending, type, "error");
+                    longTimePending = null;
+                }
                 this.SetTyping(isVoice, false);
             }
         }

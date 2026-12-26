@@ -86,6 +86,9 @@ namespace SecondBot.Client {
         // SLの空の一言 (issue #155) に使う最新の環境情報。
         // リージョンが変わったら古い空を使わないよう捨てる。
         private volatile SkyRemark.SkySnapshot? skySnapshot;
+        // SLフレンドリスト準備完了 (issue #159)。迎え挨拶の判定と、
+        // 未準備の間に既存の迎え待ちを取り消さないために使う。
+        private volatile bool friendsListReady = false;
 
         List<string> nicknames;
         string? home;
@@ -312,6 +315,12 @@ namespace SecondBot.Client {
             this.mclient.Inventory.InventoryObjectOffered += Inventory_InventoryObjectOfferd;
             this.mclient.Inventory.FolderUpdated += Inventory_OnFolderUpdated;
             this.mclient.Friends.FriendshipOffered += Frind_FrienshipOfferd;
+            // SLフレンドリストは迎え挨拶の判定だけに使う (issue #159)。
+            // 準備完了の確認用に件数だけ残し、名前・IDは出さない。
+            this.mclient.Friends.friendsListReady += (sender, e) => {
+                this.friendsListReady = true;
+                Console.WriteLine("friends: list ready count=" + e.Count);
+            };
             this.mclient.Objects.ObjectProperties += Objects_OnObjectProperties;
             this.mclient.Groups.GroupInvitation += Group_GroupInvitation;
 
@@ -361,6 +370,7 @@ namespace SecondBot.Client {
             this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson, this.lang);
             this.idletalkcommand.OwnerName = this.owner;
             this.idletalkcommand.SkySnapshotProvider = () => this.skySnapshot;
+            this.idletalkcommand.FriendsListReadyProvider = () => this.friendsListReady;
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, type) => {
                 // 自然な会話から拾った行動。ホワイトリスト検証はNaturalAction側で済んでいる。
                 switch (action) {
@@ -491,6 +501,7 @@ namespace SecondBot.Client {
                 this.loginRetryPending = false;
                 if (this.ManagedStop || this.intentionalExit) return;
                 Console.WriteLine("login retry: trying again");
+                this.friendsListReady = false;
                 this.mclient.Network.BeginLogin(this.ClientLogin);
             });
         }
@@ -553,6 +564,7 @@ namespace SecondBot.Client {
             //this.mclient.Groups.ActivateTitle()
         }
         void Network_OnDisconnected(object? sender, DisconnectedEventArgs e) {
+            this.friendsListReady = false;
             this.voiceProbe?.Dispose();
             this.voiceProbe = null;
             Console.WriteLine("Disconnected");
