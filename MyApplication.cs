@@ -2132,16 +2132,10 @@ namespace SecondBot.Client {
 
         public Vector3 getCurrentGlobalPosition() {
             Vector3 pos = this.mclient.Self.SimPosition;
-            uint regionX, regionY;
-            foreach(var t in this.mclient.Network.Simulators) {
-                Utils.LongToUInts(t.Handle, out regionX, out regionY);
-                double xTarget = (double)this.loiterStartRegionPos.X + (double)regionX;
-                double yTarget = (double)this.loiterStartRegionPos.Y + (double)regionY;
-                double zTarget = this.loiterStartRegionPos.Z - 2f;
-                this.mclient.Self.AutoPilot(xTarget, yTarget, zTarget);
-                return new Vector3((float)xTarget, (float)yTarget, (float)zTarget);
-            }
-            return Vector3.Zero;
+            var sim = this.mclient.Network.CurrentSim;
+            if (sim == null) return Vector3.Zero;
+            Utils.LongToUInts(sim.Handle, out uint regionX, out uint regionY);
+            return new Vector3(regionX + pos.X, regionY + pos.Y, pos.Z);
         }
 
         private UUID getInventoryUUID(string name, UUID panretFolderUUID/*=this.mclient.Inventory.Store.RootFolder.UUID*/) {

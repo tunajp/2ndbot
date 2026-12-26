@@ -26,6 +26,7 @@ namespace SecondBot.Client {
 
         // 自然な会話から拾った行動の実行先 (MyApplicationが設定する)
         public Action<string, UUID, string, int>? OnNaturalAction;
+        private readonly NaturalAction naturalActions = new();
 
         // 全レスモードで名前を呼ばれていないとき true。自分宛てでない会話なら黙る。
         public bool MaySkipReply;
@@ -1043,30 +1044,7 @@ namespace SecondBot.Client {
                 if (isVoice) Console.WriteLine("voice: reply API response (ChatGPT)");
                 cancellationToken.ThrowIfCancellationRequested();
                 if (answer.Length == 0) throw new Exception("ChatGPT returned empty answer");
-                if (maySkip && answer.Contains("[[skip]]")) {
-                    if (isVoice) Console.WriteLine("voice: reply skipped");
-                    else Console.WriteLine("skip reply (not addressed to me): " + fromName + ": " + message);
-                    if (longTimePending != null) {
-                        this.ReleaseLongTimeNoSee(fromUUID, longTimePending, type, "skip");
-                        longTimePending = null;
-                    }
-                    return;
-                }
-                if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
-                string? naturalAction = NaturalAction.Extract(answer, isVoice ? "" : fromUUID.ToString(), isVoice ? 1 : type, out string cleaned);
-                if (cleaned.Length == 0) cleaned = this.lang.GetFor(this.ReplyLanguage(message), "reply.empty_fallback");
-                if (!isVoice) Console.WriteLine(cleaned);
-                this.SendReply(fromUUID, cleaned, type, isVoice);
-                if (isVoice) this.RecordVoiceTurn(message, cleaned);
-                else this.RecordTurn(fromUUID, fromName, message, cleaned, type);
-                if (longTimePending != null) {
-                    this.ResolveLongTimeNoSee(fromUUID, longTimePending, cleaned, type);
-                    longTimePending = null;
-                }
-                if (naturalAction != null) {
-                    Console.WriteLine("natural action: " + naturalAction + " (invited by " + fromName + ")");
-                    this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
-                }
+                this.ProcessAnswer(answer, fromUUID, fromName, message, type, maySkip, isVoice, ref longTimePending);
 
             } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
                 if (isVoice) Console.WriteLine("voice: reply cancelled");
@@ -1080,6 +1058,35 @@ namespace SecondBot.Client {
                     longTimePending = null;
                 }
                 this.SetTyping(isVoice, false);
+            }
+        }
+
+        private void ProcessAnswer(string answer, UUID fromUUID, string fromName, string message,
+                int type, bool maySkip, bool isVoice, ref LongTimeNoSeePending? longTimePending) {
+            if (maySkip && answer.Contains("[[skip]]")) {
+                if (isVoice) Console.WriteLine("voice: reply skipped");
+                else Console.WriteLine("skip reply (not addressed to me): " + fromName + ": " + message);
+                if (longTimePending != null) {
+                    this.ReleaseLongTimeNoSee(fromUUID, longTimePending, type, "skip");
+                    longTimePending = null;
+                }
+                return;
+            }
+            if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
+            string? naturalAction = this.naturalActions.Extract(answer, isVoice ? "" : fromUUID.ToString(),
+                isVoice ? 1 : type, out string cleaned);
+            if (cleaned.Length == 0) cleaned = this.lang.GetFor(this.ReplyLanguage(message), "reply.empty_fallback");
+            if (!isVoice) Console.WriteLine(cleaned);
+            this.SendReply(fromUUID, cleaned, type, isVoice);
+            if (isVoice) this.RecordVoiceTurn(message, cleaned);
+            else this.RecordTurn(fromUUID, fromName, message, cleaned, type);
+            if (longTimePending != null) {
+                this.ResolveLongTimeNoSee(fromUUID, longTimePending, cleaned, type);
+                longTimePending = null;
+            }
+            if (naturalAction != null) {
+                Console.WriteLine("natural action: " + naturalAction);
+                this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
             }
         }
 
@@ -1429,31 +1436,7 @@ namespace SecondBot.Client {
                         if (answer.Length == 0) {
                             throw new Exception(isVoice ? "Gemini API returned empty answer" : "Gemini API returned empty answer: " + responseText);
                         }
-                        if (maySkip && answer.Contains("[[skip]]")) {
-                            if (isVoice) Console.WriteLine("voice: reply skipped");
-                            else Console.WriteLine("skip reply (not addressed to me): " + fromName + ": " + message);
-                            if (longTimePending != null) {
-                                this.ReleaseLongTimeNoSee(fromUUID, longTimePending, type, "skip");
-                                longTimePending = null;
-                            }
-                            return;
-                        }
-                        if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
-                        string? naturalAction = NaturalAction.Extract(answer, isVoice ? "" : fromUUID.ToString(), isVoice ? 1 : type, out string cleaned);
-                        if (cleaned.Length == 0) cleaned = this.lang.GetFor(this.ReplyLanguage(message), "reply.empty_fallback");
-                        if (!isVoice) Console.WriteLine(cleaned);
-                        this.SendReply(fromUUID, cleaned, type, isVoice);
-
-                        if (isVoice) this.RecordVoiceTurn(message, cleaned);
-                        else this.RecordTurn(fromUUID, fromName, message, cleaned, type);
-                        if (longTimePending != null) {
-                            this.ResolveLongTimeNoSee(fromUUID, longTimePending, cleaned, type);
-                            longTimePending = null;
-                        }
-                        if (naturalAction != null) {
-                            Console.WriteLine("natural action: " + naturalAction + " (invited by " + fromName + ")");
-                            this.OnNaturalAction?.Invoke(naturalAction, fromUUID, fromName, type);
-                        }
+                        this.ProcessAnswer(answer, fromUUID, fromName, message, type, maySkip, isVoice, ref longTimePending);
                     }
                 }
 
