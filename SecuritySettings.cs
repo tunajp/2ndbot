@@ -121,13 +121,22 @@ namespace SecondBot.Client {
         private readonly string path;
         private DateTime loadedAt = DateTime.MinValue;
         private SecuritySettings current = new SecuritySettings();
+        private bool warnedMissingConfig = false;
 
         public SecuritySettingsStore(string path) { this.path = path; }
 
         public SecuritySettings Current {
             get {
                 try {
-                    if (File.Exists(this.path)) {
+                    if (!File.Exists(this.path)) {
+                        // 無ければ安全な既定値で動くが、運用者が置いた設定が
+                        // デプロイで消えた場合も同じ見た目になるため1回だけ警告する。
+                        if (!this.warnedMissingConfig) {
+                            this.warnedMissingConfig = true;
+                            Console.WriteLine("security: WARNING security.json not found, using safe defaults");
+                        }
+                    } else {
+                        this.warnedMissingConfig = false;
                         var mtime = File.GetLastWriteTimeUtc(this.path);
                         if (mtime > this.loadedAt) {
                             this.current = SecuritySettings.FromJson(

@@ -359,6 +359,22 @@ BACKUP_DIR=~/tachikawa-backups bash scripts/backup-from-vm.sh
 
 保存先は権限 700、ファイルは 600、直近 14 世代を保持します。取得後に sha256 で整合性を確認し、失敗した場合は異常終了して古い世代を消しません。
 
+前回比でエントリ数またはサイズが半分未満に減った場合は、VM側でBOTデータが
+消えている可能性があるため、警告を出して異常終了し、古い世代を消しません
+（意図的にデータを消したときだけ `SHRINK_OK=1` で許容できます）。
+
+### VMへのデプロイ
+
+publishしたtar.gzをVMへ入れ替える場合は、手作業でフォルダを入れ替えず
+`scripts/deploy-to-vm.sh` を使ってください。`.settings.xml` と `bots/` 丸ごとを
+引き継ぎ、起動前にファイル一覧・記憶件数がデプロイ前と一致するか確認し、
+一致しなければ起動せず旧版へロールバックします。起動後は `Login success` と
+（`patrol.json` があった場合は）`patrol: config loaded` を確認します。
+
+```bash
+bash scripts/deploy-to-vm.sh <publish.tar.gz>
+```
+
 ## 複数BOT運用とデータフォルダ
 
 `.settings.xml` に `<bot>` を複数書くと、複数BOTを同時に運用できます
