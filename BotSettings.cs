@@ -20,7 +20,8 @@ namespace SecondBot.Client {
         string Owner,
         string? DataDir,
         string? FirstPerson,
-        string Language = "ja") {
+        string Language = "ja",
+        string IntentMode = "tag") {
         // 同一BOTの判定キー。名前を変えたら「削除+追加」になる。
         public string Key => (this.Firstname + "_" + this.Lastname).ToLowerInvariant();
         public string DisplayName => this.Firstname + " " + this.Lastname;
@@ -78,6 +79,9 @@ namespace SecondBot.Client {
                     throw new InvalidDataException(
                         "Required fields are not set (firstname,lastname,password,nickname,owner in .settings.xml)");
                 }
+                string intentMode = (bot.Element("intent_mode")?.Value ?? "tag").Trim().ToLowerInvariant();
+                if (intentMode is not ("tag" or "auto" or "decision"))
+                    throw new InvalidDataException("intent_mode must be tag, auto, or decision.");
                 var config = new BotConfig(
                     firstname, lastname, password,
                     bot.Element("start")?.Value ?? "last",
@@ -93,7 +97,8 @@ namespace SecondBot.Client {
                     owner,
                     bot.Element("data_dir")?.Value,
                     bot.Element("first_person")?.Value,
-                    Lang.Normalize(bot.Element("language")?.Value));
+                    Lang.Normalize(bot.Element("language")?.Value),
+                    intentMode);
                 if (!seen.Add(config.Key)) {
                     throw new InvalidDataException(
                         "Duplicate bot in .settings.xml: " + config.DisplayName);

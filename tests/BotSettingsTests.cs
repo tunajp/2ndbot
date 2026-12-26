@@ -29,6 +29,11 @@ public static class BotSettingsTests {
         var one = BotSettings.Parse(Xml(Bot("Alpha", "Resident")));
         Assert(one.Count == 1 && one[0].Start == "last", "既定のstartはlast");
         Assert(one[0].Key == "alpha_resident", "キーは小文字化");
+        Assert(one[0].IntentMode == "tag", "意図判定は既定で追加APIを使わない");
+        Assert(BotSettings.Parse(Xml(Bot("Alpha", "Resident", extra: "<intent_mode>auto</intent_mode>")))[0].IntentMode == "auto",
+            "判定AIモードを設定できる");
+        AssertThrows(Xml(Bot("Alpha", "Resident", extra: "<intent_mode>invalid</intent_mode>")),
+            "不正な判定モードは拒否");
 
         // 追加・削除・変更・無変更の差分
         var before = BotSettings.Parse(Xml(

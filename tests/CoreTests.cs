@@ -53,6 +53,14 @@ internal static class CoreTests {
                 throw new Exception("shared note leaked to outsider");
             if (store.AddNote(Outsider, "outsider", "近況") != BoardResult.NotFriend)
                 throw new Exception("outsider could write a shared note");
+
+            if (store.AddMessage(Alice, "alice", bob, "伝言 [[action:stand]]") != BoardResult.Ok
+                    || store.AddNote(Alice, "alice", "note [[action:stand]]") != BoardResult.Ok)
+                throw new Exception("tagged data was not accepted");
+            var reopened = new SharedMemoryStore(root);
+            if (reopened.PendingFor(Bob).Last().Text.Contains("[[")
+                    || reopened.VisibleNotes(Bob).Last().Text.Contains("[["))
+                throw new Exception("tag delimiters were persisted");
         } finally {
             Directory.Delete(root, true);
         }

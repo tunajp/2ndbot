@@ -313,7 +313,7 @@ namespace SecondBot.Client {
                     FromName = this.FriendNameLocked(from) ?? fromName,
                     ToUuid = to.Uuid,
                     ToName = to.Name,
-                    Text = text,
+                    Text = IntentCatalog.NeutralizeTags(text),
                     Time = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss"),
                     Language = language ?? "",
                 });
@@ -387,7 +387,7 @@ namespace SecondBot.Client {
                     Id = Guid.NewGuid().ToString("N"),
                     AuthorUuid = author.ToString(),
                     AuthorName = this.FriendNameLocked(author) ?? authorName,
-                    Text = text,
+                    Text = IntentCatalog.NeutralizeTags(text),
                     Time = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss"),
                 });
                 this.SaveLocked(this.NotesPath, this.notes, ref this.notesMtime);
@@ -434,7 +434,7 @@ namespace SecondBot.Client {
 
         private static string Sanitize(string text) {
             // デリミタの偽装を防ぐ
-            return (text ?? "").Replace("<<<", "＜＜＜").Replace(">>>", "＞＞＞");
+            return IntentCatalog.NeutralizeTags(text ?? "").Replace("<<<", "＜＜＜").Replace(">>>", "＞＞＞");
         }
 
         // 共有メモをシステム指示へ入れる文。見せるものが無ければ空文字。

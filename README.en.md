@@ -192,6 +192,7 @@ Copy `samples/settings_sample.xml` and edit. Main fields:
 | `gemini_model` | Gemini model name (optional; tried first when set) |
 | `openai_apikey` | For OpenAI / ChatGPT |
 | `openai_model` | ChatGPT model name (optional; tried first when set) |
+| `intent_mode` | Intent routing: `tag` (default), `auto`, or `decision` (see below) |
 | `active_group` | Group to activate on login (unset/empty/`none` = none) |
 | `owner` | The owner's name (`Firstname Lastname`; strong operations like exit and patrol stop are owner-only) |
 | `data_dir` | BOT data folder (default `bots/<firstname>_<lastname>/`) |
@@ -200,6 +201,14 @@ Copy `samples/settings_sample.xml` and edit. Main fields:
 
 The conversation API is Gemini if a Gemini key is present, otherwise
 ChatGPT. The BOT replies in the language the other person is speaking.
+
+### Conversational requests (phase 1)
+
+Ask for help, the manual, version, link or current location, or request dancing, sitting, standing, wandering, stopping, resting or gal-moji on/off. Information is delivered separately with a deterministic result. The BOT validates one trailing `[[intent:...]]` tag and also accepts the older `[[action:...]]` format. Voice is excluded; existing message-board and memory parsers remain in place.
+
+Default permissions: L0/L1 (reads and reversible self-movement) are available to everyone; L2 (follow, home, teleport, group, chat mode, random speech, shared notes, blacklist, attach/detach) requires a close friend from `friends.json` or the owner; L2+ (channel chat, button click, appearance, shoot) requires the owner via IM; L3 (exit and patrol) requires the owner. The existing shared-note, blacklist and message-board features also require the owner to be in `friends.json`. People can delete their own conversation memory. Owners are matched by account name and close friends by UUID. Unaddressed public messages cannot run L2 or above. Legacy commands use the same permissions and must start at the command position. Relaxing permissions and executing L2 or above through conversation tags are not implemented; `security.json` auto-accept settings do not override command permissions.
+
+On Gemini installations with access to the decision models, add `<intent_mode>auto</intent_mode>` or `<intent_mode>decision</intent_mode>` to the BOT configuration to prefer decision-based intent classification. It tries `gemini-decision-1`, with `gemini-decision-2` as the model fallback; failures and timeouts fall back to the reply tag, without double execution. The default `tag` makes no additional API calls. The optional modes incur separate API usage and cost, not counted by the conversation reply daily limit. ChatGPT uses only the common tag path regardless of this setting, with the same L0/L1 capabilities.
 
 ### Language files (lang/*.json)
 

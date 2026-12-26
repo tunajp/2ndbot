@@ -108,7 +108,11 @@ namespace SecondBot.Client {
         public List<ChatMemoryTurn> GetTurns(UUID uuid) {
             lock (this.lockObject) {
                 // プロンプト組み立て中に書き換わらないようコピーを返す
-                return new List<ChatMemoryTurn>(this.LoadLocked(uuid).Turns);
+                return this.LoadLocked(uuid).Turns.Select(turn => new ChatMemoryTurn {
+                    User = IntentCatalog.NeutralizeTags(turn.User ?? ""),
+                    Assistant = IntentCatalog.NeutralizeTags(turn.Assistant ?? ""),
+                    Time = turn.Time
+                }).ToList();
             }
         }
 
@@ -118,8 +122,8 @@ namespace SecondBot.Client {
                 var data = this.LoadLocked(uuid);
                 if (name != null && name.Length > 0) data.Name = name;
                 data.Turns.Add(new ChatMemoryTurn() {
-                    User = userMessage,
-                    Assistant = assistantMessage,
+                    User = IntentCatalog.NeutralizeTags(userMessage),
+                    Assistant = IntentCatalog.NeutralizeTags(assistantMessage),
                     Time = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss")
                 });
                 this.SaveLocked(data);
@@ -263,7 +267,7 @@ namespace SecondBot.Client {
                 if (newSummary == null || newSummary.Trim().Length == 0) return;
                 int removeCount = Math.Min(foldCount, data.Turns.Count);
                 data.Turns.RemoveRange(0, removeCount);
-                data.Summary = newSummary.Trim();
+                data.Summary = IntentCatalog.NeutralizeTags(newSummary.Trim());
                 this.SaveLocked(data);
                 Console.WriteLine("ChatMemory compacted: " + uuid + " summary=" + data.Summary.Length + "chars turns=" + data.Turns.Count);
             }
