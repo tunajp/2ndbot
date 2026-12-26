@@ -12,8 +12,8 @@ namespace SecondBot.Client {
         }
 
         internal async Task<IntentCandidate?> DecideAsync(string message, SecurityTier speaker,
-                int channel, bool addressed, CancellationToken token) {
-            var available = IntentCatalog.Conversational(speaker, channel, addressed);
+                int channel, bool addressed, CancellationToken token, SecuritySettings? settings = null) {
+            var available = IntentCatalog.Conversational(speaker, channel, addressed, settings);
             var criteria = available.ToDictionary(e => e.Kind, e => e.Description);
             criteria.Add("none", "No direct request to the bot, or a question, negation, quotation, hypothetical, or request to someone else.");
             string response = await this.client.SendAsync(model => new {

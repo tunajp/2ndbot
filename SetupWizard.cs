@@ -64,6 +64,7 @@ namespace SecondBot.Client {
             string ownerFirst = Ask(T("owner_firstname"), "");
             string ownerLast = Ask(T("owner_lastname"), "Resident");
             string owner = (ownerFirst + " " + ownerLast).Trim();
+            string ownerUuid = Ask(T("owner_uuid"), "");
             string firstPerson = Ask(T("first_person"), T("first_person_default"));
             Console.WriteLine(T("gemini_key_hint"));
             string geminiKey = Ask(T("gemini_key"), "");
@@ -77,6 +78,7 @@ namespace SecondBot.Client {
                 new XElement("first_person", firstPerson),
                 new XElement("language", language));
             if (geminiKey.Length > 0) bot.Add(new XElement("gemini_apikey", geminiKey));
+            if (ownerUuid.Length > 0) bot.Add(new XElement("owner_uuid", ownerUuid));
             var doc = new XDocument(new XElement("settings", bot));
             string path = Constants.SETTING_XML_FILENAME;
             if (File.Exists(path)) {

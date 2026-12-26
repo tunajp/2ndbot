@@ -1,0 +1,73 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using LibreMetaverse;
+
+namespace SecondBot.Client {
+    internal sealed record IntentL2Request(string Kind, string Argument);
+
+    internal static class IntentL2Arguments {
+        private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(100);
+        private const string Name = @"(?<value>[\p{L}\p{M}\p{N}_ '&+.\-]{1,63}?)";
+        private const string Location = @"(?<value>[\p{L}\p{M}\p{N}_ '&+.\-]{1,63}/[0-9]+(?:\.[0-9]+)?/[0-9]+(?:\.[0-9]+)?/[0-9]+(?:\.[0-9]+)?)";
+        private const string ObjectId = @"(?<value>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
+
+        internal static IntentL2Request? Parse(string kind, string message, IEnumerable<string> botNames) {
+            string text = (message ?? "").Trim();
+            if (text.Length == 0 || text.Length > 256 || text.Contains('\n') || text.Contains('\r')
+                    || text.Contains("[[") || text.Contains("]]")) return null;
+            foreach (string name in botNames.Where(n => !string.IsNullOrWhiteSpace(n)).OrderByDescending(n => n.Length)) {
+                if (!text.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (text.Length > name.Length && char.IsAsciiLetterOrDigit(name[^1])
+                        && char.IsAsciiLetterOrDigit(text[name.Length])) continue;
+                text = text.Substring(name.Length).TrimStart(' ', '　', ',', '、', ':', '：');
+                break;
+            }
+            string? pattern = kind switch {
+                "followCommand" => @"(?:私に)?(?:ついてきて|付いてきて|追従して)(?:ね)?|(?:please )?(?:follow me|come with me)(?: please)?",
+                "gotoHomeCommand" => @"(?:お家|家|ホーム)に帰って(?:ね)?|(?:please )?(?:go home|return home)(?: please)?",
+                "teleportCommand" => Location + @"(?:に|へ)テレポートして(?:ね)?|(?:please )?teleport to " + Location + @"(?: please)?",
+                "groupCommand" => Name + @"(?:のグループに|にグループを)(?:変えて|変更して|切り替えて)(?:ね)?|グループを" + Name + @"に(?:変えて|変更して|切り替えて)(?:ね)?|(?:please )?(?:switch|change) (?:the |your )?group to " + Name + @"(?: please)?",
+                "attachCommand" => Name + @"を(?:装着して|着けて|つけて)(?:ね)?|(?:please )?(?:attach|wear) " + Name + @"(?: please)?",
+                "detachCommand" => Name + @"を(?:外して|はずして|取り外して)(?:ね)?|(?:please )?(?:detach|take off) " + Name + @"(?: please)?",
+                "sitCommand" => ObjectId + @"(?:に|へ)座って(?:ね)?|(?:please )?sit on " + ObjectId + @"(?: please)?",
+                "chatModeCommand" => @"(?:チャットモードを)?(?<value>全レス|指名)(?:モード)?に(?:して|変えて|切り替えて)(?:ね)?|(?:please )?(?:switch|change) (?:the )?chat mode to (?<value>all|nominate)(?: please)?",
+                "randomCommand" => @"ランダム発言を?(?<value>オン|オフ|on|off)にして(?:ね)?|(?:please )?turn random (?:speech|chat) (?<value>on|off)(?: please)?",
+                _ => null
+            };
+            if (pattern == null) return null;
+            Match match = Regex.Match(text, @"^(?:" + pattern + @")[。.!！]*$", Options, Timeout);
+            if (!match.Success) return null;
+            string argument = match.Groups["value"].Value.Trim();
+            if (kind is "groupCommand" or "attachCommand" or "detachCommand" && argument.Length == 0) return null;
+            if (kind == "teleportCommand" && !ValidLocation(argument)) return null;
+            if (kind == "sitCommand" && (!UUID.TryParse(argument, out var id) || id == UUID.Zero)) return null;
+            if (kind == "randomCommand") argument = argument.Equals("on", StringComparison.OrdinalIgnoreCase) || argument == "オン" ? "on" : "off";
+            if (kind == "chatModeCommand") argument = argument.Equals("all", StringComparison.OrdinalIgnoreCase) || argument == "全レス" ? "全レス" : "指名";
+            return new IntentL2Request(kind, argument);
+        }
+
+        internal static bool ValidLocation(string value) {
+            string[] parts = value.Split('/');
+            return parts.Length == 4 && parts[0].Trim().Length > 0
+                && float.TryParse(parts[1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out float x)
+                && float.TryParse(parts[2], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out float y)
+                && float.TryParse(parts[3], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out float z)
+                && float.IsFinite(x) && float.IsFinite(y) && float.IsFinite(z)
+                && x >= 0 && x < 256 && y >= 0 && y < 256 && z >= 0 && z <= 4096;
+        }
+
+        internal static UUID ResolveUnique(string name, IEnumerable<(string Name, UUID Id)> candidates) {
+            if (string.IsNullOrWhiteSpace(name)) return UUID.Zero;
+            UUID result = UUID.Zero;
+            bool found = false;
+            foreach (var candidate in candidates) {
+                if (!string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found || candidate.Id == UUID.Zero) return UUID.Zero;
+                result = candidate.Id;
+                found = true;
+            }
+            return result;
+        }
+    }
+}

@@ -6,6 +6,8 @@
   "replyIntervalSeconds": 10,
   "_comment_dailyApiLimit": "Maximum conversation-reply API calls per day. Default is 400. Resets at midnight Japan time; once reached, the BOT stops replying. 0 disables it.",
   "dailyApiLimit": 400,
+  "_comment_intents": "Override minimum intent permissions: other=everyone, friend=close friends and owner, owner=owner only. Example: {\"l2\":\"other\",\"teleportCommand\":\"friend\"} allows everyone to use L2 except teleport. Strangers can then run the other L2 legacy commands. Individual settings take precedence; L2+/L3 cannot be relaxed. Empty retains safe defaults.",
+  "intents": {},
   "_comment_friends": "Requests from close friends listed in friends.json. true accepts them automatically. The default is all true (allowed).",
   "friends": {
     "_comment_friendRequest": "Automatically accept friend requests",

@@ -21,14 +21,14 @@ public class IntentCatalogTests {
         Assert.Equal(l3, Allowed("exitCommand"));
         string instruction = IntentCatalog.Instruction(speaker, channel, addressed);
         Assert.Contains("[[intent:stand]]", instruction);
-        Assert.DoesNotContain("teleportCommand", instruction);
+        Assert.Equal(l2, instruction.Contains("[[intent:teleportCommand]]"));
         Assert.DoesNotContain("shootCommand", instruction);
     }
 
     [Fact]
     public void UnknownAndLegacyCommandsAreNotConversational() {
         Assert.Null(IntentCatalog.Find("teleport"));
-        Assert.False(IntentCatalog.Find("teleportCommand")!.Conversational);
+        Assert.True(IntentCatalog.Find("teleportCommand")!.Conversational);
         Assert.False(IntentCatalog.Find("shootCommand")!.Conversational);
         Assert.Equal("intent: kind=unknown tier=unknown channel=im source=tag result=denied reason=unknown",
             IntentCatalog.Diagnostic("name-or-uuid-from-model", null, 1, "tag", "denied", "unknown"));
