@@ -49,6 +49,10 @@ namespace SecondBot.Client {
         private readonly SleepyLateNight sleepyLateNight = new SleepyLateNight();
         // 季節・行事の挨拶を相手ごとに1回だけ添える判定 (issue #142)。
         private readonly SeasonalGreeting seasonalGreeting = new SeasonalGreeting();
+        // SLの空の一言をたまに添える判定 (issue #155)。最新の環境情報は
+        // MyApplication が保持し、ここへ渡す。
+        private readonly SkyRemarkGate skyRemarkGate = new SkyRemarkGate();
+        public Func<SkyRemark.SkySnapshot?>? SkySnapshotProvider;
         public DateTime LastChatAt = DateTime.Now;
         public DateTime LastIncomingAt = DateTime.MinValue;
         public List<string> RecentChatLines = new List<string>();
@@ -1165,6 +1169,20 @@ namespace SecondBot.Client {
                 Console.WriteLine("seasonal greeting: event=" + seasonalEvent.Key
                     + " channel=" + (isVoice ? "voice" : type == 0 ? "public" : "im"));
             }
+            // SLの空の一言 (issue #155)。同じ空を見ている近くの人との
+            // 会話 (公開チャット／ボイス) だけに、全体で3時間に1回まで
+            // 添える。IMの相手は別の場所にいるかもしれないので足さない。
+            // Gemini・ChatGPT共通のこの指示に足すので両方に効く。
+            string skyInstruction = "";
+            if (isVoice || type == 0) {
+                var skySnapshot = this.SkySnapshotProvider?.Invoke();
+                var skyReading = this.skyRemarkGate.TryInstruction(skySnapshot, DateTime.UtcNow);
+                if (skySnapshot != null && skyReading != null) {
+                    Console.WriteLine(SkyRemark.Diagnostic(skySnapshot, skyReading,
+                        isVoice ? "voice" : "public"));
+                    skyInstruction = SkyRemark.Instruction(skyReading.Kind);
+                }
+            }
             // 誕生日・レズデイ (issue #145)。ボイスは話者を分けられないので対象外。
             // IMで教えてもらった誕生日はIMでのみお祝いする (公開で明かさない)。
             // 今日かどうかは相手の現地時間で判定する (不明なら日本時間)。
@@ -1198,6 +1216,7 @@ namespace SecondBot.Client {
             }
             return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + this.TimeInstruction(fromUUID, isVoice, message)
                 + birthdayInstruction
+                + skyInstruction
                 + (seasonalEvent != null ? SeasonalGreeting.Instruction(seasonalEvent) : "")
                 + (sleepyJst != null ? SleepyLateNight.Instruction() : "")
                 + (repeat != null ? RepeatQuestion.Instruction() : "")

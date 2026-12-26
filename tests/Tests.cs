@@ -86,6 +86,9 @@ public class UnitTests {
     public void EnvironmentDiagnostics() => EnvironmentDiagnosticsTests.Run();
 
     [Fact]
+    public void SkyRemark() => SkyRemarkTests.Run();
+
+    [Fact]
     public void TimezoneMemory() => TimezoneMemoryTests.Run();
 
     [Fact]

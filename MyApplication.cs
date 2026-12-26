@@ -83,6 +83,9 @@ namespace SecondBot.Client {
         // 繰り返さないための印と、イベント受信回数。
         private string lastEnvironmentRegion = "";
         private int environmentEventCount = 0;
+        // SLの空の一言 (issue #155) に使う最新の環境情報。
+        // リージョンが変わったら古い空を使わないよう捨てる。
+        private volatile SkyRemark.SkySnapshot? skySnapshot;
 
         List<string> nicknames;
         string? home;
@@ -319,15 +322,19 @@ namespace SecondBot.Client {
             // 送られてくるか、リージョン／パーセル／レガシーの別に残す。
             this.mclient.Environment.RegionEnvironmentUpdated += (sender, e) => {
                 this.environmentEventCount += 1;
+                string regionName = this.mclient.Network.CurrentSim?.Name ?? "";
                 Console.WriteLine(EnvironmentDiagnostics.Summarize("region-event",
-                    this.mclient.Network.CurrentSim?.Name ?? "", e.Environment)
+                    regionName, e.Environment)
                     + " events=" + this.environmentEventCount);
+                this.UpdateSkySnapshot("region-event", regionName, e.Environment);
             };
             this.mclient.Environment.ParcelEnvironmentUpdated += (sender, e) => {
                 this.environmentEventCount += 1;
+                string regionName = this.mclient.Network.CurrentSim?.Name ?? "";
                 Console.WriteLine(EnvironmentDiagnostics.Summarize("parcel-event",
-                    this.mclient.Network.CurrentSim?.Name ?? "", e.Environment)
+                    regionName, e.Environment)
                     + " events=" + this.environmentEventCount);
+                this.UpdateSkySnapshot("parcel-event", regionName, e.Environment);
             };
             this.mclient.Environment.LegacyEnvironmentUpdated += (sender, e) => {
                 this.environmentEventCount += 1;
@@ -353,6 +360,7 @@ namespace SecondBot.Client {
 
             this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson, this.lang);
             this.idletalkcommand.OwnerName = this.owner;
+            this.idletalkcommand.SkySnapshotProvider = () => this.skySnapshot;
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, type) => {
                 // 自然な会話から拾った行動。ホワイトリスト検証はNaturalAction側で済んでいる。
                 switch (action) {
@@ -1896,6 +1904,8 @@ namespace SecondBot.Client {
             string regionKey = regionName + "@" + (sim?.Handle.ToString() ?? "");
             if (regionName.Length == 0 || regionKey == this.lastEnvironmentRegion) return;
             this.lastEnvironmentRegion = regionKey;
+            // 別のリージョンの空を言わないよう、取得し直すまで捨てる。
+            this.skySnapshot = null;
             int eventsBefore = this.environmentEventCount;
             Console.WriteLine("environment: probe trigger=" + trigger
                 + " region=" + EnvironmentDiagnostics.SafeName(regionName)
@@ -1929,6 +1939,21 @@ namespace SecondBot.Client {
             });
         }
 
+        // 取得できた環境情報を空の一言用に保持する。パーセル環境は
+        // リージョン環境より優先されるため、同じリージョンでは
+        // parcel 系の取得で上書きし、region 系では上書きしない。
+        void UpdateSkySnapshot(string scope, string regionName,
+                LibreMetaverse.Messages.Linden.ExtEnvironmentMessage? message) {
+            var snapshot = SkyRemark.Parse(scope, regionName, message, DateTime.UtcNow);
+            if (snapshot == null) return;
+            var current = this.skySnapshot;
+            bool currentIsParcel = current != null && current.Scope.StartsWith("parcel");
+            bool newIsParcel = scope.StartsWith("parcel");
+            if (current != null && current.Region == regionName
+                    && currentIsParcel && !newIsParcel) return;
+            this.skySnapshot = snapshot;
+        }
+
         async Task FetchEnvironmentAsync(string scope, string regionName,
                 Func<CancellationToken, Task<LibreMetaverse.Messages.Linden.ExtEnvironmentMessage?>> fetch) {
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -1937,6 +1962,7 @@ namespace SecondBot.Client {
                 var message = await fetch(cts.Token);
                 Console.WriteLine(EnvironmentDiagnostics.Summarize(scope, regionName, message)
                     + " elapsedMs=" + stopwatch.ElapsedMilliseconds);
+                this.UpdateSkySnapshot(scope, regionName, message);
             } catch (OperationCanceledException) {
                 Console.WriteLine("environment: scope=" + scope + " region="
                     + EnvironmentDiagnostics.SafeName(regionName)
