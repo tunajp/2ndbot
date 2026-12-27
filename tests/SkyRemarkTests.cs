@@ -10,6 +10,7 @@ internal static class SkyRemarkTests {
         TestInvalidValuesRejected();
         TestNameNotInInstruction();
         TestGateCooldown();
+        TestSkipReasonsAndLogThrottle();
     }
 
     static ExtEnvironmentMessage Message(OSDArray groundFrames,
@@ -141,5 +142,52 @@ internal static class SkyRemarkTests {
             throw new Exception("after cooldown should pass");
         if (gate.TryInstruction(null, PhaseZeroUtc().AddHours(6)) != null)
             throw new Exception("null snapshot");
+    }
+
+    static void TestSkipReasonsAndLogThrottle() {
+        DateTime t0 = PhaseZeroUtc();
+        // スナップショット無し。
+        var gate = new SkyRemarkGate();
+        if (gate.TryInstruction(null, t0, "public", out string? diag) != null)
+            throw new Exception("no snapshot must not instruct");
+        if (diag == null || !diag.Contains("skipped reason=no-snapshot"))
+            throw new Exception("no-snapshot diagnostic: " + diag);
+        // 同じ理由は30分以内は抑える。
+        gate.TryInstruction(null, t0.AddMinutes(29), "public", out diag);
+        if (diag != null) throw new Exception("same reason within 30min must be suppressed");
+        gate.TryInstruction(null, t0.AddMinutes(30), "public", out diag);
+        if (diag == null) throw new Exception("same reason after 30min should log again");
+
+        // 分類できないフレーム名: 理由が変わっても最低10分は空ける。
+        var clear = new OSDArray { Frame(0.0, "Custom Sky", cloudShadow: 0.27) };
+        var clearSnapshot = SkyRemark.Parse("region", "Somewhere", Message(clear), t0);
+        gate.TryInstruction(clearSnapshot, t0.AddMinutes(35), "public", out diag);
+        if (diag != null) throw new Exception("reason change within 10min must be suppressed");
+        gate.TryInstruction(clearSnapshot, t0.AddMinutes(40), "voice", out diag);
+        if (diag == null || !diag.Contains("reason=unclassified")
+                || !diag.Contains("frame=Custom_Sky")
+                || !diag.Contains("cloud_shadow=0.27")
+                || !diag.Contains("ageMin=40")
+                || !diag.Contains("channel=voice"))
+            throw new Exception("unclassified diagnostic: " + diag);
+
+        // キーフレーム位置が無いフレームだけ。
+        var bad = new OSDArray { Frame(5.0, "Sunset") };
+        var badSnapshot = SkyRemark.Parse("region", "X", Message(bad), t0);
+        var evaluation = SkyRemark.Evaluate(badSnapshot, t0);
+        if (evaluation.SkipReason != SkyRemark.SkipNoPositionedFrame)
+            throw new Exception("no-positioned-frame reason: " + evaluation.SkipReason);
+
+        // クールダウン中も理由が出る。
+        var frames = new OSDArray { Frame(0.0, "Midnight") };
+        var snapshot = SkyRemark.Parse("region", "X", Message(frames), t0);
+        var gate2 = new SkyRemarkGate();
+        if (gate2.TryInstruction(snapshot, t0, "public", out diag) == null || diag != null)
+            throw new Exception("first instruction should pass without skip log");
+        if (gate2.TryInstruction(snapshot, t0.AddHours(1), "public", out diag) != null)
+            throw new Exception("cooldown should block");
+        if (diag == null || !diag.Contains("reason=cooldown")
+                || !diag.Contains("frame=Midnight"))
+            throw new Exception("cooldown diagnostic: " + diag);
     }
 }

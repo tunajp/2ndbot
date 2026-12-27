@@ -1837,7 +1837,10 @@ namespace SecondBot.Client {
             string skyInstruction = "";
             if (isVoice || type == 0) {
                 var skySnapshot = this.SkySnapshotProvider?.Invoke();
-                var skyReading = this.skyRemarkGate.TryInstruction(skySnapshot, DateTime.UtcNow);
+                var skyReading = this.skyRemarkGate.TryInstruction(
+                    skySnapshot, DateTime.UtcNow, isVoice ? "voice" : "public",
+                    out string? skySkipDiagnostic);
+                if (skySkipDiagnostic != null) Console.WriteLine(skySkipDiagnostic);
                 if (skySnapshot != null && skyReading != null) {
                     Console.WriteLine(SkyRemark.Diagnostic(skySnapshot, skyReading,
                         isVoice ? "voice" : "public"));

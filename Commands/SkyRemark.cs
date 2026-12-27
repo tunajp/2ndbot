@@ -51,6 +51,21 @@ namespace SecondBot.Client {
             public SkyFrame Frame { get; set; } = new SkyFrame();
         }
 
+        // 分類できなかった理由 (issue #175)。発動時のログだけでは
+        // 「出なかった理由」が分からなかったため、見送りも理由つきで
+        // 診断できるようにする。理由は固定の区分だけを使う。
+        public const string SkipNoSnapshot = "no-snapshot";
+        public const string SkipNoPositionedFrame = "no-positioned-frame";
+        public const string SkipUnclassified = "unclassified";
+        public const string SkipCooldown = "cooldown";
+
+        public class SkyEvaluation {
+            public SkyReading? Reading { get; set; }
+            public string? SkipReason { get; set; }
+            public double? Phase { get; set; }
+            public SkyFrame? NearestFrame { get; set; }
+        }
+
         // 雲が多そうとみなす cloud_shadow の下限。実環境の値
         // (0.27 / 0.59 等) から置いた目安で、発動時の診断ログに
         // 実値を残して後から調整できるようにする。
@@ -126,18 +141,38 @@ namespace SecondBot.Client {
         // 今の空の様子を分類する。キーフレーム位置が分かるフレームが
         // 無い、または分類できない場合は null (無理に言わない)。
         public static SkyReading? Classify(SkySnapshot? snapshot, DateTime utcNow) {
-            if (snapshot == null) return null;
-            var positioned = snapshot.Frames.Where(f => f.Keyframe != null).ToList();
-            if (positioned.Count == 0) return null;
+            return Evaluate(snapshot, utcNow).Reading;
+        }
+
+        // 分類と、分類できなかった場合の理由・最寄りフレームを返す。
+        public static SkyEvaluation Evaluate(SkySnapshot? snapshot, DateTime utcNow) {
+            if (snapshot == null)
+                return new SkyEvaluation { SkipReason = SkipNoSnapshot };
             double phase = Phase(utcNow, snapshot.DayLengthSeconds, snapshot.DayOffsetSeconds);
+            var positioned = snapshot.Frames.Where(f => f.Keyframe != null).ToList();
+            if (positioned.Count == 0) {
+                return new SkyEvaluation {
+                    SkipReason = SkipNoPositionedFrame, Phase = phase,
+                };
+            }
             SkyFrame nearest = positioned
                 .OrderBy(f => CircularDistance(phase, f.Keyframe!.Value))
                 .First();
             SkyKind? kind = KindFromName(nearest.Name)
                 ?? (nearest.CloudShadow is double cloud && cloud >= CloudyCloudShadow
                     ? SkyKind.Cloudy : null);
-            if (kind == null) return null;
-            return new SkyReading { Kind = kind.Value, Phase = phase, Frame = nearest };
+            if (kind == null) {
+                return new SkyEvaluation {
+                    SkipReason = SkipUnclassified, Phase = phase,
+                    NearestFrame = nearest,
+                };
+            }
+            return new SkyEvaluation {
+                Reading = new SkyReading {
+                    Kind = kind.Value, Phase = phase, Frame = nearest,
+                },
+                Phase = phase, NearestFrame = nearest,
+            };
         }
 
         static double CircularDistance(double a, double b) {
@@ -182,6 +217,34 @@ namespace SecondBot.Client {
                 + " channel=" + channel;
         }
 
+        // 見送り時の診断ログ用の1行 (issue #175)。フレーム名・リージョン名は
+        // 発動時と同じく安全化してから出す。ageMin はスナップショット取得
+        // からの経過分で、古い環境情報を使っていないかの確認用。
+        public static string SkipDiagnostic(SkySnapshot? snapshot,
+                SkyEvaluation evaluation, string reason, DateTime utcNow, string channel) {
+            string phase = evaluation.Phase is double ph
+                ? ph.ToString("0.###", CultureInfo.InvariantCulture) : "-";
+            SkyFrame? frame = evaluation.NearestFrame;
+            string keyframe = frame?.Keyframe is double k
+                ? k.ToString("0.###", CultureInfo.InvariantCulture) : "-";
+            string cloud = frame?.CloudShadow is double c
+                ? c.ToString("0.###", CultureInfo.InvariantCulture) : "-";
+            string ageMin = snapshot == null ? "-"
+                : Math.Max(0, (long)(utcNow - snapshot.FetchedAtUtc).TotalMinutes)
+                    .ToString(CultureInfo.InvariantCulture);
+            return "sky remark: skipped reason=" + reason
+                + " phase=" + phase
+                + " keyframe=" + keyframe
+                + " frame=" + (frame == null ? "-"
+                    : EnvironmentDiagnostics.SafeName(frame.Name))
+                + " cloud_shadow=" + cloud
+                + " scope=" + (snapshot?.Scope ?? "-")
+                + " region=" + (snapshot == null ? "-"
+                    : EnvironmentDiagnostics.SafeName(snapshot.Region))
+                + " ageMin=" + ageMin
+                + " channel=" + channel;
+        }
+
         // 空へ一言触れるための固定のシステム指示。外部文字列は含めない。
         public static string Instruction(SkyKind kind) {
             string sky = kind switch {
@@ -201,22 +264,60 @@ namespace SecondBot.Client {
     // 空の一言を出す間隔の判定 (全体で3時間に1回まで)。
     public class SkyRemarkGate {
         public static readonly TimeSpan Cooldown = TimeSpan.FromHours(3);
+        // 見送り診断ログの間隔 (issue #175)。同じ理由は30分に1回まで、
+        // 理由が変わっても最低10分空けて、ログが氾濫しないようにする。
+        public static readonly TimeSpan SkipLogSameReasonInterval =
+            TimeSpan.FromMinutes(30);
+        public static readonly TimeSpan SkipLogMinInterval =
+            TimeSpan.FromMinutes(10);
 
         private readonly object gate = new object();
         private DateTime? lastInstructionAtUtc;
+        private DateTime? lastSkipLogAtUtc;
+        private string? lastSkipReason;
 
         // 今の返答に空の一言の指示を足してよいか。足してよい場合は
         // クールダウンをここで消費し、分類結果を返す。
         public SkyRemark.SkyReading? TryInstruction(
                 SkyRemark.SkySnapshot? snapshot, DateTime utcNow) {
-            var reading = SkyRemark.Classify(snapshot, utcNow);
-            if (reading == null) return null;
+            return TryInstruction(snapshot, utcNow, "public", out _);
+        }
+
+        // 見送った場合は、間隔制限を通ったときだけ skipDiagnostic に
+        // 診断ログ1行を入れる (制限で抑えたときは null)。
+        public SkyRemark.SkyReading? TryInstruction(
+                SkyRemark.SkySnapshot? snapshot, DateTime utcNow,
+                string channel, out string? skipDiagnostic) {
+            skipDiagnostic = null;
+            var evaluation = SkyRemark.Evaluate(snapshot, utcNow);
             lock (this.gate) {
-                if (this.lastInstructionAtUtc is DateTime last
-                        && utcNow - last < Cooldown) return null;
-                this.lastInstructionAtUtc = utcNow;
+                string? skipReason = evaluation.SkipReason;
+                if (evaluation.Reading != null) {
+                    if (this.lastInstructionAtUtc is DateTime last
+                            && utcNow - last < Cooldown) {
+                        skipReason = SkyRemark.SkipCooldown;
+                    } else {
+                        this.lastInstructionAtUtc = utcNow;
+                        return evaluation.Reading;
+                    }
+                }
+                if (skipReason != null && this.ShouldLogSkip(skipReason, utcNow)) {
+                    skipDiagnostic = SkyRemark.SkipDiagnostic(
+                        snapshot, evaluation, skipReason, utcNow, channel);
+                }
+                return null;
             }
-            return reading;
+        }
+
+        bool ShouldLogSkip(string reason, DateTime utcNow) {
+            if (this.lastSkipLogAtUtc is DateTime last) {
+                TimeSpan interval = reason == this.lastSkipReason
+                    ? SkipLogSameReasonInterval : SkipLogMinInterval;
+                if (utcNow - last < interval) return false;
+            }
+            this.lastSkipLogAtUtc = utcNow;
+            this.lastSkipReason = reason;
+            return true;
         }
     }
 }

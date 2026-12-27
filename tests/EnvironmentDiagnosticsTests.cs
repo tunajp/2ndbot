@@ -65,6 +65,8 @@ internal static class EnvironmentDiagnosticsTests {
             throw new Exception("empty name");
         if (EnvironmentDiagnostics.SafeName("a\nb=c") != "a_b_c")
             throw new Exception("newlines and = should be folded");
+        if (EnvironmentDiagnostics.SafeName("a\u001b[31mb\u0007c") != "a_[31mb_c")
+            throw new Exception("control characters should be folded");
     }
 
     static void TestStringsNotLeaked() {
