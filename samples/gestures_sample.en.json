@@ -10,5 +10,7 @@
     }
   ],
   "_comment_Random": "UUIDs of gestures to play at random. Empty means no random gestures",
-  "Random": []
+  "Random": [],
+  "_comment_PraiseGesture": "UUID of the gesture to play when praised (optional). Left as the all-zero UUID or unset, the built-in animation is used instead. A gesture may itself send chat, so check its contents before setting it",
+  "PraiseGesture": "00000000-0000-0000-0000-000000000000"
 }

@@ -8,6 +8,7 @@ internal static class PraiseReactionTests {
         TestNoPraise();
         TestAddressedAndBlocked();
         TestCooldown();
+        TestPraiseGestureParsing();
     }
 
     static void TestFindsPraise() {
@@ -67,5 +68,28 @@ internal static class PraiseReactionTests {
             throw new Exception("reacted during cooldown");
         if (reaction.TryReact("かわいい", true, false, now.AddSeconds(61)) == null)
             throw new Exception("did not react after cooldown");
+    }
+
+    // PraiseGesture: 有効なUUIDだけ採用し、未設定・ゼロ・不正値は
+    // フォールバック (null) に倒れること。
+    static void TestPraiseGestureParsing() {
+        static LibreMetaverse.UUID? Parse(string json) {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            return Gestures.ParsePraiseGesture(doc.RootElement);
+        }
+        var valid = Parse(
+            "{\"PraiseGesture\":\"11111111-2222-3333-4444-555555555555\"}");
+        if (valid == null || valid.Value == LibreMetaverse.UUID.Zero)
+            throw new Exception("valid praise gesture not parsed");
+        if (Parse("{}") != null)
+            throw new Exception("missing praise gesture should fall back");
+        if (Parse("{\"PraiseGesture\":\"00000000-0000-0000-0000-000000000000\"}") != null)
+            throw new Exception("zero praise gesture should fall back");
+        if (Parse("{\"PraiseGesture\":\"not-a-uuid\"}") != null)
+            throw new Exception("invalid praise gesture should fall back");
+        if (Parse("{\"PraiseGesture\":123}") != null)
+            throw new Exception("non-string praise gesture should fall back");
+        if (Parse("{\"PraiseGesture\":\"\"}") != null)
+            throw new Exception("empty praise gesture should fall back");
     }
 }

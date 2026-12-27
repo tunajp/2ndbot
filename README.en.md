@@ -425,8 +425,12 @@ picked up without a restart; without the file, defaults are used.
 
 Gestures are configured in the BOT folder's `gestures.json` (see
 `samples/gestures_sample.en.json`): `Reactions` maps keywords to gesture UUIDs,
-and `Random` lists gesture UUIDs played occasionally instead of a
-random topic. Replace the sample's all-zero UUID with your own gesture
+`Random` lists gesture UUIDs played occasionally instead of a
+random topic, and the optional `PraiseGesture` is the UUID of the
+gesture played when the BOT is praised. When `PraiseGesture` is unset,
+the all-zero UUID, or playback fails, the built-in jump-for-joy
+animation is used instead. A gesture may itself send chat, so check
+its contents before setting it. Replace the sample's all-zero UUID with your own gesture
 UUIDs (right-clicking a gesture in inventory may offer copying its
 UUID, depending on the viewer); with the zero UUID nothing plays.
 Activate gestures in the viewer first. Edits are picked up without a

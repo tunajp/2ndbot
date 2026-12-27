@@ -720,9 +720,11 @@ namespace SecondBot.Client {
             return false;
         }
 
-        // 褒められたら組み込みアニメーション JUMP_FOR_JOY (喜んで跳ぶ) で喜ぶ。
+        // 褒められたら体でも喜ぶ。gestures.json の PraiseGesture が
+        // 設定されていればそのジェスチャーを優先し、未設定・再生失敗なら
+        // 組み込みアニメーション JUMP_FOR_JOY (喜んで跳ぶ) にフォールバックする。
         // 座っている・踊っている・おとなしくモード中は邪魔をしない。
-        // 発動は診断ログに残し、実地で確認できるようにする。
+        // 発動経路は診断ログに残し、実地で確認できるようにする (UUIDは出さない)。
         private void TryPraiseReaction(string message, bool addressed, string channel) {
             try {
                 bool blocked = this.dancing || this.quietMode
@@ -730,16 +732,21 @@ namespace SecondBot.Client {
                 string? word = this.praiseReaction.TryReact(
                     message, addressed, blocked, DateTime.Now);
                 if (word == null) return;
-                Console.WriteLine(
-                    $"praise reaction: word={word} channel={channel} anim=JUMP_FOR_JOY");
-                this.mclient.Self.AnimationStart(Animations.JUMP_FOR_JOY, true);
-                // 跳びっぱなしにならないよう、少し待って止める。
                 _ = Task.Run(async () => {
-                    await Task.Delay(3000);
                     try {
+                        if (await this.gestures.TryPlayPraiseAsync(this.mclient)) {
+                            Console.WriteLine(
+                                $"praise reaction: word={word} channel={channel} route=gesture");
+                            return;
+                        }
+                        Console.WriteLine(
+                            $"praise reaction: word={word} channel={channel} route=fallback-anim");
+                        this.mclient.Self.AnimationStart(Animations.JUMP_FOR_JOY, true);
+                        // 跳びっぱなしにならないよう、少し待って止める。
+                        await Task.Delay(3000);
                         this.mclient.Self.AnimationStop(Animations.JUMP_FOR_JOY, true);
                     } catch (Exception ex) {
-                        Console.WriteLine("praise reaction stop failed: " + ex.Message);
+                        Console.WriteLine("praise reaction failed: " + ex.Message);
                     }
                 });
             } catch (Exception ex) {
