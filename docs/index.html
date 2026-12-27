@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2ndbot — Second Lifeで、パートナーBOTを育てるプロジェクト</title>
+<meta name="description" content="Second Lifeで、パートナーBOTを育てるオープンソースプロジェクト。自然な会話で一緒に過ごせる存在へ。ついてきて！応援して！">
+<style>
+  :root{
+    --ink:#263238; --sub:#5b6b73; --pink:#ff8fab; --pink-d:#e75480;
+    --sky:#7fd1e8; --mint:#8fe3c0; --sun:#ffd66e; --paper:#fffaf3;
+    --card:#ffffff; --line:#f0e2d4;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif;
+       color:var(--ink);background:var(--paper);line-height:1.8}
+  .wrap{max-width:920px;margin:0 auto;padding:0 20px}
+  header{padding:22px 0 0;display:flex;justify-content:space-between;align-items:center}
+  .logo{font-weight:800;font-size:22px;letter-spacing:.02em}
+  .logo span{color:var(--pink-d)}
+  .badge{font-size:12px;background:var(--sun);border-radius:999px;padding:3px 12px;font-weight:700}
+  .hero{text-align:center;padding:36px 0 8px}
+  h1{font-size:clamp(28px,5.4vw,44px);line-height:1.35;margin:0 0 14px}
+  h1 .hl{background:linear-gradient(transparent 62%,#ffd9e4 62%)}
+  .lead{color:var(--sub);font-size:clamp(15px,2.6vw,18px);margin:0 auto;max-width:640px}
+  .art{margin:26px auto 6px;max-width:760px}
+  .art svg{width:100%;height:auto;display:block}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:34px 0}
+  @media(max-width:640px){.cards{grid-template-columns:1fr}}
+  .card{background:var(--card);border:2px solid var(--line);border-radius:20px;padding:22px 20px;text-align:center}
+  .card .icon{font-size:34px;line-height:1}
+  .card h2{font-size:18px;margin:12px 0 6px}
+  .card p{margin:0;color:var(--sub);font-size:14px}
+  .band{background:#263238;color:#fff;border-radius:28px;text-align:center;padding:40px 24px;margin:10px 0 34px}
+  .band h2{font-size:clamp(26px,5vw,38px);margin:0 0 10px}
+  .band p{margin:0 auto 24px;color:#cfd8dc;max-width:560px;font-size:15px}
+  .btns{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+  .btn{display:inline-block;text-decoration:none;font-weight:800;border-radius:999px;
+       padding:14px 30px;font-size:16px;transition:transform .15s}
+  .btn:hover{transform:translateY(-2px)}
+  .btn-main{background:var(--pink);color:#fff;box-shadow:0 6px 0 var(--pink-d)}
+  .btn-sub{background:#fff;color:var(--ink);box-shadow:0 6px 0 #90a4ae}
+  .note{background:#fff;border:2px dashed var(--pink);border-radius:20px;padding:24px 26px;margin:0 0 40px}
+  .note h2{font-size:18px;margin:0 0 10px}
+  .note ul{margin:0;padding-left:1.3em;color:var(--sub);font-size:14.5px}
+  .note li{margin:4px 0}
+  .note b{color:var(--ink)}
+  footer{text-align:center;color:var(--sub);font-size:13px;padding:0 0 36px}
+  footer a{color:var(--pink-d)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">2nd<span>bot</span></div>
+    <div class="badge">開発はガンガン進行中！</div>
+  </header>
+
+  <section class="hero">
+    <h1>Second Lifeで、<br><span class="hl">パートナーBOTを育てる</span>プロジェクト</h1>
+    <p class="lead">コマンドを覚えるBOTではなく、<br>自然な会話で一緒に過ごせる存在へ。</p>
+
+    <div class="art" aria-hidden="true">
+      <svg viewBox="0 0 760 340" role="img">
+        <!-- 空 -->
+        <rect x="0" y="0" width="760" height="340" rx="28" fill="#dff4fb"/>
+        <circle cx="672" cy="56" r="30" fill="#ffd66e"/>
+        <g fill="#ffffff" opacity=".9">
+          <ellipse cx="110" cy="58" rx="46" ry="18"/><ellipse cx="142" cy="48" rx="34" ry="16"/>
+          <ellipse cx="540" cy="42" rx="40" ry="15"/><ellipse cx="568" cy="34" rx="28" ry="13"/>
+        </g>
+        <!-- 街並み -->
+        <g>
+          <rect x="36" y="150" width="84" height="140" rx="8" fill="#ffb3c6"/>
+          <rect x="132" y="112" width="96" height="178" rx="8" fill="#a8d8ea"/>
+          <rect x="532" y="122" width="92" height="168" rx="8" fill="#b8e6c9"/>
+          <rect x="636" y="164" width="88" height="126" rx="8" fill="#ffe3a3"/>
+          <g fill="#ffffff" opacity=".85">
+            <rect x="54" y="172" width="20" height="20" rx="4"/><rect x="86" y="172" width="20" height="20" rx="4"/>
+            <rect x="54" y="208" width="20" height="20" rx="4"/><rect x="86" y="208" width="20" height="20" rx="4"/>
+            <rect x="152" y="136" width="22" height="22" rx="4"/><rect x="188" y="136" width="22" height="22" rx="4"/>
+            <rect x="152" y="176" width="22" height="22" rx="4"/><rect x="188" y="176" width="22" height="22" rx="4"/>
+            <rect x="552" y="146" width="22" height="22" rx="4"/><rect x="588" y="146" width="22" height="22" rx="4"/>
+            <rect x="552" y="186" width="22" height="22" rx="4"/><rect x="588" y="186" width="22" height="22" rx="4"/>
+            <rect x="656" y="186" width="20" height="20" rx="4"/><rect x="688" y="186" width="20" height="20" rx="4"/>
+          </g>
+        </g>
+        <!-- 地面 -->
+        <rect x="0" y="288" width="760" height="52" fill="#b8e6c9"/>
+        <ellipse cx="380" cy="302" rx="300" ry="16" fill="#a3dcba"/>
+        <!-- 木 -->
+        <g>
+          <rect x="252" y="238" width="10" height="52" rx="5" fill="#a9744f"/>
+          <circle cx="257" cy="218" r="34" fill="#7ed6a5"/>
+          <rect x="496" y="238" width="10" height="52" rx="5" fill="#a9744f"/>
+          <circle cx="501" cy="218" r="34" fill="#7ed6a5"/>
+        </g>
+        <!-- BOT -->
+        <g>
+          <ellipse cx="380" cy="306" rx="42" ry="8" fill="#8fd0ab"/>
+          <rect x="348" y="216" width="64" height="66" rx="24" fill="#ff8fab"/>
+          <rect x="362" y="238" width="36" height="26" rx="12" fill="#ffd9e4"/>
+          <circle cx="380" cy="186" r="40" fill="#fff3e6"/>
+          <path d="M340 182a40 40 0 0 1 80 0l0-6a40 34 0 0 0-80 0z" fill="#6b4f3a"/>
+          <circle cx="380" cy="142" r="9" fill="#ffd66e"/>
+          <line x1="380" y1="151" x2="380" y2="162" stroke="#6b4f3a" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="365" cy="190" r="5" fill="#263238"/>
+          <circle cx="395" cy="190" r="5" fill="#263238"/>
+          <path d="M370 204q10 8 20 0" fill="none" stroke="#263238" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="350" cy="202" r="7" fill="#ffb3c6"/>
+          <circle cx="410" cy="202" r="7" fill="#ffb3c6"/>
+          <path d="M350 232q-26-6-32-30" fill="none" stroke="#ff8fab" stroke-width="15" stroke-linecap="round"/>
+          <path d="M410 232q28-10 30-38" fill="none" stroke="#ff8fab" stroke-width="15" stroke-linecap="round"/>
+          <rect x="356" y="278" width="16" height="24" rx="8" fill="#e75480"/>
+          <rect x="388" y="278" width="16" height="24" rx="8" fill="#e75480"/>
+        </g>
+        <!-- 吹き出し -->
+        <g font-family="sans-serif" font-weight="700">
+          <rect x="196" y="96" width="128" height="44" rx="22" fill="#ffffff"/>
+          <path d="M292 136l14 20l4-22z" fill="#ffffff"/>
+          <text x="260" y="125" text-anchor="middle" font-size="19" fill="#263238">こんにちは！</text>
+          <rect x="438" y="82" width="150" height="44" rx="22" fill="#ffffff"/>
+          <path d="M462 122l-12 20l-6-22z" fill="#ffffff"/>
+          <text x="513" y="111" text-anchor="middle" font-size="19" fill="#263238">一緒に座ろう♪</text>
+        </g>
+        <!-- ハート -->
+        <g fill="#ff8fab">
+          <path d="M318 84c-6-10-26-6-26 6c0 10 14 16 26 26c12-10 26-16 26-26c0-12-20-16-26-6z"/>
+          <path d="M452 150c-4-7-18-4-18 4c0 7 10 11 18 18c8-7 18-11 18-18c0-8-14-11-18-4z" opacity=".75"/>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <section class="cards">
+    <div class="card">
+      <div class="icon">💬</div>
+      <h2>自然な会話</h2>
+      <p>コマンドの言い方を覚えなくても大丈夫。「一緒に踊ろう」「隣に座って」で伝わります。</p>
+    </div>
+    <div class="card">
+      <div class="icon">🗺️</div>
+      <h2>街を探索</h2>
+      <p>お気に入りの場所を巡回して、うろうろして、人と出会う。Second Lifeの住人として暮らします。</p>
+    </div>
+    <div class="card">
+      <div class="icon">🌱</div>
+      <h2>一緒に成長</h2>
+      <p>相手ごとの会話を覚えて、関係が育っていく。あなたのパートナーとして、少しずつ。</p>
+    </div>
+  </section>
+
+  <section class="band">
+    <h2>ついてきて！ 応援して！</h2>
+    <p>試して、詰まって、教えてくれる人がいると育ちます。<br>
+       不具合や要望はGitHubへ。開発の様子もそこで見られます。</p>
+    <div class="btns">
+      <a class="btn btn-main" href="https://github.com/tunajp/2ndbot/releases/latest">最新版をダウンロード</a>
+      <a class="btn btn-sub" href="https://github.com/tunajp/2ndbot">GitHubで見る</a>
+    </div>
+  </section>
+
+  <section class="note">
+    <h2>始める前に</h2>
+    <ul>
+      <li>まだ<b>開発中</b>です。誰でも簡単に使える完成品ではありません。設定やトラブル対応を、ある程度自分でできる人向けです。</li>
+      <li>必要なもの：Second Lifeの<b>BOT用アカウント</b>（Scripted Agent登録が必須）、<b>AI APIキー</b>（Geminiなど。利用料がかかる場合があります）、そして<b>動かすPC</b>。自分のログイン時に使うだけでもOK、常駐させるならサーバーを用意してください。</li>
+      <li>対応はLinux／Windows。macOS版もありますが実機未検証です。</li>
+      <li>セットアップ手順は<a href="https://github.com/tunajp/2ndbot#インストール">README</a>へ。禁止行為・守ることもそちらに書いてあります。</li>
+    </ul>
+  </section>
+
+  <footer>
+    2ndbot はオープンソース（MIT）です。
+    <a href="https://github.com/tunajp/2ndbot/issues">不具合・要望はこちら</a>
+  </footer>
+</div>
+</body>
+</html>
