@@ -112,7 +112,10 @@ namespace SecondBot.Client {
             if (string.IsNullOrWhiteSpace(name)) return "(empty)";
             string trimmed = name.Trim();
             if (Guid.TryParse(trimmed, out _)) return "(hidden)";
-            var chars = trimmed.Select(c => char.IsWhiteSpace(c) || c == '=' ? '_' : c).ToArray();
+            // 改行・タブ等の空白に加え、ESC等の制御文字も潰す
+            // (外部文字列によるログ注入・表示崩れ防止)。
+            var chars = trimmed.Select(c =>
+                char.IsWhiteSpace(c) || char.IsControl(c) || c == '=' ? '_' : c).ToArray();
             string safe = new string(chars);
             return safe.Length > 64 ? safe.Substring(0, 64) + "..." : safe;
         }
