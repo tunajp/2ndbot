@@ -12,7 +12,7 @@ namespace SecondBot.Client {
             new("help", IntentTier.L0, SecurityTier.Other, "help / ヘルプ (e.g. 何ができるの？ / what can you do?)", true),
             new("manual", IntentTier.L0, SecurityTier.Other, "manual / 説明書 (e.g. 説明書ちょうだい / give me the manual)", true),
             new("version", IntentTier.L0, SecurityTier.Other, "version / バージョン (e.g. バージョン教えて)", true),
-            new("link", IntentTier.L0, SecurityTier.Other, "link to current topic / 話題のリンク (e.g. さっきのリンクちょうだい)", true),
+            new("link", IntentTier.L0, SecurityTier.Other, "link to current topic / 話題のリンク (e.g. さっきのリンクちょうだい / リンク出せる？ / さっきの記事のリンク / 内容知りたいな)", true),
             new("where", IntentTier.L0, SecurityTier.Other, "current location / 現在地 (e.g. 今どこにいるの？ / where are you?)", true),
             new("dance_solo", IntentTier.L1, SecurityTier.Other, "dance alone / 一人で踊る (e.g. 踊って見せて / dance for me)", true),
             new("sit_pad", IntentTier.L1, SecurityTier.Other, "join dance pad / 一緒に踊る (e.g. 一緒に踊ろう / dance with me)", true),

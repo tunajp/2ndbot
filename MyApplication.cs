@@ -31,6 +31,10 @@ namespace SecondBot.Client {
         private bool randomChat;
 
         private bool loiter;
+        // 明示的に「うろうろして」と頼まれたloiterかどうか。
+        // 自律行動のloiterと違い、会話中ガードで止めない
+        // (頼んだ発言そのものが会話中判定を作るため)。
+        private bool explicitLoiter;
         // 姿勢保持: 座る依頼に応じた後は、うろうろ・自律行動で
         // 立ち上がらせて姿勢を崩さない。立つ/止まる/うろうろ/
         // 追従/テレポで解除し、放置固定にならないよう30分で切れる。
@@ -245,6 +249,7 @@ namespace SecondBot.Client {
             this.followTarget = null;
             this.randomChat = true;
             this.loiter = false;
+            this.explicitLoiter = false;
             this.dancing = false;
             this.lastLoiterDateTime = DateTime.Now;
             this.lastChatDateTime = DateTime.Now;
@@ -428,6 +433,7 @@ namespace SecondBot.Client {
             this.loginRetryCts?.Cancel();
             this.voiceProbe?.Dispose();
             this.loiter = false;
+            this.explicitLoiter = false;
             this.stopDance();
             this.updateTimer?.Stop();
             this.mclient.Network.Logout();
@@ -778,6 +784,7 @@ namespace SecondBot.Client {
                     }
                     this.patrol.SuspendForManualMove();
                     this.loiter = false;
+                    this.explicitLoiter = false;
                     this.stopDance();
                     Console.WriteLine("Accepting teleport lure:" + e.IM.FromAgentName);
                     standupcommand.setCurrentAnims(this.currentAnims);
@@ -944,6 +951,7 @@ namespace SecondBot.Client {
                     if (request.Kind == "gotoHomeCommand" && this.home != request.Argument) return false;
                     this.patrol.SuspendForManualMove();
                     this.loiter = false;
+                    this.explicitLoiter = false;
                     this.stopDance();
                     this.dancing = false;
                     this.standupcommand.setCurrentAnims(this.currentAnims);
@@ -1103,6 +1111,7 @@ namespace SecondBot.Client {
         void followCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.ReleasePosture("follow");
             this.loiter = false;
+            this.explicitLoiter = false;
             this.stopDance();
             this.mclient.Self.AutoPilotCancel();
             standupcommand.setCurrentAnims(this.currentAnims);
@@ -1115,6 +1124,7 @@ namespace SecondBot.Client {
             this.ReleasePosture("stop");
             followTarget = null;
             this.loiter = false;
+            this.explicitLoiter = false;
             this.stopDance();
             this.dancing = false;
             standupcommand.setCurrentAnims(this.currentAnims);
@@ -1125,6 +1135,7 @@ namespace SecondBot.Client {
             this.ReleasePosture("teleport");
             this.patrol.SuspendForManualMove();
             this.loiter = false;
+            this.explicitLoiter = false;
             this.stopDance();
             this.dancing = false;
             var arr1 = message.Split(' ');
@@ -1193,6 +1204,7 @@ namespace SecondBot.Client {
         void gotoHomeCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.patrol.SuspendForManualMove();
             this.loiter = false;
+            this.explicitLoiter = false;
             this.stopDance();
             this.dancing = false;
             string mes = "お家へ帰りまーす！";
@@ -1367,6 +1379,7 @@ namespace SecondBot.Client {
 
         private void HoldPosture(string reason) {
             this.loiter = false;
+            this.explicitLoiter = false;
             this.loiterTargetPos = null;
             this.mclient.Self.AutoPilotCancel();
             this.postureHeldUntil = DateTime.Now.AddMinutes(30);
@@ -1389,6 +1402,16 @@ namespace SecondBot.Client {
             this.followTarget = null;
             this.loiterStartRegionPos = this.mclient.Self.SimPosition;
             this.loiter = true;
+            // 自律行動はUUID.Zeroで呼ぶ。相手に頼まれた場合だけ
+            // 明示依頼として会話中ガードを素通りし、すぐ立つ。
+            this.explicitLoiter = fromUUID != UUID.Zero;
+            if (this.explicitLoiter) {
+                Console.WriteLine("loiter: explicit request, bypassing in-conversation guard");
+                this.standupcommand.setCurrentAnims(this.currentAnims);
+                this.standupcommand.Execute(fromUUID, fromName, "", type);
+                // 次のタイマーで移動を始める (LOITER_TIMER待ちにしない)。
+                this.lastLoiterDateTime = DateTime.Now.AddSeconds(-Constants.LOITER_TIMER - 1);
+            }
         }
         void randomCommand(UUID fromUUID, string fromName, string message ,int type) {
             string mes = "";
@@ -1781,6 +1804,7 @@ namespace SecondBot.Client {
                         currentPos.X, currentPos.Y, currentPos.Z) : null;
                 if (patrolTarget != null) {
                     this.loiter = false;
+                    this.explicitLoiter = false;
                     standupcommand.setCurrentAnims(this.currentAnims);
                     standupcommand.Execute(UUID.Zero, "", "", 0);
                     bool ok = this.mclient.Self.TeleportAsync(patrolTarget.Sim,
@@ -1876,13 +1900,16 @@ namespace SecondBot.Client {
             // loiter自体は切り、会話が終わっても座位を崩さない。
             if (this.PostureHeld && this.loiter) {
                 this.loiter = false;
+                this.explicitLoiter = false;
                 if ((DateTime.Now - this.lastLoiterSkipLog).TotalMinutes >= 1) {
                     this.lastLoiterSkipLog = DateTime.Now;
                     Console.WriteLine("loiter: skipped reason=posture-held held=" + this.postureHoldReason);
                 }
             }
             bool loiterInConversation = (DateTime.Now - this.lastIncomingChatDateTime).TotalMinutes < 5;
-            if (this.loiter == true && dancing == false && loiterInConversation) {
+            bool loiterBlockedByConversation = LoiterGate.BlockedByConversation(
+                this.loiter, dancing, loiterInConversation, this.explicitLoiter);
+            if (loiterBlockedByConversation) {
                 // 会話が終わった直後に即ランダム行動しないよう進める。
                 this.lastLoiterDateTime = DateTime.Now;
                 if ((DateTime.Now - this.lastLoiterSkipLog).TotalMinutes >= 1) {
@@ -1890,7 +1917,7 @@ namespace SecondBot.Client {
                     Console.WriteLine("loiter: skipped reason=in-conversation");
                 }
             }
-            if (this.loiter == true && dancing == false && !loiterInConversation) {
+            if (LoiterGate.ShouldRun(this.loiter, dancing, loiterInConversation, this.explicitLoiter)) {
 
                 TimeSpan d = DateTime.Now - this.lastLoiterDateTime;
                 if (d.TotalSeconds > Constants.LOITER_TIMER) {
@@ -1989,7 +2016,8 @@ namespace SecondBot.Client {
             if (!this.mclient.Network.Connected) return;
             bool inConversation = (DateTime.Now - this.lastIncomingChatDateTime).TotalMinutes < 5;
             bool shouldMove = this.loiter && !this.dancing && this.followTarget == null
-                && this.mclient.Self.SittingOn == 0 && !inConversation;
+                && this.mclient.Self.SittingOn == 0
+                && (!inConversation || this.explicitLoiter);
             Vector3 pos = this.mclient.Self.SimPosition;
             if (!shouldMove || pos == Vector3.Zero) {
                 this.stuckWatchSince = DateTime.MinValue;
@@ -2011,6 +2039,7 @@ namespace SecondBot.Client {
             this.lastStuckReturn = DateTime.UtcNow;
             this.stuckWatchSince = DateTime.MinValue;
             this.loiter = false;
+            this.explicitLoiter = false;
             this.mclient.Self.AutoPilotCancel();
             standupcommand.setCurrentAnims(this.currentAnims);
             standupcommand.Execute(UUID.Zero, "", "", 0);
@@ -2066,21 +2095,26 @@ namespace SecondBot.Client {
                     break;
                 case "sit_pad":
                     this.loiter = false;
+                    this.explicitLoiter = false;
                     this.sitDancePad(holdPosture: false);
                     break;
                 case "sit_chair":
                     this.loiter = false;
+                    this.explicitLoiter = false;
                     this.sitChair(holdPosture: false);
                     break;
                 case "stand":
                     this.loiter = false;
+                    this.explicitLoiter = false;
                     this.standCommand(UUID.Zero, "", "", 0);
                     break;
                 case "idle":
                     this.loiter = false;
+                    this.explicitLoiter = false;
                     break;
                 case "build":
                     this.loiter = false;
+                    this.explicitLoiter = false;
                     if (this.buildObject == null) this.buildObject = new BuildObject(this.mclient, this.firstname);
                     this.buildObject.BuildInSandbox(new Vector3(place.X, place.Y, place.Z));
                     break;
