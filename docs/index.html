@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>2ndbot — Second Lifeで、パートナーBOTを育てるプロジェクト</title>
-<meta name="description" content="Second Lifeで、パートナーBOTを育てるオープンソースプロジェクト。自然な会話で一緒に過ごせる存在へ。ついてきて！応援して！">
+<meta name="description" content="Second Lifeで、パートナーBOTを育てるオープンソースプロジェクト。自然な会話で一緒に過ごせる存在へ。完成品じゃない。だから、わくわくする。">
 <style>
   :root{
     --ink:#263238; --sub:#5b6b73; --pink:#ff8fab; --pink-d:#e75480;
@@ -25,6 +25,8 @@
   .lead{color:var(--sub);font-size:clamp(15px,2.6vw,18px);margin:0 auto;max-width:640px}
   .art{margin:26px auto 6px;max-width:760px}
   .art svg{width:100%;height:auto;display:block}
+  .caption{color:var(--sub);font-size:13px;margin:8px 0 0}
+  .caption b{color:var(--pink-d)}
   .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:34px 0}
   @media(max-width:640px){.cards{grid-template-columns:1fr}}
   .card{background:var(--card);border:2px solid var(--line);border-radius:20px;padding:22px 20px;text-align:center}
@@ -100,6 +102,7 @@
           <ellipse cx="380" cy="306" rx="42" ry="8" fill="#8fd0ab"/>
           <rect x="348" y="216" width="64" height="66" rx="24" fill="#ff8fab"/>
           <rect x="362" y="238" width="36" height="26" rx="12" fill="#ffd9e4"/>
+          <g font-family="sans-serif" font-weight="800"><rect x="346" y="266" width="68" height="24" rx="12" fill="#ffffff" stroke="#e75480" stroke-width="2"/><text x="380" y="283" text-anchor="middle" font-size="14" fill="#e75480">立川君</text></g>
           <circle cx="380" cy="186" r="40" fill="#fff3e6"/>
           <path d="M340 182a40 40 0 0 1 80 0l0-6a40 34 0 0 0-80 0z" fill="#6b4f3a"/>
           <circle cx="380" cy="142" r="9" fill="#ffd66e"/>
@@ -116,9 +119,9 @@
         </g>
         <!-- 吹き出し -->
         <g font-family="sans-serif" font-weight="700">
-          <rect x="196" y="96" width="128" height="44" rx="22" fill="#ffffff"/>
+          <rect x="186" y="96" width="148" height="44" rx="22" fill="#ffffff"/>
           <path d="M292 136l14 20l4-22z" fill="#ffffff"/>
-          <text x="260" y="125" text-anchor="middle" font-size="19" fill="#263238">こんにちは！</text>
+          <text x="260" y="125" text-anchor="middle" font-size="19" fill="#263238">ボク、立川君！</text>
           <rect x="438" y="82" width="150" height="44" rx="22" fill="#ffffff"/>
           <path d="M462 122l-12 20l-6-22z" fill="#ffffff"/>
           <text x="513" y="111" text-anchor="middle" font-size="19" fill="#263238">一緒に座ろう♪</text>
@@ -130,6 +133,7 @@
         </g>
       </svg>
     </div>
+    <p class="caption">この子は開発者の相棒、<b>立川君</b>。あなたのBOTは、あなただけの子になります。</p>
   </section>
 
   <section class="cards">
@@ -151,9 +155,8 @@
   </section>
 
   <section class="band">
-    <h2>ついてきて！ 応援して！</h2>
-    <p>試して、詰まって、教えてくれる人がいると育ちます。<br>
-       不具合や要望はGitHubへ。開発の様子もそこで見られます。</p>
+    <h2>完成品じゃない。<br>だから、わくわくする。</h2>
+    <p>できあがったBOTを受け取るのではなく、<br>育っていくところに立ち会う楽しさがあります。<br>試して、笑って、ときどき詰まって。<br>その全部が、あなたの相棒との思い出になります。</p>
     <div class="btns">
       <a class="btn btn-main" href="https://github.com/tunajp/2ndbot/releases/latest">最新版をダウンロード</a>
       <a class="btn btn-sub" href="https://github.com/tunajp/2ndbot">GitHubで見る</a>
