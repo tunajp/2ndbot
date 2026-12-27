@@ -1,0 +1,17 @@
+{
+  "_comment": "自分から話しかける設定です。BOTフォルダへ greet.json としてコピーして編集します。既定は完全オフで、書かれていない項目は既定値のままです。編集は再起動なしで反映されます。壊れたJSONでは即オフになります。",
+  "_comment_distanceMeters": "この距離以内に留まった人が対象。既定10、上限12（設定でも超えられません）。",
+  "_comment_globalIntervalMinutes": "挨拶同士の最短間隔（分）。既定30、下限10。",
+  "_comment_maxHeightDiff": "高さの差がこれを超える相手には声をかけません（床越し・壁越し防止）。既定3、上限5。",
+  "_comment_mode": "off=無効（既定）、shadow=影モード（喋らず greet: ログに「挨拶したはず」だけ残す。まずこれで様子見）、on=公開チャットで短く挨拶する。",
+  "_comment_samePersonDays": "同じ人への挨拶はこの日数空けます。既定7、下限1。無視されても繰り返しません。",
+  "_comment_staySeconds": "対象距離内にこの秒数留まってから挨拶します（通りすがり除外）。既定25、下限10。",
+  "_comment_target": "known=仲いい人・SLフレンド・会話記憶のある人だけ（既定）、anyone=初めての人も対象。",
+  "distanceMeters": 10,
+  "globalIntervalMinutes": 30,
+  "maxHeightDiff": 3,
+  "mode": "off",
+  "samePersonDays": 7,
+  "staySeconds": 25,
+  "target": "known"
+}

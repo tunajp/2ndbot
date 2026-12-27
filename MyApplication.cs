@@ -216,6 +216,10 @@ namespace SecondBot.Client {
         private InventoryListCommand inventorylistcommand;
 
         private Gestures gestures;
+        private GreetConfigStore greetConfig;
+        private GreetHistory greetHistory;
+        private readonly ProactiveGreetTracker greetTracker = new ProactiveGreetTracker();
+        private DateTime lastGreetCheckAt = DateTime.MinValue;
         private SecuritySettingsStore security;
         private SharedMemoryStore sharedFriends;
         private readonly PraiseReaction praiseReaction = new PraiseReaction();
@@ -232,6 +236,9 @@ namespace SecondBot.Client {
             this.security = new SecuritySettingsStore(this.botData.SecurityPath);
             this.sharedFriends = new SharedMemoryStore(this.botData.DirectoryPath);
             this.gestures = new Gestures(this.botData.GesturesPath);
+            this.greetConfig = new GreetConfigStore(this.botData.GreetPath);
+            this.greetHistory = new GreetHistory(
+                System.IO.Path.Combine(this.botData.MemoryDirectory, "greet-history.json"));
             this.memoryWatch = new MemoryWatch(
                 System.IO.Path.Combine(this.botData.LogDirectory, "memory.json"),
                 () => { using var pr = System.Diagnostics.Process.GetCurrentProcess(); return pr.WorkingSet64; },
@@ -1769,6 +1776,65 @@ namespace SecondBot.Client {
                 this.currentAnims.Add(anim);
             }
         }
+        // 自分から話しかける (改善案7番)。既定オフ、greet.json の
+        // mode=shadow で診断ログだけ、mode=on で公開チャットに短く一言。
+        // サンドボックス・混雑・会話中・ダンス中・追従中・姿勢保持中は
+        // 全体抑制し、座っている相手・高さの違う相手には声をかけない。
+        private void CheckProactiveGreet(bool placeAllowsRandom) {
+            var config = this.greetConfig.Current;
+            if (config.Mode == GreetMode.Off) return;
+            DateTime now = DateTime.Now;
+            if (now - this.lastGreetCheckAt < TimeSpan.FromSeconds(5)) return;
+            this.lastGreetCheckAt = now;
+            var sim = this.mclient.Network.CurrentSim;
+            if (!this.mclient.Network.Connected || sim == null) return;
+            string? blocked = null;
+            if (!placeAllowsRandom) blocked = "place";
+            else if (this.quietMode) blocked = "quiet";
+            else if ((now - this.lastIncomingChatDateTime).TotalMinutes < 5) blocked = "in-conversation";
+            else if (this.dancing) blocked = "dancing";
+            else if (this.followTarget != null) blocked = "following";
+            else if (this.PostureHeld) blocked = "posture-held";
+            Vector3 me = this.mclient.Self.SimPosition;
+            var candidates = new List<GreetCandidate>();
+            foreach (var av in sim.ObjectsAvatars.Values) {
+                if (av.ID == this.mclient.Self.AgentID) continue;
+                if (OwnerIdentity.Matches(av.ID, av.Name, this.owner, this.ownerUuid)) continue;
+                double distance = Vector3.Distance(av.Position, me);
+                if (distance > config.DistanceMeters * 1.5) continue;
+                bool known = this.sharedFriends.IsFriend(av.ID)
+                    || this.mclient.Friends.FriendList.ContainsKey(av.ID)
+                    || File.Exists(System.IO.Path.Combine(
+                        this.botData.MemoryDirectory, av.ID.ToString() + ".json"));
+                candidates.Add(new GreetCandidate(av.ID, distance,
+                    Math.Abs(av.Position.Z - me.Z), known, av.ParentID != 0));
+            }
+            var decision = this.greetTracker.Update(
+                now, candidates, config, blocked, this.greetHistory);
+            string? stats = this.greetTracker.StatsDiagnostic(now);
+            if (stats != null) Console.WriteLine(stats);
+            if (decision == null) return;
+            var (candidate, stay) = decision.Value;
+            string kind = candidate.Known ? "known" : "new";
+            string distanceBand = candidate.Distance < 5 ? "<5m"
+                : candidate.Distance < 10 ? "5-10m" : "10m+";
+            // 影モードでも記録を付け、頻度判定が本番と同じになるようにする。
+            this.greetHistory.Record(candidate.Id, now);
+            this.greetTracker.Forget(candidate.Id);
+            if (config.Mode == GreetMode.Shadow) {
+                Console.WriteLine("greet: shadow would-greet kind=" + kind
+                    + " distance=" + distanceBand
+                    + " stay=" + (int)stay + "s");
+                return;
+            }
+            string language = this.lang.Language;
+            string mes = GreetPhrases.Pick(this.lang, language, this.behaviorRandom);
+            if (this.mclient.galMojiMode) mes = this.mclient.GetGalMoji(mes);
+            this.mclient.Say(candidate.Id, mes, 0, 0);
+            this.lastChatDateTime = now;
+            Console.WriteLine("greet: greeted kind=" + kind
+                + " distance=" + distanceBand + " stay=" + (int)stay + "s");
+        }
         private void updateTimer_Elapsed(object? sender, System.Timers.ElapsedEventArgs e) {
             if (this.idletalkcommand != null) {
                 if (this.idletalkcommand.LastChatAt > this.lastChatDateTime) this.lastChatDateTime = this.idletalkcommand.LastChatAt;
@@ -1869,6 +1935,11 @@ namespace SecondBot.Client {
                 }
             } catch (Exception ex) {
                 Console.WriteLine("topic nudge: " + ex.Message);
+            }
+            try {
+                this.CheckProactiveGreet(placeAllowsRandom);
+            } catch (Exception ex) {
+                Console.WriteLine("greet: " + ex.Message);
             }
             if (this.randomChat && !this.quietMode && placeAllowsRandom) {
                 TimeSpan d = DateTime.Now - this.lastChatDateTime;

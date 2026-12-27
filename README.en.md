@@ -392,6 +392,15 @@ The bot writes a short social-media post in its own words, from its own activity
 - At most once a day (at or after 21:00 JST; the hour and interval are configurable, the count is not). Generation uses the same AI as conversation (Gemini/ChatGPT) and counts toward the daily API limit
 - Settings live in `social.json` in the BOT folder (see `samples/social_sample.en.json`). `enabled: false` is the kill switch, and `mode: "off"` also stops it. `mode: "post"` (real posting) is not implemented yet and still only drafts. Edits apply without restart
 
+### greet.json (proactive greetings)
+
+The bot can briefly greet people who stay nearby. **The default is fully off.** Start with shadow mode instead of letting it speak right away.
+
+- Settings live in `greet.json` in the BOT folder (see `samples/greet_sample.en.json`). `mode: "shadow"` never speaks and only logs `greet: shadow would-greet ...`. After a few days, if the distance feels right, `mode: "on"` sends a short canned greeting in public chat (language file `greet.phrases`). It never uses IM
+- By default only close friends, SL friends, and people with conversation memory are greeted (`target: "known"`); use `target: "anyone"` to include newcomers. Only people who stay within range and are not walking away qualify; passersby, seated people, and people at a different height (through floors) are skipped
+- No greetings in sandboxes, crowds, during conversation, dancing, following, or posture hold. There is a minimum interval between greetings and a per-person interval in days; ignored greetings are not repeated. History is kept in `memory/greet-history.json`
+- Distance and frequency have hard caps in code that settings cannot exceed. Broken JSON disables the feature immediately. Edits apply without restart. Suppression statistics are logged every 30 minutes as `greet: suppressed ...` (no names or UUIDs)
+
 ### random-speech.json (random topics) and gestures.json
 
 When things are quiet, the BOT brings up one topic from an RSS feed.
