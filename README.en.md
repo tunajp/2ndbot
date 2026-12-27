@@ -4,7 +4,7 @@ A BOT that lives in Second Life as a resident. Built on
 [LibreMetaverse](https://github.com/cinderblocks/libremetaverse), it chats
 with people nearby using an LLM (Gemini by default).
 
-[日本語版 README](README.md)
+[日本語版 README](README.md) / [Project page](https://tunajp.github.io/2ndbot/?lang=en)
 
 What it can do:
 
