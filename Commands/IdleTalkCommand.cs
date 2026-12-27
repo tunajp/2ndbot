@@ -512,7 +512,8 @@ namespace SecondBot.Client {
         // 「何ができるの？」系を聞かれたら、説明書を直接渡す
         private bool TryHandleManualRequest(UUID fromUUID, string fromName, string message, int type) {
             if (!ContainsKeyword(message, this.lang.Keywords("manualAskCommand"))) return false;
-            this.mclient.Say(fromUUID, this.lang.FormatFor(this.ReplyLanguage(message), "reply.manual_give", this.firstPerson), 0, type);
+            // 渡した旨の発言は CreateNotecardCommand が成功時に言う
+            // (失敗時に渡す約束だけ残らないように。issue #168)。
             new CreateNotecardCommand(this.mclient, this.botData, this.displayName, this.lang).Execute(fromUUID, fromName, message, type);
             if (this.shared.IsFriend(fromUUID)) {
                 this.memory.SetManualVersionOffered(fromUUID, ManualVersion);

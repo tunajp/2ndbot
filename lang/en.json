@@ -77,6 +77,7 @@
   "reply": {
     "apology": "Sorry, I can't quite get my thoughts together right now. Could you say that again?",
     "manual_give": "Here's {0}'s manual. It covers messages and shared notes too.",
+    "manual_failed": "Sorry, I couldn't hand you the manual just now. Wait a little and ask me again, please.",
     "manual_intro": "Nice to meet you, I'm {0} {1}, a Second Life resident and a BOT. I can chat, and I have a manual too. Say \"{1} manual\" if you like. I'll hand you a notecard.",
     "manual_updated": "{0}'s manual has been updated. It covers messages and shared notes too, so say \"{0} manual\" if you like. I'll hand you a notecard.",
     "name_ask_both": "I call you \"{0}\". Your name is read as \"{1}\", right?",

@@ -15,6 +15,29 @@ namespace SecondBot.Client {
             this.lang = lang;
         }
 
+        // 相手へ言う文面。アイテムIDや例外メッセージ等の内部情報は
+        // 絶対に含めない (issue #168)。言語ファイルにキーが無い・
+        // lang 未指定のときは日英の固定文へ落とす。
+        internal static string ManualReplyText(Lang? lang, string language,
+                bool success, string displayName) {
+            string key = success ? "reply.manual_give" : "reply.manual_failed";
+            string fallback = language == "en"
+                ? (success
+                    ? "Here's " + displayName + "'s manual. It covers messages and shared notes too."
+                    : "Sorry, I couldn't hand you the manual just now. Wait a little and ask me again, please.")
+                : (success
+                    ? displayName + "の取扱説明書を渡すね。伝言とか共有メモの使い方も載ってるよ。"
+                    : "ごめん、説明書をうまく渡せなかったや。少し待ってもう一度言ってみてね。");
+            if (lang == null) return fallback;
+            string template = lang.GetFor(language, key);
+            if (template == key) return fallback;
+            try {
+                return string.Format(template, displayName);
+            } catch (FormatException) {
+                return fallback;
+            }
+        }
+
         public override void Execute(UUID fromUUID, string fromName, string message, int type)
         {
             this.Execute(fromUUID, fromName, message, type, null);
@@ -42,16 +65,20 @@ namespace SecondBot.Client {
                 + " file=" + (fromBotFolder ? "bot" : "bundled")
                 + (delivered != language ? " fallbackFrom=" + language : ""));
             if (notecardPath == null) {
-                    string mes = "Notecardのファイルが見つかりません。";
-                    this.mclient.Say(fromUUID, mes, 0, type);
+                    // 詳細はログのみ。相手には生エラーを出さない。
+                    Console.WriteLine("notecard: failed stage=missing language=" + delivered);
+                    this.mclient.Say(fromUUID,
+                        ManualReplyText(this.lang, delivered, false, this.displayName), 0, type);
                     return;
             }
             string fileData;
             try {
                 fileData = File.ReadAllText(notecardPath).Replace("{name}", this.displayName);
             } catch (Exception ex) {
-                    string mes = "Notecardのファイル読み込みに失敗しました。" + ex.Message;
-                    this.mclient.Say(fromUUID, mes, 0, type);
+                    Console.WriteLine("notecard: failed stage=read language=" + delivered
+                        + " error=" + ex.GetType().Name + ": " + ex.Message);
+                    this.mclient.Say(fromUUID,
+                        ManualReplyText(this.lang, delivered, false, this.displayName), 0, type);
                     return;
             }
             AssetNotecard notecard = new AssetNotecard
@@ -93,14 +120,18 @@ namespace SecondBot.Client {
             }
 
             if (finalUploadSuccess) {
-                string mes = notecardItemID.ToString();
-                this.mclient.Say(fromUUID, mes, 0, type);
+                // アイテムIDは言わない (issue #168)。渡した旨の定型文だけ。
+                Console.WriteLine("notecard: delivered language=" + delivered);
+                this.mclient.Say(fromUUID,
+                    ManualReplyText(this.lang, delivered, true, this.displayName), 0, type);
 
                 this.giveItem(notecardItemID, fromUUID, fromName);
                 this.deleteItem(notecardItemID);
             } else {
-                string mes = notecard_message;
-                this.mclient.Say(fromUUID, mes, 0, type);
+                Console.WriteLine("notecard: failed stage=upload language=" + delivered
+                    + " error=" + notecard_message);
+                this.mclient.Say(fromUUID,
+                    ManualReplyText(this.lang, delivered, false, this.displayName), 0, type);
                 return;
             }
         }

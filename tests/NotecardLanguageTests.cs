@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using SecondBot.Client;
 
 // 説明書ノートカードの言語判別・明示要求・ファイル優先順位。
@@ -75,5 +76,31 @@ public static class NotecardLanguageTests {
         } finally {
             Directory.Delete(root, true);
         }
+
+        // 相手へ言う文面に内部情報を含めない (issue #168)。
+        // 成功・失敗とも日英の定型文で、UUID形式やキー名そのものは出ない。
+        var uuidPattern = new Regex(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+        foreach (string code in new[] { "ja", "en" }) {
+            foreach (bool success in new[] { true, false }) {
+                string text = CreateNotecardCommand.ManualReplyText(
+                    lang, code, success, "Tachikawa");
+                Assert.False(uuidPattern.IsMatch(text));
+                Assert.DoesNotContain("reply.manual", text);
+                Assert.DoesNotContain("Exception", text);
+                Assert.True(text.Length > 0);
+            }
+        }
+        Assert.Contains("説明書を渡すね",
+            CreateNotecardCommand.ManualReplyText(lang, "ja", true, "立川君"));
+        Assert.Contains("うまく渡せなかった",
+            CreateNotecardCommand.ManualReplyText(lang, "ja", false, "立川君"));
+        Assert.Contains("couldn't hand you the manual",
+            CreateNotecardCommand.ManualReplyText(lang, "en", false, "Tachikawa"));
+        // lang 未指定でも固定文で返る
+        Assert.Contains("うまく渡せなかった",
+            CreateNotecardCommand.ManualReplyText(null, "ja", false, "立川君"));
+        Assert.Contains("couldn't hand you the manual",
+            CreateNotecardCommand.ManualReplyText(null, "en", false, "Tachikawa"));
     }
 }
