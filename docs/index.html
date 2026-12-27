@@ -49,18 +49,28 @@
   .note b{color:var(--ink)}
   footer{text-align:center;color:var(--sub);font-size:13px;padding:0 0 36px}
   footer a{color:var(--pink-d)}
+  .head-r{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+  .lang{display:flex;border:2px solid var(--line);border-radius:999px;overflow:hidden;background:#fff}
+  .lang button{border:0;background:transparent;padding:4px 12px;font:inherit;font-size:13px;font-weight:700;cursor:pointer;color:var(--sub)}
+  .lang button[aria-pressed="true"]{background:var(--pink);color:#fff}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <div class="logo">2nd<span>bot</span></div>
-    <div class="badge">開発はガンガン進行中！</div>
+    <div class="head-r">
+      <div class="badge" data-i18n="badge">開発はガンガン進行中！</div>
+      <nav class="lang" aria-label="Language">
+        <button type="button" id="lang-ja" aria-pressed="true">日本語</button>
+        <button type="button" id="lang-en" aria-pressed="false">English</button>
+      </nav>
+    </div>
   </header>
 
   <section class="hero">
-    <h1>Second Lifeで、<br><span class="hl">パートナーBOTを育てる</span>プロジェクト</h1>
-    <p class="lead">コマンドを覚えるBOTではなく、<br>自然な会話で一緒に過ごせる存在へ。</p>
+    <h1 data-i18n="h1">Second Lifeで、<br><span class="hl">パートナーBOTを育てる</span>プロジェクト</h1>
+    <p class="lead" data-i18n="lead">コマンドを覚えるBOTではなく、<br>自然な会話で一緒に過ごせる存在へ。</p>
 
     <div class="art" aria-hidden="true">
       <svg viewBox="0 0 760 340" role="img">
@@ -150,10 +160,10 @@
         <g font-family="sans-serif" font-weight="700">
           <rect x="186" y="96" width="148" height="44" rx="22" fill="#ffffff"/>
           <path d="M292 136l14 20l4-22z" fill="#ffffff"/>
-          <text x="260" y="125" text-anchor="middle" font-size="19" fill="#263238">ボク、立川君！</text>
+          <text id="speech1" x="260" y="125" text-anchor="middle" font-size="19" fill="#263238">ボク、立川君！</text>
           <rect x="438" y="82" width="150" height="44" rx="22" fill="#ffffff"/>
           <path d="M462 122l-12 20l-6-22z" fill="#ffffff"/>
-          <text x="513" y="111" text-anchor="middle" font-size="19" fill="#263238">一緒に踊ろう♪</text>
+          <text id="speech2" x="513" y="111" text-anchor="middle" font-size="19" fill="#263238">一緒に踊ろう♪</text>
         </g>
         <!-- ハート -->
         <g fill="#ff8fab">
@@ -162,50 +172,113 @@
         </g>
       </svg>
     </div>
-    <p class="caption">この子は開発者の相棒、立川君。あなたのBOTは、あなただけの子になります。</p>
+    <p class="caption" data-i18n="caption">この子は開発者の相棒、立川君。あなたのBOTは、あなただけの子になります。</p>
   </section>
 
   <section class="cards">
     <div class="card">
       <div class="icon">💬</div>
-      <h2>自然な会話</h2>
-      <p>コマンドの言い方を覚えなくても大丈夫。「一緒に踊ろう」「隣に座って」で伝わります。</p>
+      <h2 data-i18n="card1h">自然な会話</h2>
+      <p data-i18n="card1p">コマンドの言い方を覚えなくても大丈夫。「一緒に踊ろう」「隣に座って」で伝わります。</p>
     </div>
     <div class="card">
       <div class="icon">🗺️</div>
-      <h2>街を探索</h2>
-      <p>お気に入りの場所を巡回して、うろうろして、人と出会う。Second Lifeの住人として暮らします。</p>
+      <h2 data-i18n="card2h">街を探索</h2>
+      <p data-i18n="card2p">お気に入りの場所を巡回して、うろうろして、人と出会う。Second Lifeの住人として暮らします。</p>
     </div>
     <div class="card">
       <div class="icon">🌱</div>
-      <h2>一緒に成長</h2>
-      <p>相手ごとの会話を覚えて、関係が育っていく。あなたのパートナーとして、少しずつ。</p>
+      <h2 data-i18n="card3h">一緒に成長</h2>
+      <p data-i18n="card3p">相手ごとの会話を覚えて、関係が育っていく。あなたのパートナーとして、少しずつ。</p>
     </div>
   </section>
 
   <section class="band">
-    <h2>完成品じゃない。<br>だから、わくわくする。</h2>
-    <p>できあがったBOTを受け取るのではなく、<br>育っていくところに立ち会う楽しさがあります。<br>試して、笑って、ときどき詰まって。<br>その全部が、あなたの相棒との思い出になります。</p>
+    <h2 data-i18n="bandh">完成品じゃない。<br>だから、わくわくする。</h2>
+    <p data-i18n="bandp">できあがったBOTを受け取るのではなく、<br>育っていくところに立ち会う楽しさがあります。<br>試して、笑って、ときどき詰まって。<br>その全部が、あなたの相棒との思い出になります。</p>
     <div class="btns">
-      <a class="btn btn-main" href="https://github.com/tunajp/2ndbot/releases/latest">最新版をダウンロード</a>
-      <a class="btn btn-sub" href="https://github.com/tunajp/2ndbot">GitHubで見る</a>
+      <a class="btn btn-main" href="https://github.com/tunajp/2ndbot/releases/latest" data-i18n="download">最新版をダウンロード</a>
+      <a class="btn btn-sub" href="https://github.com/tunajp/2ndbot" data-i18n="github">GitHubで見る</a>
     </div>
   </section>
 
   <section class="note">
-    <h2>始める前に</h2>
+    <h2 data-i18n="noteh">始める前に</h2>
     <ul>
-      <li>まだ<b>開発中</b>です。誰でも簡単に使える完成品ではありません。設定やトラブル対応を、ある程度自分でできる人向けです。</li>
-      <li>必要なもの：Second Lifeの<b>BOT用アカウント</b>（Scripted Agent登録が必須）、<b>AI APIキー</b>（Geminiなど。利用料がかかる場合があります）、そして<b>動かすPC</b>。自分のログイン時に使うだけでもOK、常駐させるならサーバーを用意してください。</li>
-      <li>対応はLinux／Windows。macOS版もありますが実機未検証です。</li>
-      <li>セットアップ手順は<a href="https://github.com/tunajp/2ndbot#インストール">README</a>へ。禁止行為・守ることもそちらに書いてあります。</li>
+      <li data-i18n="note1">まだ<b>開発中</b>です。誰でも簡単に使える完成品ではありません。設定やトラブル対応を、ある程度自分でできる人向けです。</li>
+      <li data-i18n="note2">必要なもの：Second Lifeの<b>BOT用アカウント</b>（Scripted Agent登録が必須）、<b>AI APIキー</b>（Geminiなど。利用料がかかる場合があります）、そして<b>動かすPC</b>。自分のログイン時に使うだけでもOK、常駐させるならサーバーを用意してください。</li>
+      <li data-i18n="note3">対応はLinux／Windows。macOS版もありますが実機未検証です。</li>
+      <li data-i18n="note4">セットアップ手順は<a id="readme-link" href="https://github.com/tunajp/2ndbot#インストール">README</a>へ。禁止行為・守ることもそちらに書いてあります。</li>
     </ul>
   </section>
 
   <footer>
-    2ndbot はオープンソース（MIT）です。
-    <a href="https://github.com/tunajp/2ndbot/issues">不具合・要望はこちら</a>
+    <span data-i18n="footer">2ndbot はオープンソース（MIT）です。</span>
+    <a href="https://github.com/tunajp/2ndbot/issues" data-i18n="issues">不具合・要望はこちら</a>
   </footer>
 </div>
+<script>
+const I18N={
+ ja:{title:"2ndbot — Second Lifeで、パートナーBOTを育てるプロジェクト",
+  desc:"Second Lifeで、パートナーBOTを育てるオープンソースプロジェクト。自然な会話で一緒に過ごせる存在へ。完成品じゃない。だから、わくわくする。",
+  badge:"開発はガンガン進行中！",
+  h1:'Second Lifeで、<br><span class="hl">パートナーBOTを育てる</span>プロジェクト',
+  lead:"コマンドを覚えるBOTではなく、<br>自然な会話で一緒に過ごせる存在へ。",
+  speech1:"ボク、立川君！",speech2:"一緒に踊ろう♪",
+  caption:"この子は開発者の相棒、立川君。あなたのBOTは、あなただけの子になります。",
+  card1h:"自然な会話",card1p:"コマンドの言い方を覚えなくても大丈夫。「一緒に踊ろう」「隣に座って」で伝わります。",
+  card2h:"街を探索",card2p:"お気に入りの場所を巡回して、うろうろして、人と出会う。Second Lifeの住人として暮らします。",
+  card3h:"一緒に成長",card3p:"相手ごとの会話を覚えて、関係が育っていく。あなたのパートナーとして、少しずつ。",
+  bandh:"完成品じゃない。<br>だから、わくわくする。",
+  bandp:"できあがったBOTを受け取るのではなく、<br>育っていくところに立ち会う楽しさがあります。<br>試して、笑って、ときどき詰まって。<br>その全部が、あなたの相棒との思い出になります。",
+  download:"最新版をダウンロード",github:"GitHubで見る",noteh:"始める前に",
+  note1:"まだ<b>開発中</b>です。誰でも簡単に使える完成品ではありません。設定やトラブル対応を、ある程度自分でできる人向けです。",
+  note2:"必要なもの：Second Lifeの<b>BOT用アカウント</b>（Scripted Agent登録が必須）、<b>AI APIキー</b>（Geminiなど。利用料がかかる場合があります）、そして<b>動かすPC</b>。自分のログイン時に使うだけでもOK、常駐させるならサーバーを用意してください。",
+  note3:"対応はLinux／Windows。macOS版もありますが実機未検証です。",
+  note4:'セットアップ手順は<a id="readme-link" href="https://github.com/tunajp/2ndbot#インストール">README</a>へ。禁止行為・守ることもそちらに書いてあります。',
+  footer:"2ndbot はオープンソース（MIT）です。",issues:"不具合・要望はこちら"},
+ en:{title:"2ndbot — Raise your partner BOT in Second Life",
+  desc:"An open-source project to raise a partner BOT in Second Life: not a BOT you command, but someone to spend time with in natural conversation. Not a finished product — that's what makes it exciting.",
+  badge:"Development in full swing!",
+  h1:'In Second Life,<br><span class="hl">raise your partner BOT</span>',
+  lead:"Not a BOT you have to command —<br>someone to spend time with, in natural conversation.",
+  speech1:"I'm Tachikawa-kun!",speech2:"Let's dance ♪",
+  caption:"This is Tachikawa-kun, the developer's partner. Your BOT will become a companion that's yours alone.",
+  card1h:"Natural conversation",card1p:"No need to memorize command phrasing. Just say \u201clet's dance\u201d or \u201csit next to me.\u201d",
+  card2h:"Explore the town",card2p:"It patrols favorite places, wanders around, and meets people — living as a resident of Second Life.",
+  card3h:"Grow together",card3p:"It remembers conversations with each person, and relationships grow over time. Little by little, as your partner.",
+  bandh:"It's not a finished product.<br>That's what makes it exciting.",
+  bandp:"Instead of receiving a ready-made BOT,<br>you get to watch yours grow up.<br>Try things, laugh, get stuck sometimes —<br>all of it becomes memories with your partner.",
+  download:"Download the latest release",github:"View on GitHub",noteh:"Before you start",
+  note1:"Still <b>under development</b> — not a finished product anyone can use easily. It's for people who can handle some setup and troubleshooting on their own.",
+  note2:"You'll need: a Second Life <b>account for your BOT</b> (Scripted Agent registration is required), an <b>AI API key</b> (such as Gemini; usage fees may apply), and a <b>PC to run it on</b>. Running it only while you're logged in is fine; for an always-on BOT, prepare a server.",
+  note3:"Supported on Linux and Windows. A macOS build exists but is unverified on real hardware.",
+  note4:'See the <a id="readme-link" href="https://github.com/tunajp/2ndbot/blob/main/README.en.md#install">README</a> for setup steps, prohibited behavior, and rules to follow.',
+  footer:"2ndbot is open source (MIT).",issues:"Report issues & requests"}
+};
+function applyLang(lang){
+  const t=I18N[lang]||I18N.ja;
+  document.documentElement.lang=lang;
+  document.title=t.title;
+  document.querySelector('meta[name="description"]').content=t.desc;
+  document.querySelectorAll("[data-i18n]").forEach(el=>{el.innerHTML=t[el.dataset.i18n];});
+  const s1=document.getElementById("speech1"),s2=document.getElementById("speech2");
+  s1.textContent=t.speech1;s2.textContent=t.speech2;
+  s1.setAttribute("font-size",lang==="en"?"15":"19");
+  s2.setAttribute("font-size",lang==="en"?"17":"19");
+  document.getElementById("lang-ja").setAttribute("aria-pressed",lang==="ja");
+  document.getElementById("lang-en").setAttribute("aria-pressed",lang==="en");
+  try{localStorage.setItem("2ndbot-lang",lang);}catch(e){}
+}
+document.getElementById("lang-ja").addEventListener("click",()=>applyLang("ja"));
+document.getElementById("lang-en").addEventListener("click",()=>applyLang("en"));
+(function(){
+  const q=new URLSearchParams(location.search).get("lang");
+  let saved=null; try{saved=localStorage.getItem("2ndbot-lang");}catch(e){}
+  const lang=(q==="en"||q==="ja")?q:(saved==="en"||saved==="ja")?saved:
+    ((navigator.language||"").toLowerCase().startsWith("ja")?"ja":"en");
+  applyLang(lang);
+})();
+</script>
 </body>
 </html>
