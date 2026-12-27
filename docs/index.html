@@ -23,8 +23,8 @@
   h1{font-size:clamp(28px,5.4vw,44px);line-height:1.35;margin:0 0 14px}
   h1 .hl{background:linear-gradient(transparent 62%,#ffd9e4 62%)}
   .lead{color:var(--sub);font-size:clamp(15px,2.6vw,18px);margin:0 auto;max-width:640px}
-  .art{margin:26px auto 6px;max-width:760px}
-  .art svg{width:100%;height:auto;display:block}
+  .art{margin:26px auto 6px;max-width:760px;position:relative}
+  .art img{width:100%;height:auto;display:block;border-radius:28px}
   .caption{color:var(--sub);font-size:13px;margin:8px 0 0}
   .caption b{color:var(--pink-d)}
   .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:34px 0}
@@ -72,105 +72,8 @@
     <h1 data-i18n="h1">Second Lifeで、<br><span class="hl">パートナーBOTを育てる</span>プロジェクト</h1>
     <p class="lead" data-i18n="lead">コマンドを覚えるBOTではなく、<br>自然な会話で一緒に過ごせる存在へ。</p>
 
-    <div class="art" aria-hidden="true">
-      <svg viewBox="0 0 760 340" role="img">
-        <!-- 空 -->
-        <rect x="0" y="0" width="760" height="340" rx="28" fill="#dff4fb"/>
-        <circle cx="672" cy="56" r="30" fill="#ffd66e"/>
-        <g fill="#ffffff" opacity=".9">
-          <ellipse cx="110" cy="58" rx="46" ry="18"/><ellipse cx="142" cy="48" rx="34" ry="16"/>
-          <ellipse cx="540" cy="42" rx="40" ry="15"/><ellipse cx="568" cy="34" rx="28" ry="13"/>
-        </g>
-        <!-- 街並み -->
-        <g>
-          <rect x="36" y="150" width="84" height="140" rx="8" fill="#ffb3c6"/>
-          <rect x="132" y="112" width="96" height="178" rx="8" fill="#a8d8ea"/>
-          <rect x="532" y="122" width="92" height="168" rx="8" fill="#b8e6c9"/>
-          <rect x="636" y="164" width="88" height="126" rx="8" fill="#ffe3a3"/>
-          <g fill="#ffffff" opacity=".85">
-            <rect x="54" y="172" width="20" height="20" rx="4"/><rect x="86" y="172" width="20" height="20" rx="4"/>
-            <rect x="54" y="208" width="20" height="20" rx="4"/><rect x="86" y="208" width="20" height="20" rx="4"/>
-            <rect x="152" y="136" width="22" height="22" rx="4"/><rect x="188" y="136" width="22" height="22" rx="4"/>
-            <rect x="152" y="176" width="22" height="22" rx="4"/><rect x="188" y="176" width="22" height="22" rx="4"/>
-            <rect x="552" y="146" width="22" height="22" rx="4"/><rect x="588" y="146" width="22" height="22" rx="4"/>
-            <rect x="552" y="186" width="22" height="22" rx="4"/><rect x="588" y="186" width="22" height="22" rx="4"/>
-            <rect x="656" y="186" width="20" height="20" rx="4"/><rect x="688" y="186" width="20" height="20" rx="4"/>
-          </g>
-        </g>
-        <!-- 地面 -->
-        <rect x="0" y="288" width="760" height="52" fill="#b8e6c9"/>
-        <ellipse cx="380" cy="302" rx="300" ry="16" fill="#a3dcba"/>
-        <!-- 木 -->
-        <g>
-          <rect x="252" y="238" width="10" height="52" rx="5" fill="#a9744f"/>
-          <circle cx="257" cy="218" r="34" fill="#7ed6a5"/>
-          <rect x="496" y="238" width="10" height="52" rx="5" fill="#a9744f"/>
-          <circle cx="501" cy="218" r="34" fill="#7ed6a5"/>
-        </g>
-        <!-- ウサギの立川君 -->
-        <g>
-          <ellipse cx="380" cy="308" rx="48" ry="8" fill="#8fd0ab"/>
-          <!-- 耳（左はピンと、右はぺたんと） -->
-          <ellipse cx="357" cy="102" rx="14" ry="54" fill="#eef2f5" transform="rotate(-9 357 102)"/>
-          <ellipse cx="357" cy="106" rx="7" ry="40" fill="#ffb3c6" transform="rotate(-9 357 106)"/>
-          <ellipse cx="411" cy="116" rx="14" ry="48" fill="#eef2f5" transform="rotate(42 411 116)"/>
-          <ellipse cx="411" cy="118" rx="7" ry="35" fill="#ffb3c6" transform="rotate(42 411 118)"/>
-          <!-- しっぽ -->
-          <circle cx="336" cy="264" r="17" fill="#ffffff"/>
-          <circle cx="328" cy="256" r="11" fill="#ffffff"/>
-          <!-- 脚と大きな足 -->
-          <rect x="357" y="272" width="16" height="28" rx="8" fill="#546e7a"/>
-          <rect x="387" y="272" width="16" height="28" rx="8" fill="#546e7a"/>
-          <ellipse cx="360" cy="304" rx="22" ry="9" fill="#f7fafc"/>
-          <ellipse cx="402" cy="304" rx="22" ry="9" fill="#f7fafc"/>
-          <path d="M348 300v7M358 299v8M390 299v8M400 300v7" stroke="#cfd8dc" stroke-width="3" stroke-linecap="round"/>
-          <!-- 体（ジャケット） -->
-          <rect x="346" y="210" width="68" height="70" rx="24" fill="#35b5a6"/>
-          <ellipse cx="380" cy="250" rx="20" ry="25" fill="#fff7ea"/>
-          <path d="M380 222v34" stroke="#2a9d8f" stroke-width="4" stroke-linecap="round"/>
-          <!-- 腕（右手で手を振る） -->
-          <path d="M350 230q-22 8-24 32" fill="none" stroke="#35b5a6" stroke-width="15" stroke-linecap="round"/>
-          <circle cx="326" cy="266" r="10" fill="#f7fafc"/>
-          <path d="M410 228q26-12 31-40" fill="none" stroke="#35b5a6" stroke-width="15" stroke-linecap="round"/>
-          <ellipse cx="444" cy="182" rx="11" ry="14" fill="#f7fafc" transform="rotate(18 444 182)"/>
-          <path d="M439 172v10M447 171v11" stroke="#cfd8dc" stroke-width="3" stroke-linecap="round"/>
-          <!-- 名札 -->
-          <g font-family="sans-serif" font-weight="800"><rect x="346" y="258" width="68" height="24" rx="12" fill="#ffffff" stroke="#e75480" stroke-width="2"/><text x="380" y="275" text-anchor="middle" font-size="14" fill="#e75480">立川君</text></g>
-          <!-- 頭 -->
-          <ellipse cx="380" cy="172" rx="37" ry="35" fill="#f7fafc"/>
-          <path d="M362 144q6-12 14-4q4-11 12-3q8-7 12 4q-18-7-38 3z" fill="#eef2f5"/>
-          <ellipse cx="352" cy="186" rx="8" ry="5" fill="#ffb3c6" opacity=".65"/>
-          <ellipse cx="408" cy="186" rx="8" ry="5" fill="#ffb3c6" opacity=".65"/>
-          <circle cx="365" cy="168" r="5" fill="#263238"/>
-          <circle cx="395" cy="168" r="5" fill="#263238"/>
-          <circle cx="367" cy="166" r="1.8" fill="#ffffff"/>
-          <circle cx="397" cy="166" r="1.8" fill="#ffffff"/>
-          <path d="M356 156q8-5 16-1M388 155q8-4 16 1" fill="none" stroke="#90a4ae" stroke-width="3.5" stroke-linecap="round"/>
-          <!-- 口元 -->
-          <ellipse cx="380" cy="190" rx="19" ry="13" fill="#ffffff"/>
-          <ellipse cx="380" cy="184" rx="6" ry="4.5" fill="#e75480"/>
-          <path d="M380 188v5M380 193q-6 6-13 2M380 193q6 6 13 2" fill="none" stroke="#263238" stroke-width="3" stroke-linecap="round"/>
-          <rect x="374" y="196" width="12" height="10" rx="3" fill="#ffffff" stroke="#cfd8dc" stroke-width="2"/>
-          <path d="M380 197v8" stroke="#cfd8dc" stroke-width="2"/>
-          <!-- スカーフ -->
-          <rect x="350" y="202" width="60" height="17" rx="8.5" fill="#ff8fab"/>
-          <rect x="396" y="214" width="15" height="32" rx="7.5" fill="#e75480" transform="rotate(10 403 230)"/>
-        </g>
-        <!-- 吹き出し -->
-        <g font-family="sans-serif" font-weight="700">
-          <rect x="186" y="96" width="148" height="44" rx="22" fill="#ffffff"/>
-          <path d="M292 136l14 20l4-22z" fill="#ffffff"/>
-          <text id="speech1" x="260" y="125" text-anchor="middle" font-size="19" fill="#263238">ボク、立川君！</text>
-          <rect x="438" y="82" width="150" height="44" rx="22" fill="#ffffff"/>
-          <path d="M462 122l-12 20l-6-22z" fill="#ffffff"/>
-          <text id="speech2" x="513" y="111" text-anchor="middle" font-size="19" fill="#263238">一緒に踊ろう♪</text>
-        </g>
-        <!-- ハート -->
-        <g fill="#ff8fab">
-          <path d="M318 84c-6-10-26-6-26 6c0 10 14 16 26 26c12-10 26-16 26-26c0-12-20-16-26-6z"/>
-          <path d="M452 150c-4-7-18-4-18 4c0 7 10 11 18 18c8-7 18-11 18-18c0-8-14-11-18-4z" opacity=".75"/>
-        </g>
-      </svg>
+    <div class="art">
+      <img src="hero-collage.svg" width="1600" height="920" alt="Second Lifeで踊る立川君のコラージュ写真。「ボク、立川君！」「一緒に踊ろう♪」の吹き出し付き">
     </div>
     <p class="caption" data-i18n="caption">この子は開発者の相棒、立川君。あなたのBOTは、あなただけの子になります。</p>
   </section>
@@ -224,7 +127,6 @@ const I18N={
   badge:"開発はガンガン進行中！",
   h1:'Second Lifeで、<br><span class="hl">パートナーBOTを育てる</span>プロジェクト',
   lead:"コマンドを覚えるBOTではなく、<br>自然な会話で一緒に過ごせる存在へ。",
-  speech1:"ボク、立川君！",speech2:"一緒に踊ろう♪",
   caption:"この子は開発者の相棒、立川君。あなたのBOTは、あなただけの子になります。",
   card1h:"自然な会話",card1p:"コマンドの言い方を覚えなくても大丈夫。「一緒に踊ろう」「隣に座って」で伝わります。",
   card2h:"街を探索",card2p:"お気に入りの場所を巡回して、うろうろして、人と出会う。Second Lifeの住人として暮らします。",
@@ -242,7 +144,6 @@ const I18N={
   badge:"Development in full swing!",
   h1:'In Second Life,<br><span class="hl">raise your partner BOT</span>',
   lead:"Not a BOT you have to command —<br>someone to spend time with, in natural conversation.",
-  speech1:"I'm Tachikawa-kun!",speech2:"Let's dance ♪",
   caption:"This is Tachikawa-kun, the developer's partner. Your BOT will become a companion that's yours alone.",
   card1h:"Natural conversation",card1p:"No need to memorize command phrasing. Just say \u201clet's dance\u201d or \u201csit next to me.\u201d",
   card2h:"Explore the town",card2p:"It patrols favorite places, wanders around, and meets people — living as a resident of Second Life.",
@@ -262,10 +163,6 @@ function applyLang(lang){
   document.title=t.title;
   document.querySelector('meta[name="description"]').content=t.desc;
   document.querySelectorAll("[data-i18n]").forEach(el=>{el.innerHTML=t[el.dataset.i18n];});
-  const s1=document.getElementById("speech1"),s2=document.getElementById("speech2");
-  s1.textContent=t.speech1;s2.textContent=t.speech2;
-  s1.setAttribute("font-size",lang==="en"?"15":"19");
-  s2.setAttribute("font-size",lang==="en"?"17":"19");
   document.getElementById("lang-ja").setAttribute("aria-pressed",lang==="ja");
   document.getElementById("lang-en").setAttribute("aria-pressed",lang==="en");
   try{localStorage.setItem("2ndbot-lang",lang);}catch(e){}
