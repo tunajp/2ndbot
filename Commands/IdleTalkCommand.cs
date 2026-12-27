@@ -42,6 +42,9 @@ namespace SecondBot.Client {
         private int executingL2;
         internal Task LastL2Execution { get; private set; } = Task.CompletedTask;
         private readonly IntentCooldown intentCooldown = new();
+        // denied時の追いメッセージ連投対策 (同じ相手へ60秒に1回まで)。
+        private readonly Dictionary<string, DateTime> intentCorrectionAt = new();
+        private readonly object intentCorrectionGate = new();
         public string IntentMode = "tag";
 
         // オーナーのアカウント名。返信間隔の制限から外す (MyApplicationが設定)。
@@ -898,7 +901,7 @@ namespace SecondBot.Client {
                 this.SendReply(fromUUID, ja ? "今の依頼が終わってから、もう一度頼んでね。" : "Please ask again when the current request finishes.", type, false);
                 return true;
             }
-            if (!this.intentCooldown.TryAcquire(definition, fromUUID.ToString(), DateTime.UtcNow)) {
+            if (!this.intentCooldown.TryAcquire(definition, fromUUID.ToString(), DateTime.UtcNow, speaker, this.securitySettings.Current)) {
                 Interlocked.Exchange(ref this.executingL2, 0);
                 Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source, "denied", "cooldown"));
                 this.SendReply(fromUUID, ja ? "少し待ってからもう一度頼んでね。" : "Please wait a little before asking again.", type, false);
@@ -1243,6 +1246,19 @@ namespace SecondBot.Client {
                     && (answer.Contains("[[intent:") || answer.Contains("[[action:"))) {
                 Console.WriteLine(IntentCatalog.Diagnostic("", null, type, selected.Source, "denied", "invalid-tag"));
             }
+            // タグ漏れの受け皿: 指名・IMなど宛先が成立した発言で
+            // タグも判定AIの選択も無い場合だけ、決定的パターンで
+            // 座る系意図へ倒す。権限・確認等の検証は従来どおり。
+            if (!isVoice && !maySkip && selected.Candidate == null) {
+                var fallback = SitIntentFallback.Classify(message, this.IntentBotNames);
+                if (fallback.Kind != null) {
+                    Console.WriteLine("intent: missed kind=" + fallback.Kind
+                        + " result=fallback reason=" + fallback.Reason);
+                    selected = new IntentSelection(new IntentCandidate(fallback.Kind), "fallback-pattern");
+                } else if (fallback.Reason != "none") {
+                    Console.WriteLine("intent: missed kind=sit result=missed reason=" + fallback.Reason);
+                }
+            }
             try {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (cleaned.Length == 0) cleaned = this.lang.GetFor(this.ReplyLanguage(message), "reply.empty_fallback");
@@ -1270,11 +1286,12 @@ namespace SecondBot.Client {
                     : !definition.Conversational ? "not-enabled"
                     : definition.Tier == IntentTier.L2 && (this.PrepareL2 == null || this.ExecuteL2 == null) ? "no-handler"
                     : definition.Tier < IntentTier.L2 && this.OnNaturalAction == null ? "no-handler"
-                    : definition.Tier == IntentTier.L1 && !this.intentCooldown.TryAcquire(definition, fromUUID.ToString(), DateTime.UtcNow) ? "cooldown"
+                    : definition.Tier == IntentTier.L1 && !this.intentCooldown.TryAcquire(definition, fromUUID.ToString(), DateTime.UtcNow, speaker, this.securitySettings.Current) ? "cooldown"
                     : null;
                 if (reason != null) {
                     Console.WriteLine(IntentCatalog.Diagnostic(selected.Candidate.Kind, definition, type, selected.Source, "denied", reason));
                     if (reason == "permission") this.OnIntentDenied?.Invoke(fromUUID, message);
+                    else this.SendIntentCorrection(fromUUID, message, type, reason);
                     return;
                 }
                 if (definition!.Tier == IntentTier.L2) {
@@ -1351,6 +1368,31 @@ namespace SecondBot.Client {
                     throw;
                 }
             }
+        }
+
+        // 返答で「座るね」等と言いながら実行されなかった食い違いを
+        // 短く訂正する。権限deniedは従来の拒否返信に任せ、ここでは
+        // 送らない (二重送信と判定基準の漏洩を避ける)。
+        // 連打で訂正自体がスパムにならないよう同じ相手へ60秒に1回まで。
+        private void SendIntentCorrection(UUID fromUUID, string message, int type, string reason) {
+            lock (this.intentCorrectionGate) {
+                string key = fromUUID.ToString();
+                DateTime now = DateTime.UtcNow;
+                if (this.intentCorrectionAt.TryGetValue(key, out var last)
+                        && now - last < TimeSpan.FromSeconds(60)) return;
+                this.intentCorrectionAt[key] = now;
+                if (this.intentCorrectionAt.Count > 256) {
+                    foreach (string stale in this.intentCorrectionAt
+                            .Where(pair => now - pair.Value >= TimeSpan.FromSeconds(60))
+                            .Select(pair => pair.Key).ToArray())
+                        this.intentCorrectionAt.Remove(stale);
+                }
+            }
+            bool ja = this.ReplyLanguage(message) == "ja";
+            this.SendReply(fromUUID, reason == "cooldown"
+                ? (ja ? "ごめん、少し待ってからもう一度頼んでね。" : "Sorry, please wait a little and ask again.")
+                : (ja ? "ごめん、今はできなかったよ。" : "Sorry, I couldn't do that just now."),
+                type, false);
         }
 
         // Decision (意図判定・座る候補選択) の消費を日次API上限へ

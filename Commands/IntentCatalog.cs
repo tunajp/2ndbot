@@ -16,11 +16,11 @@ namespace SecondBot.Client {
             new("where", IntentTier.L0, SecurityTier.Other, "current location / 現在地 (e.g. 今どこにいるの？ / where are you?)", true),
             new("dance_solo", IntentTier.L1, SecurityTier.Other, "dance alone / 一人で踊る (e.g. 踊って見せて / dance for me)", true),
             new("sit_pad", IntentTier.L1, SecurityTier.Other, "join dance pad / 一緒に踊る (e.g. 一緒に踊ろう / dance with me)", true),
-            new("sit_chair", IntentTier.L1, SecurityTier.Other, "sit on a nearby chair in general, no specific object indicated / 近くの椅子に座る (e.g. 椅子に座って / sit on a chair)", true),
+            new("sit_chair", IntentTier.L1, SecurityTier.Other, "sit on a nearby chair in general, ONLY when no specific seat or position is indicated; if a seat/position is indicated (next to me, on my right/left, that chair) use sitCommand instead / 近くの椅子に座る一般形のみ、席や位置の指定があればsitCommand (e.g. 椅子に座って / sit on a chair)", true),
             new("stand", IntentTier.L1, SecurityTier.Other, "stand / 立つ (e.g. 立って / 立とうか / stand up with me)", true),
             new("loiter", IntentTier.L1, SecurityTier.Other, "wander / うろうろ (e.g. うろうろしてきて / 散歩しよう / take a walk with me)", true),
             new("stop", IntentTier.L1, SecurityTier.Other, "stop / 止まる (e.g. 止まって / 待って / stop, wait)", true),
-            new("rest", IntentTier.L1, SecurityTier.Other, "rest or sit down to relax, no specific seat / 休む・座って休む (e.g. 疲れたから座ろうか / 座って休もう / ちょっと休憩しよう / 一緒に座ろう / sit and rest with me)", true),
+            new("rest", IntentTier.L1, SecurityTier.Other, "rest or sit down to relax, ONLY when no specific seat or position is indicated; 隣/横/右隣/左隣など位置指定があればsitCommand / 席指定なしで休む・座って休む (e.g. 疲れたから座ろうか / 座って休もう / ちょっと休憩しよう / 一緒に座ろう / sit and rest with me)", true),
             new("gal_on", IntentTier.L1, SecurityTier.Other, "turn gal-moji on / ギャル文字ON (e.g. ギャル文字にして)", true),
             new("gal_off", IntentTier.L1, SecurityTier.Other, "turn gal-moji off / ギャル文字OFF (e.g. ギャル文字やめて)", true),
             new("followCommand", IntentTier.L2, SecurityTier.Friend, "follow the speaker / 話者に追従 (e.g. こっち来て / ついてきて / come here, follow me)", true),
@@ -31,7 +31,7 @@ namespace SecondBot.Client {
             new("randomCommand", IntentTier.L2, SecurityTier.Friend, "turn random speech on or off / ランダム発言の切替 (e.g. ランダム発言止めて)", true),
             new("attachCommand", IntentTier.L2, SecurityTier.Friend, "attach an item / アイテム装着 (e.g. ○○を付けて)", true),
             new("detachCommand", IntentTier.L2, SecurityTier.Friend, "detach an item / アイテム解除 (e.g. ○○を外して)", true),
-            new("sitCommand", IntentTier.L2, SecurityTier.Friend, "sit on a specific indicated object / 指定した物に座る (e.g. あれに座って / 隣の椅子に座って / そのソファに座って / sit on that chair)", true),
+            new("sitCommand", IntentTier.L2, SecurityTier.Friend, "sit on a specific indicated object or seat position relative to the speaker / 指定した物・話者基準の位置の席に座る (e.g. あれに座って / 隣の椅子に座って / ボクの横の椅子に座って / 右隣の椅子に座れない？ / 左隣に座って / そのソファに座って / sit on the chair next to me / sit on my right)", true),
             new("channelChatCommand", IntentTier.L2Plus, SecurityTier.Owner, ""),
             new("buttonClickCommand", IntentTier.L2Plus, SecurityTier.Owner, ""),
             new("appearanceCommand", IntentTier.L2Plus, SecurityTier.Owner, ""),
@@ -142,18 +142,35 @@ namespace SecondBot.Client {
     }
 
     internal sealed class IntentCooldown {
+        // 姿勢系 (座る・立つ) は会話中の訂正依頼 (座り直し) が
+        // 自然に続くため、一般の意図より短いクールダウンにする。
+        // 全体クールダウンは複数人の交互連打対策として短く残す。
+        internal static bool IsPosture(string kind) =>
+            kind is "rest" or "sit_chair" or "sit_pad" or "stand" or "sitCommand";
+
         private DateTime lastAction = DateTime.MinValue;
         private readonly Dictionary<string, DateTime> lastPerson = new();
         private readonly Dictionary<string, DateTime> lastKind = new();
         private readonly object gate = new();
 
-        internal bool TryAcquire(IntentDefinition intent, string person, DateTime now) {
+        internal bool TryAcquire(IntentDefinition intent, string person, DateTime now,
+                SecurityTier speaker = SecurityTier.Other, SecuritySettings? settings = null) {
             lock (this.gate) {
-                if (now - this.lastAction < TimeSpan.FromSeconds(30)
-                    || (this.lastPerson.TryGetValue(person, out var last)
-                        && now - last < TimeSpan.FromSeconds(60))
+                bool posture = IsPosture(intent.Kind);
+                int personSeconds = posture
+                    ? settings?.PostureCooldownSecondsValue ?? SecuritySettings.DefaultPostureCooldownSeconds
+                    : settings?.IntentCooldownSecondsValue ?? SecuritySettings.DefaultIntentCooldownSeconds;
+                // 仲いい人は半分、オーナーは免除 (記録は残し、他者の
+                // 全体・種類クールダウンには数える)。
+                if (speaker == SecurityTier.Friend) personSeconds /= 2;
+                int globalSeconds = posture ? 10 : 30;
+                int kindSeconds = posture ? Math.Min(intent.CooldownSeconds, 10) : intent.CooldownSeconds;
+                bool blocked = now - this.lastAction < TimeSpan.FromSeconds(globalSeconds)
+                    || (personSeconds > 0 && this.lastPerson.TryGetValue(person, out var last)
+                        && now - last < TimeSpan.FromSeconds(personSeconds))
                     || (this.lastKind.TryGetValue(intent.Kind, out var lastForKind)
-                        && now - lastForKind < TimeSpan.FromSeconds(intent.CooldownSeconds))) return false;
+                        && now - lastForKind < TimeSpan.FromSeconds(kindSeconds));
+                if (blocked && speaker != SecurityTier.Owner) return false;
                 this.lastAction = now;
                 this.lastPerson[person] = now;
                 this.lastKind[intent.Kind] = now;

@@ -64,6 +64,23 @@ namespace SecondBot.Client {
             Math.Max(0, this.DailyApiLimit
                 ?? ReplyRateLimiter.DefaultDailyApiLimit);
 
+        // 会話意図の同一相手クールダウン (秒)。既定60、0で無効。
+        // 姿勢系 (座る・立つ) は座り直し等の訂正依頼が続くため
+        // 別枠で既定15。仲いい人は半分、オーナーは免除。
+        // 負値は安全側の既定へ倒す。
+        public const int DefaultIntentCooldownSeconds = 60;
+        public const int DefaultPostureCooldownSeconds = 15;
+        public int? IntentCooldownSeconds { get; set; }
+        public int? PostureCooldownSeconds { get; set; }
+
+        public int IntentCooldownSecondsValue =>
+            this.IntentCooldownSeconds is int v && v >= 0
+                ? Math.Min(v, 3600) : DefaultIntentCooldownSeconds;
+
+        public int PostureCooldownSecondsValue =>
+            this.PostureCooldownSeconds is int v && v >= 0
+                ? Math.Min(v, 3600) : DefaultPostureCooldownSeconds;
+
         internal static bool DefaultAllowed(SecurityTier tier, SecurityAction action) =>
             tier switch {
                 SecurityTier.Owner => true,

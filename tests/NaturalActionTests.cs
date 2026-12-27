@@ -22,9 +22,11 @@ public class NaturalActionTests {
         var stand = IntentCatalog.Find("stand")!;
         Assert.True(first.TryAcquire(stand, "a", now));
         Assert.True(second.TryAcquire(stand, "a", now));
-        Assert.False(first.TryAcquire(stand, "b", now.AddSeconds(29)));
-        Assert.False(first.TryAcquire(stand, "a", now.AddSeconds(59)));
-        Assert.True(first.TryAcquire(stand, "a", now.AddSeconds(60)));
+        // stand は姿勢系: 全体10秒・同一相手15秒 (座り直し等の
+        // 訂正依頼を通すため一般意図より短い)
+        Assert.False(first.TryAcquire(stand, "b", now.AddSeconds(9)));
+        Assert.False(first.TryAcquire(stand, "a", now.AddSeconds(14)));
+        Assert.True(first.TryAcquire(stand, "a", now.AddSeconds(15)));
         Assert.True(second.TryAcquire(stand, "b", now.AddMinutes(2)));
     }
 
