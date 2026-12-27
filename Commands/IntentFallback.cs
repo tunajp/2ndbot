@@ -51,5 +51,17 @@ namespace SecondBot.Client {
             if (restExpression.IsMatch(text)) return new Result("rest", "rest-sit");
             return new Result("sit_chair", "plain-sit");
         }
+
+        // 座る表現は無いが席・方向の言葉だけある発言か
+        // (「右の椅子がいいな」)。一般発言では実行せず、診断ログ
+        // reason=no-sit-expression の材料にだけ使う。明確化待ち中の
+        // 答えとして拾うのは SitClarification 側。
+        internal static bool HasSeatOrDirection(string message) {
+            string text = (message ?? "").Trim();
+            return text.Length is > 0 and <= 40
+                && !sitExpression.IsMatch(text)
+                && !excluded.IsMatch(text)
+                && positionOrSeat.IsMatch(text);
+        }
     }
 }

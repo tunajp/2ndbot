@@ -306,12 +306,71 @@ public class IntentProviderTests {
         fixture.Handler.SitChoice = "c1";
         fixture.Talk.SitCandidates = (_, _, _) =>
             Task.FromResult(SitSnapshot(("Chair A", 3, 3), ("Chair B", 3.5, 3.5)));
-        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "右の椅子に座って", 1, false);
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "あれに座って", 1, false);
         Assert.Empty(fixture.Executed);
         Assert.Contains(fixture.Replies, r => r.Contains("Chair B"));
         Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "はい", 1));
         await fixture.Talk.LastL2Execution;
         Assert.Equal(new[] { "sitCommand:candidate" }, fixture.Executed);
+    }
+
+    private static SitCandidateSelection.Snapshot SitSnapshotDir(
+            params (string Name, double Speaker, string Direction)[] items) {
+        var candidates = items.Select((item, i) =>
+            new SitCandidateSelection.Candidate("c" + i,
+                new UUID("33333333-3333-3333-3333-33333333333" + i), (uint)(10 + i),
+                item.Name, "seat", item.Speaker + 1, item.Speaker,
+                item.Direction, item.Direction)).ToArray();
+        return new SitCandidateSelection.Snapshot(candidates, items.Length, 0, 0,
+            items.Length, items.Length, null, items.Length);
+    }
+
+    // 実地の通し: 「横の椅子に座って」→聞き返し→「ボクの右の椅子が
+    // いいな」→候補確定→確認→実行。タグ漏れ受け皿+保留+方向判定。
+    [Theory]
+    [InlineData(ChatApi.gemini)]
+    [InlineData(ChatApi.chatgpt)]
+    public async Task SitClarificationAnswerReachesConfirmation(ChatApi api) {
+        using var fixture = new Fixture(api, "tag", "いいよ！横の椅子に座るね！", "none");
+        fixture.Talk.SitCandidates = (_, _, _) => Task.FromResult(SitSnapshotDir(
+            ("Chair Right", 1.2, "right"), ("Chair Left", 1.3, "left"),
+            ("Chair Far Right", 3.0, "right")));
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "横の椅子に座って", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.Contains(fixture.Replies, r => r.Contains("迷っちゃう"));
+        Assert.True(fixture.Talk.HandleIntentConfirmation(
+            fixture.Person, "Owner", "ボクの右の椅子がいいな", 1));
+        await fixture.Talk.LastSitClarification;
+        Assert.Contains(fixture.Replies, r => r.Contains("Chair Right"));
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "はい", 1));
+        await fixture.Talk.LastL2Execution;
+        Assert.Equal(new[] { "sitCommand:candidate" }, fixture.Executed);
+    }
+
+    // 方向指定が最初からあれば判定AIなしでコード判定が確定する。
+    [Fact]
+    public async Task SitDirectionCodeDeterminedWithoutDecision() {
+        using var fixture = new Fixture(ChatApi.chatgpt, "tag", "いいよ！", "none");
+        fixture.Talk.SitCandidates = (_, _, _) => Task.FromResult(SitSnapshotDir(
+            ("Chair Right", 1.2, "right"), ("Chair Left", 1.3, "left"),
+            ("Chair Far Right", 3.0, "right")));
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "右の椅子に座って", 1, false);
+        Assert.Contains(fixture.Replies, r => r.Contains("Chair Right"));
+        Assert.DoesNotContain(fixture.Replies, r => r.Contains("迷っちゃう"));
+    }
+
+    // 明確化待ち中の否定で破棄され、その後の方向答えは拾わない。
+    [Fact]
+    public async Task SitClarificationNegativeDiscardsPending() {
+        using var fixture = new Fixture(ChatApi.chatgpt, "tag", "いいよ！", "none");
+        fixture.Talk.SitCandidates = (_, _, _) => Task.FromResult(SitSnapshotDir(
+            ("Chair Right", 1.2, "right"), ("Chair Left", 1.3, "left")));
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "横の椅子に座って", 1, false);
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "やめて", 1));
+        Assert.Contains(fixture.Replies, r => r.Contains("やめておく"));
+        Assert.False(fixture.Talk.HandleIntentConfirmation(
+            fixture.Person, "Owner", "右の椅子がいいな", 1));
+        Assert.Empty(fixture.Executed);
     }
 
     // 候補がなければ聞き返し、確認は作らない。

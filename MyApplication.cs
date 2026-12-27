@@ -2182,19 +2182,27 @@ namespace SecondBot.Client {
             Vector3 botPosition = this.mclient.Self.SimPosition;
             Avatar? speaker = avatars.FirstOrDefault(a => a.ID == fromUUID);
             Vector3? speakerPosition = speaker?.Position;
-            // 名前取得は近い順に上限件数まで。キャッシュ命中分は
-            // 取得し直さない。
-            var nearby = prims
+            // 名前取得はリンクセット多様性+話者/BOT近傍優先で上限
+            // 件数まで (近い順だけだと装飾プリムで枠が埋まり実在の
+            // 椅子の名前が取れない)。キャッシュ命中分は取得し直さない。
+            var nearbyAll = prims
                 .Where(p => resolved.TryGetValue(p.LocalID, out var r)
                     && r.Resolved && !r.Attached
                     && Vector3.Distance(new Vector3(r.X, r.Y, r.Z), botPosition)
                         <= SitCandidateSelection.MaxBotDistance)
-                .OrderBy(p => {
-                    var r = resolved[p.LocalID];
-                    return Vector3.Distance(new Vector3(r.X, r.Y, r.Z), botPosition);
-                })
-                .Take(SitCandidateSelection.MaxNameFetch)
                 .ToList();
+            var fetchIds = new HashSet<uint>(SitCandidateSelection.SelectNameFetch(
+                nearbyAll.Select(p => {
+                    var r = resolved[p.LocalID];
+                    var pos = new Vector3(r.X, r.Y, r.Z);
+                    return new SitCandidateSelection.NameFetchInput(
+                        p.LocalID, RootOf(p),
+                        Vector3.Distance(pos, botPosition),
+                        speakerPosition == null ? null
+                            : Vector3.Distance(pos, speakerPosition.Value));
+                }).ToList(),
+                SitCandidateSelection.MaxNameFetch));
+            var nearby = nearbyAll.Where(p => fetchIds.Contains(p.LocalID)).ToList();
             var names = new Dictionary<UUID, string>();
             var missing = new List<Primitive>();
             lock (this.sitNameCacheGate) {
