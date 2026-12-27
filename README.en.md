@@ -369,6 +369,18 @@ JSON keeps the previous settings.
   default 400, 0 disables it; resets at midnight Japan time). Once
   reached, the BOT stops replying. Throttling and cap hits are logged
   as `rate limit:` lines
+- Conversational intent execution has a per-person cooldown
+  (`intentCooldownSeconds`, default 60 seconds, 0 disables it).
+  Posture intents (sit/stand) use a shorter separate cooldown
+  (`postureCooldownSeconds`, default 15 seconds, 0 disables it) so
+  corrections like sitting again go through; friends get half and
+  the owner is exempt. A short global cooldown remains against
+  alternating spam from several people. When a cooldown or similar
+  gate blocks execution after the reply, a short correction is sent
+  once (at most once per 60 seconds per person). After sitting on
+  request the BOT holds its posture and wandering/autonomous
+  behavior will not stand it up (released by stand/stop/wander/
+  follow/teleport, or automatically after 30 minutes)
 
 ### social.json (the bot's own social-media post drafts)
 

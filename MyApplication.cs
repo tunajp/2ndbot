@@ -31,6 +31,12 @@ namespace SecondBot.Client {
         private bool randomChat;
 
         private bool loiter;
+        // 姿勢保持: 座る依頼に応じた後は、うろうろ・自律行動で
+        // 立ち上がらせて姿勢を崩さない。立つ/止まる/うろうろ/
+        // 追従/テレポで解除し、放置固定にならないよう30分で切れる。
+        private DateTime postureHeldUntil = DateTime.MinValue;
+        private string postureHoldReason = "";
+        private DateTime lastLoiterSkipLog = DateTime.MinValue;
         private Patrol patrol;
         private BuildObject buildObject;
         private MemoryWatch memoryWatch;
@@ -971,6 +977,7 @@ namespace SecondBot.Client {
                     this.standupcommand.Execute(fromUUID, fromName, "", type);
                     this.mclient.Self.RequestSit(prepared.Target, Vector3.Zero);
                     this.mclient.Self.Sit();
+                    this.HoldPosture("sitCommand");
                     return true;
                 default:
                     return false;
@@ -1051,6 +1058,7 @@ namespace SecondBot.Client {
             UUID target = new UUID(target_uuid_string);
             this.mclient.Self.RequestSit(target, Vector3.Zero);
             this.mclient.Self.Sit();
+            this.HoldPosture("sitCommand");
         }
         void touchCommand(UUID fromUUID, string fromName, string message ,int type) {
             var arr1 = message.Split(' ');
@@ -1085,12 +1093,15 @@ namespace SecondBot.Client {
             UUID target = new UUID(target_uuid_string);
             this.mclient.Self.RequestSit(target, Vector3.Zero);
             this.mclient.Self.Sit();
+            this.HoldPosture("rest");
         }
         void standCommand(UUID fromUUID, string fromName, string message ,int type) {
+            this.ReleasePosture("stand");
             standupcommand.setCurrentAnims(this.currentAnims);
             standupcommand.Execute(fromUUID, fromName, message, type);
         }
         void followCommand(UUID fromUUID, string fromName, string message ,int type) {
+            this.ReleasePosture("follow");
             this.loiter = false;
             this.stopDance();
             this.mclient.Self.AutoPilotCancel();
@@ -1101,6 +1112,7 @@ namespace SecondBot.Client {
             followTarget = fromName;
         }
         void stopCommand(UUID fromUUID, string fromName, string message ,int type) {
+            this.ReleasePosture("stop");
             followTarget = null;
             this.loiter = false;
             this.stopDance();
@@ -1110,6 +1122,7 @@ namespace SecondBot.Client {
             this.mclient.Self.AutoPilotCancel();
         }
         void teleportCommand(UUID fromUUID, string fromName, string message ,int type) {
+            this.ReleasePosture("teleport");
             this.patrol.SuspendForManualMove();
             this.loiter = false;
             this.stopDance();
@@ -1350,7 +1363,27 @@ namespace SecondBot.Client {
             this.patrol.Resume();
             this.mclient.Say(fromUUID, "巡回を再開するよ", 0, type);
         }
+        private bool PostureHeld => DateTime.Now < this.postureHeldUntil;
+
+        private void HoldPosture(string reason) {
+            this.loiter = false;
+            this.loiterTargetPos = null;
+            this.mclient.Self.AutoPilotCancel();
+            this.postureHeldUntil = DateTime.Now.AddMinutes(30);
+            this.postureHoldReason = reason;
+            Console.WriteLine("posture: held reason=" + reason);
+        }
+
+        private void ReleasePosture(string reason) {
+            if (!this.PostureHeld) return;
+            this.postureHeldUntil = DateTime.MinValue;
+            Console.WriteLine("posture: released reason=" + reason
+                + " held=" + this.postureHoldReason);
+            this.postureHoldReason = "";
+        }
+
         void loiterCommand(UUID fromUUID, string fromName, string message ,int type) {
+            this.ReleasePosture("loiter");
             //this.findRandomObject();
             //this.targetPrim = this.getNextPrim();
             this.followTarget = null;
@@ -1387,15 +1420,16 @@ namespace SecondBot.Client {
             //int next = r.Next(1, 7);
             //string danceanim = "DANCE" + next.ToString();
             //animationcommand.play(danceanim);
+            this.ReleasePosture("dance");
             this.randomDance();
         }
         // ダンスパッドに座ってみんなと踊る (一人で踊る danceCommand とは別)。
         // 近くのオブジェクトから名前でパッドを探して座る。見つからない場合は
         // 周囲のオブジェクト名をログに残す (実データで正式名称を確定するため)。
-        void sitDancePad() { this.sitNearbyObject(new[] { "Dance" }, "dance pad"); }
+        void sitDancePad(bool holdPosture = true) { this.sitNearbyObject(new[] { "Dance" }, "dance pad", holdPosture); }
         // 近くの椅子に座る (ダンスパッドとは別)。
-        void sitChair() { this.sitNearbyObject(new[] { "Chair", "Stool", "Bench", "Sofa" }, "chair"); }
-        void sitNearbyObject(string[] keywords, string label) {
+        void sitChair(bool holdPosture = true) { this.sitNearbyObject(new[] { "Chair", "Stool", "Bench", "Sofa" }, "chair", holdPosture); }
+        void sitNearbyObject(string[] keywords, string label, bool holdPosture = true) {
             Vector3 location = this.mclient.Self.SimPosition;
             var prims = this.mclient.Network.CurrentSim.ObjectsPrimitives.Values.Where(
                 prim => prim.ParentID == 0 && prim.Position != Vector3.Zero
@@ -1415,6 +1449,7 @@ namespace SecondBot.Client {
                 Console.WriteLine("sit " + label + ": " + pad.Properties.Name + " dist=" + best.ToString("0.0"));
                 this.mclient.Self.RequestSit(pad.ID, Vector3.Zero);
                 this.mclient.Self.Sit();
+                if (holdPosture) this.HoldPosture(label == "chair" ? "sit_chair" : "sit_pad");
             } else {
                 Console.WriteLine("sit " + label + ": not found nearby");
             }
@@ -1836,7 +1871,26 @@ namespace SecondBot.Client {
                 }
             }
 
-            if (this.loiter == true && dancing == false) {
+            // 姿勢保持中と会話中 (5分以内に話しかけられた) は
+            // うろうろの立ち上がり・ランダム行動を回さない。
+            // loiter自体は切り、会話が終わっても座位を崩さない。
+            if (this.PostureHeld && this.loiter) {
+                this.loiter = false;
+                if ((DateTime.Now - this.lastLoiterSkipLog).TotalMinutes >= 1) {
+                    this.lastLoiterSkipLog = DateTime.Now;
+                    Console.WriteLine("loiter: skipped reason=posture-held held=" + this.postureHoldReason);
+                }
+            }
+            bool loiterInConversation = (DateTime.Now - this.lastIncomingChatDateTime).TotalMinutes < 5;
+            if (this.loiter == true && dancing == false && loiterInConversation) {
+                // 会話が終わった直後に即ランダム行動しないよう進める。
+                this.lastLoiterDateTime = DateTime.Now;
+                if ((DateTime.Now - this.lastLoiterSkipLog).TotalMinutes >= 1) {
+                    this.lastLoiterSkipLog = DateTime.Now;
+                    Console.WriteLine("loiter: skipped reason=in-conversation");
+                }
+            }
+            if (this.loiter == true && dancing == false && !loiterInConversation) {
 
                 TimeSpan d = DateTime.Now - this.lastLoiterDateTime;
                 if (d.TotalSeconds > Constants.LOITER_TIMER) {
@@ -1972,6 +2026,12 @@ namespace SecondBot.Client {
                 && string.Equals(place.Kind, "sandbox", StringComparison.OrdinalIgnoreCase);
             bool inConversation = (DateTime.Now - this.lastIncomingChatDateTime).TotalMinutes < 5
                 || this.dancing || this.followTarget != null;
+            // 座る依頼に応じた姿勢保持中は自律行動で崩さない
+            // (サンドボックスの物作りは止めない)。
+            if (this.PostureHeld && !inSandbox) {
+                this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
+                return;
+            }
             // サンドボックスでは近くの会話で物作りを止めない
             if (inConversation && !inSandbox) {
                 this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
@@ -2006,11 +2066,11 @@ namespace SecondBot.Client {
                     break;
                 case "sit_pad":
                     this.loiter = false;
-                    this.sitDancePad();
+                    this.sitDancePad(holdPosture: false);
                     break;
                 case "sit_chair":
                     this.loiter = false;
-                    this.sitChair();
+                    this.sitChair(holdPosture: false);
                     break;
                 case "stand":
                     this.loiter = false;
