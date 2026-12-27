@@ -1,0 +1,17 @@
+{
+  "_comment": "Proactive greeting settings. Copy to greet.json in the BOT folder and edit. Default is fully off; omitted items keep their defaults. Edits apply without restart. Broken JSON disables the feature immediately.",
+  "_comment_distanceMeters": "People staying within this distance are candidates. Default 10, hard cap 12.",
+  "_comment_globalIntervalMinutes": "Minimum minutes between greetings. Default 30, minimum 10.",
+  "_comment_maxHeightDiff": "Do not greet people whose height differs by more than this (avoids talking through floors). Default 3, hard cap 5.",
+  "_comment_mode": "off=disabled (default), shadow=shadow mode (never speaks, only logs greet: would-greet; start here), on=greet briefly in public chat.",
+  "_comment_samePersonDays": "Days before greeting the same person again. Default 7, minimum 1. Ignored greetings are not repeated.",
+  "_comment_staySeconds": "Seconds a person must stay within range before a greeting (excludes passersby). Default 25, minimum 10.",
+  "_comment_target": "known=only close friends / SL friends / people with conversation memory (default), anyone=also greet newcomers.",
+  "distanceMeters": 10,
+  "globalIntervalMinutes": 30,
+  "maxHeightDiff": 3,
+  "mode": "off",
+  "samePersonDays": 7,
+  "staySeconds": 25,
+  "target": "known"
+}

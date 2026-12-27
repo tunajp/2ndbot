@@ -258,5 +258,13 @@
       "morning": 8, "noon": 12, "afternoon": 15,
       "evening": 19, "night": 22
     }
+  },
+  "greet": {
+    "_comment": "Short greeting pool for proactive greetings (only used when greet.json mode=on).",
+    "phrases": [
+      "Hi there! Nice day, isn't it?",
+      "Hey, how's it going?",
+      "Hello! How are you today?"
+    ]
   }
 }
