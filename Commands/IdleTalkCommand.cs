@@ -29,6 +29,13 @@ namespace SecondBot.Client {
         public Action<UUID, string>? OnIntentDenied;
         internal Func<IntentL2Request, PreparedL2Intent?>? PrepareL2;
         internal Func<PreparedL2Intent, UUID, string, int, bool>? ExecuteL2;
+        // 座る対象の候補スナップショット取得 (issue #163 第1段階)。
+        // MyApplication が周囲プリムから候補リストを作る。UUIDは
+        // 候補の中だけに保持し、LLMにも相手にも出さない。
+        internal Func<UUID, string, CancellationToken,
+            Task<SitCandidateSelection.Snapshot>>? SitCandidates;
+        private readonly Dictionary<string, DateTime> sitCandidateAttempts = new();
+        private readonly object sitCandidateGate = new();
         internal IReadOnlyList<string> IntentBotNames = Array.Empty<string>();
         internal Func<DateTimeOffset> IntentNow = () => DateTimeOffset.UtcNow;
         private readonly IntentConfirmation intentConfirmations = new();
@@ -1219,6 +1226,12 @@ namespace SecondBot.Client {
                 : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
             bool useDecision = !isVoice && isGemini
                 && this.IntentMode is "auto" or "decision" && !string.IsNullOrWhiteSpace(this.gemini_apikey);
+            // Decision消費も日次API上限に合算する (無料枠管理)。
+            // 上限到達時はDecisionを呼ばず共通基盤 (タグ) へ倒す。
+            if (useDecision && !this.TryCountDecisionDaily()) {
+                Console.WriteLine("intent-decision: skipped reason=daily-api-limit");
+                useDecision = false;
+            }
             var selected = isVoice ? new IntentSelection(null, "tag")
                 : await IntentSelector.SelectAsync(tag, useDecision,
                     token => new IntentDecisionClient(this.gemini_apikey!, this.voiceHttpClient?.Invoke())
@@ -1266,6 +1279,18 @@ namespace SecondBot.Client {
                 }
                 if (definition!.Tier == IntentTier.L2) {
                     var request = IntentL2Arguments.Parse(definition.Kind, message, this.IntentBotNames);
+                    PreparedL2Intent? prepared = null;
+                    if (request == null && definition.Kind == "sitCommand"
+                            && this.SitCandidates != null) {
+                        // 「あれに座って」等、UUIDリテラルなしの座る依頼。
+                        // 正規表現解析が失敗した場合だけ候補選択へ進む
+                        // (issue #163 第1段階)。聞き返しは中で送る。
+                        prepared = await this.PrepareSitCandidateAsync(
+                            definition, fromUUID, fromName, message, type,
+                            selected.Source, isGemini, cancellationToken);
+                        if (prepared == null) return;
+                        request = prepared.Request;
+                    }
                     if (request == null) {
                         Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "arguments"));
                         this.SendReply(fromUUID, this.ReplyLanguage(message) == "ja"
@@ -1273,12 +1298,13 @@ namespace SecondBot.Client {
                             : "Could you tell me the request more specifically?", type, false);
                         return;
                     }
-                    PreparedL2Intent? prepared;
-                    try {
-                        prepared = this.PrepareL2!(request);
-                    } catch {
-                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "prepare-error"));
-                        throw;
+                    if (prepared == null) {
+                        try {
+                            prepared = this.PrepareL2!(request);
+                        } catch {
+                            Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "prepare-error"));
+                            throw;
+                        }
                     }
                     if (prepared == null) {
                         Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "target-unavailable"));
@@ -1325,6 +1351,124 @@ namespace SecondBot.Client {
                     throw;
                 }
             }
+        }
+
+        // Decision (意図判定・座る候補選択) の消費を日次API上限へ
+        // 合算する。上限到達なら false で、呼び出し側はDecisionを
+        // 使わずコード判定・聞き返しへ倒す。
+        private bool TryCountDecisionDaily() =>
+            this.replyRateLimiter.TryCountDaily(DateTime.UtcNow,
+                this.securitySettings.Current.DailyApiLimitValue);
+
+        // 座る対象の候補選択 (issue #163 第1段階)。コード判定で
+        // 確定できれば追加APIなし、曖昧な場合だけ判定AI (設定で
+        // 有効化したGemini環境のみ) に候補番号を選ばせる。該当なし・
+        // 曖昧は無理に選ばず聞き返す。候補名の列挙は公開チャットで
+        // しない (聞き返しは一般的な文面のみ)。
+        private async Task<PreparedL2Intent?> PrepareSitCandidateAsync(
+                IntentDefinition definition, UUID fromUUID, string fromName,
+                string message, int type, string source, bool isGemini,
+                CancellationToken cancellationToken) {
+            bool ja = this.ReplyLanguage(message) == "ja";
+            // 候補生成・Decisionの連打でAPI枠や処理を食い潰さない
+            // よう、同一相手の試行に短いクールダウンを置く。
+            lock (this.sitCandidateGate) {
+                string key = fromUUID.ToString();
+                DateTime now = DateTime.UtcNow;
+                if (this.sitCandidateAttempts.TryGetValue(key, out var last)
+                        && now - last < TimeSpan.FromSeconds(10)) {
+                    Console.WriteLine("intent: sit-candidates skipped reason=cooldown");
+                    this.SendReply(fromUUID, ja
+                        ? "少し待ってからもう一度頼んでね。"
+                        : "Please wait a little before asking again.", type, false);
+                    return null;
+                }
+                this.sitCandidateAttempts[key] = now;
+                if (this.sitCandidateAttempts.Count > 256) {
+                    foreach (string stale in this.sitCandidateAttempts
+                            .Where(pair => now - pair.Value >= TimeSpan.FromSeconds(60))
+                            .Select(pair => pair.Key).ToArray())
+                        this.sitCandidateAttempts.Remove(stale);
+                }
+            }
+            SitCandidateSelection.Snapshot snapshot;
+            try {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                snapshot = await this.SitCandidates!(fromUUID, fromName, timeout.Token);
+            } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
+                snapshot = SitCandidateSelection.Empty("snapshot-timeout");
+            } catch (Exception ex) {
+                Console.WriteLine("intent: sit-candidates skipped reason=snapshot-error-"
+                    + ex.GetType().Name);
+                snapshot = SitCandidateSelection.Empty("snapshot-error");
+            }
+            if (snapshot.SkipReason != null || snapshot.Candidates.Count == 0) {
+                Console.WriteLine(SitCandidateSelection.Diagnostic(snapshot,
+                    "ask-back", snapshot.SkipReason ?? "no-candidates"));
+                Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition,
+                    type, source, "denied", "sit-no-candidates"));
+                this.SendReply(fromUUID, ja
+                    ? "近くに座れそうなものが見つからなかったよ。もう少し近くで教えてね。"
+                    : "I couldn't find anything to sit on nearby. Please tell me when it's closer.",
+                    type, false);
+                return null;
+            }
+            var chosen = SitCandidateSelection.CodeDetermined(
+                snapshot.Candidates, out string codeReason);
+            string result = "code-" + codeReason;
+            if (chosen == null) {
+                bool useDecision = isGemini
+                    && this.IntentMode is "auto" or "decision"
+                    && !string.IsNullOrWhiteSpace(this.gemini_apikey);
+                if (useDecision && !this.TryCountDecisionDaily()) {
+                    Console.WriteLine("intent-decision: skipped reason=daily-api-limit");
+                    useDecision = false;
+                }
+                if (useDecision) {
+                    try {
+                        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                        string? choice = await new IntentDecisionClient(
+                                this.gemini_apikey!, this.voiceHttpClient?.Invoke())
+                            .DecideSitCandidateAsync(message, snapshot.Candidates, timeout.Token);
+                        chosen = SitCandidateSelection.ValidateChoice(
+                            choice, snapshot.Candidates, out result);
+                    } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
+                        result = "decision-timeout";
+                    } catch (Exception ex) {
+                        result = "decision-error-" + ex.GetType().Name;
+                    }
+                } else {
+                    result = "ambiguous-no-decision";
+                }
+            }
+            if (chosen == null) {
+                Console.WriteLine(SitCandidateSelection.Diagnostic(snapshot,
+                    "ask-back", result));
+                Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition,
+                    type, source, "denied", "sit-ambiguous"));
+                this.SendReply(fromUUID, ja
+                    ? "どれに座ればいいか迷っちゃう。もう少し具体的に教えてね（右の椅子、みたいに）。"
+                    : "I'm not sure which one you mean. Could you be more specific, like the chair on the right?",
+                    type, false);
+                return null;
+            }
+            // 候補取得の間に権限が変わっていないか再確認する。
+            SecurityTier speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
+                ? SecurityTier.Owner : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
+            if (!IntentCatalog.Allowed(definition, speaker, type, true, this.securitySettings.Current)) {
+                Console.WriteLine(SitCandidateSelection.Diagnostic(snapshot,
+                    "denied", "permission"));
+                this.OnIntentDenied?.Invoke(fromUUID, message);
+                return null;
+            }
+            Console.WriteLine(SitCandidateSelection.Diagnostic(snapshot, result, "ok"));
+            var (summaryJa, summaryEn) = SitCandidateSelection.Summary(chosen);
+            // 引数にUUIDは入れない (ログ・確認文に出さないため)。
+            return new PreparedL2Intent(
+                new IntentL2Request("sitCommand", "candidate"),
+                summaryJa, chosen.Id, summaryEn);
         }
 
         private void SetTyping(bool isVoice, bool active) {

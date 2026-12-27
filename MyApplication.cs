@@ -86,6 +86,10 @@ namespace SecondBot.Client {
         // 周囲プリム実データ診断 (issue #163 第0段階)。同じリージョンで
         // 繰り返さないための印 (別のリージョンへ行って戻れば再調査する)。
         private string lastPrimSurveyRegion = "";
+        // 座る候補のオブジェクト名キャッシュ (issue #163 第1段階)。
+        // 名前は変わりうるので短いTTLで、件数にも上限を置く。
+        private readonly Dictionary<UUID, (string Name, DateTime At)> sitNameCache = new();
+        private readonly object sitNameCacheGate = new();
         // SLの空の一言 (issue #155) に使う最新の環境情報。
         // リージョンが変わったら古い空を使わないよう捨てる。
         private volatile SkyRemark.SkySnapshot? skySnapshot;
@@ -381,6 +385,7 @@ namespace SecondBot.Client {
             this.idletalkcommand.OnIntentDenied = this.ReplyCommandDenied;
             this.idletalkcommand.PrepareL2 = this.PrepareConversationalL2;
             this.idletalkcommand.ExecuteL2 = this.ExecuteConversationalL2;
+            this.idletalkcommand.SitCandidates = this.GetSitCandidatesAsync;
             this.idletalkcommand.SkySnapshotProvider = () => this.skySnapshot;
             this.idletalkcommand.FriendsListReadyProvider = () => this.friendsListReady;
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, message, type) => {
@@ -871,7 +876,8 @@ namespace SecondBot.Client {
                 "randomCommand" => ("ランダム発言の変更: " + request.Argument, "turning random speech " + request.Argument),
                 "attachCommand" => ("装着: " + request.Argument, "attaching " + request.Argument),
                 "detachCommand" => ("解除: " + request.Argument, "detaching " + request.Argument),
-                "sitCommand" => ("座るオブジェクト: " + request.Argument, "sitting on object " + request.Argument),
+                // UUIDは相手にも出さない (issue #163)。
+                "sitCommand" => ("指定されたオブジェクトに座る", "sitting on the specified object"),
                 _ => ("", "")
             };
             if (summary.Length == 0) return null;
@@ -955,8 +961,12 @@ namespace SecondBot.Client {
                     return true;
                 }
                 case "sitCommand":
-                    if (this.mclient.Network.CurrentSim == null
-                            || !this.mclient.Network.CurrentSim.ObjectsPrimitives.Values.Any(p => p.ID == prepared.Target)) return false;
+                    // 実行時再検証: 同じシムに存在するか、距離上限内か、
+                    // 占有されていないか (権限は呼び出し側で再確認済み)。
+                    if (!this.SitTargetStillValid(prepared.Target)) {
+                        Console.WriteLine("intent: sit-candidates skipped reason=target-invalid-at-execute");
+                        return false;
+                    }
                     this.standupcommand.setCurrentAnims(this.currentAnims);
                     this.standupcommand.Execute(fromUUID, fromName, "", type);
                     this.mclient.Self.RequestSit(prepared.Target, Vector3.Zero);
@@ -2076,6 +2086,143 @@ namespace SecondBot.Client {
             Console.WriteLine("OnCurrentSimChanged:" + e.ToString());
             this.ProbeEnvironment("sim-changed");
             this.ProbePrimSurvey("sim-changed");
+        }
+
+        // 座る対象の候補スナップショット (issue #163 第1段階)。
+        // 現在シムのプリムだけを対象にし (シム境界を跨がない)、
+        // 子プリムはワールド座標へ合成する。名前取得は非同期
+        // スナップショット+タイムアウト+キャッシュで、既存の
+        // ブロック待ち共有キュー (PrimsWaiting) と競合しない
+        // 専用ハンドラ方式 (診断実装 PR #165 と同じ)。
+        private async Task<SitCandidateSelection.Snapshot> GetSitCandidatesAsync(
+                UUID fromUUID, string fromName, CancellationToken token) {
+            var sim = this.mclient.Network.CurrentSim;
+            if (sim == null || !this.mclient.Network.Connected)
+                return SitCandidateSelection.Empty("no-sim");
+            var prims = sim.ObjectsPrimitives.Values.ToList();
+            var avatars = sim.ObjectsAvatars.Values.ToList();
+            var avatarLocalIds = new HashSet<uint>(avatars.Select(a => a.LocalID));
+            var occupied = new HashSet<uint>(
+                avatars.Where(a => a.ParentID != 0).Select(a => a.ParentID));
+            if (this.mclient.Self.SittingOn != 0)
+                occupied.Add(this.mclient.Self.SittingOn);
+            var nodes = prims.Select(p => new PrimSurveyDiagnostics.PrimNode(
+                p.LocalID, p.ParentID, p.Position.X, p.Position.Y, p.Position.Z)).ToList();
+            var resolved = PrimSurveyDiagnostics.ResolveWorldPositions(nodes, avatarLocalIds)
+                .ToDictionary(r => r.LocalId);
+            var byLocalId = prims.ToDictionary(p => p.LocalID);
+            uint RootOf(Primitive prim) {
+                var seen = new HashSet<uint>();
+                Primitive current = prim;
+                while (current.ParentID != 0 && seen.Add(current.LocalID)
+                        && byLocalId.TryGetValue(current.ParentID, out var parent))
+                    current = parent;
+                return current.LocalID;
+            }
+            Vector3 botPosition = this.mclient.Self.SimPosition;
+            Avatar? speaker = avatars.FirstOrDefault(a => a.ID == fromUUID);
+            Vector3? speakerPosition = speaker?.Position;
+            // 名前取得は近い順に上限件数まで。キャッシュ命中分は
+            // 取得し直さない。
+            var nearby = prims
+                .Where(p => resolved.TryGetValue(p.LocalID, out var r)
+                    && r.Resolved && !r.Attached
+                    && Vector3.Distance(new Vector3(r.X, r.Y, r.Z), botPosition)
+                        <= SitCandidateSelection.MaxBotDistance)
+                .OrderBy(p => {
+                    var r = resolved[p.LocalID];
+                    return Vector3.Distance(new Vector3(r.X, r.Y, r.Z), botPosition);
+                })
+                .Take(SitCandidateSelection.MaxNameFetch)
+                .ToList();
+            var names = new Dictionary<UUID, string>();
+            var missing = new List<Primitive>();
+            lock (this.sitNameCacheGate) {
+                DateTime now = DateTime.UtcNow;
+                foreach (var prim in nearby) {
+                    if (this.sitNameCache.TryGetValue(prim.ID, out var cached)
+                            && now - cached.At < TimeSpan.FromMinutes(10))
+                        names[prim.ID] = cached.Name;
+                    else if (prim.Properties?.Name != null)
+                        names[prim.ID] = prim.Properties.Name;
+                    else missing.Add(prim);
+                }
+            }
+            int nameReceived = names.Count;
+            if (missing.Count > 0) {
+                var fetched = new System.Collections.Concurrent.ConcurrentDictionary<UUID, string>();
+                var missingIds = new HashSet<UUID>(missing.Select(p => p.ID));
+                var allReceived = new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                EventHandler<ObjectPropertiesEventArgs> handler = (sender, e) => {
+                    if (!missingIds.Contains(e.Properties.ObjectID)) return;
+                    fetched[e.Properties.ObjectID] = e.Properties.Name ?? "";
+                    if (fetched.Count >= missingIds.Count) allReceived.TrySetResult(true);
+                };
+                this.mclient.Objects.ObjectProperties += handler;
+                try {
+                    this.mclient.Objects.SelectObjects(sim,
+                        missing.Select(p => p.LocalID).ToArray());
+                    await Task.WhenAny(allReceived.Task,
+                        Task.Delay(3000, token));
+                } finally {
+                    this.mclient.Objects.ObjectProperties -= handler;
+                }
+                lock (this.sitNameCacheGate) {
+                    foreach (var pair in fetched) {
+                        names[pair.Key] = pair.Value;
+                        this.sitNameCache[pair.Key] = (pair.Value, DateTime.UtcNow);
+                    }
+                    if (this.sitNameCache.Count > 512) {
+                        foreach (var stale in this.sitNameCache
+                                .OrderBy(pair => pair.Value.At)
+                                .Take(this.sitNameCache.Count - 512)
+                                .Select(pair => pair.Key).ToArray())
+                            this.sitNameCache.Remove(stale);
+                    }
+                }
+                nameReceived = names.Count;
+            }
+            var inputs = prims.Select(p => {
+                var r = resolved[p.LocalID];
+                return new SitCandidateSelection.PrimInput(
+                    p.LocalID, RootOf(p), p.ID, r.X, r.Y, r.Z,
+                    r.Attached, r.Resolved,
+                    names.TryGetValue(p.ID, out var name) ? name : null);
+            }).ToList();
+            Vector3? Forward(Quaternion rotation) {
+                Vector3 forward = Vector3.UnitX * rotation;
+                return forward == Vector3.Zero ? null : forward;
+            }
+            return SitCandidateSelection.Build(inputs, occupied,
+                botPosition, speakerPosition,
+                speaker == null ? null : Forward(speaker.Rotation),
+                Forward(this.mclient.Self.SimRotation),
+                nearby.Count, nameReceived);
+        }
+
+        // 座る対象の実行時再検証。対象が同じシムに存在し、距離上限
+        // 内で、占有されていないこと。子プリムはワールド座標で見る。
+        private bool SitTargetStillValid(UUID target) {
+            var sim = this.mclient.Network.CurrentSim;
+            if (sim == null || target == UUID.Zero) return false;
+            var prims = sim.ObjectsPrimitives.Values.ToList();
+            var prim = prims.FirstOrDefault(p => p.ID == target);
+            if (prim == null) return false;
+            var avatars = sim.ObjectsAvatars.Values.ToList();
+            if (avatars.Any(a => a.ParentID == prim.LocalID
+                    && a.ID != this.mclient.Self.AgentID)) return false;
+            var avatarLocalIds = new HashSet<uint>(avatars.Select(a => a.LocalID));
+            var nodes = prims.Select(p => new PrimSurveyDiagnostics.PrimNode(
+                p.LocalID, p.ParentID, p.Position.X, p.Position.Y, p.Position.Z)).ToList();
+            var resolved = PrimSurveyDiagnostics.ResolveWorldPositions(nodes, avatarLocalIds)
+                .FirstOrDefault(r => r.LocalId == prim.LocalID);
+            if (resolved == null || !resolved.Resolved || resolved.Attached)
+                return false;
+            double distance = Vector3.Distance(
+                new Vector3(resolved.X, resolved.Y, resolved.Z),
+                this.mclient.Self.SimPosition);
+            return distance <= SitCandidateSelection.MaxExecuteDistance;
         }
 
         // 周囲プリムの実データ診断 (issue #163 第0段階)。「あれに

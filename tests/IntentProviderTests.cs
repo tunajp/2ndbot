@@ -256,6 +256,76 @@ public class IntentProviderTests {
         Assert.Empty(fixture.Executed);
     }
 
+    private static SitCandidateSelection.Snapshot SitSnapshot(
+            params (string Name, double Bot, double Speaker)[] items) {
+        var candidates = items.Select((item, i) =>
+            new SitCandidateSelection.Candidate("c" + i,
+                new UUID("33333333-3333-3333-3333-33333333333" + i), (uint)(10 + i),
+                item.Name, "seat", item.Bot, item.Speaker, "right", "right")).ToArray();
+        return new SitCandidateSelection.Snapshot(candidates, items.Length, 0, 0,
+            items.Length, items.Length, null);
+    }
+
+    // 「あれに座って」(UUIDなし) は候補選択へ進み、コード判定で
+    // 確定すれば確認フローに乗る。ChatGPT経路でも同じ (機能差なし)。
+    [Theory]
+    [InlineData(ChatApi.gemini)]
+    [InlineData(ChatApi.chatgpt)]
+    public async Task SitCandidateCodeDeterminedReachesConfirmation(ChatApi api) {
+        using var fixture = new Fixture(api, "tag", "うん [[intent:sitCommand]]", "none");
+        fixture.Talk.SitCandidates = (_, _, _) =>
+            Task.FromResult(SitSnapshot(("Wooden Chair", 3, 1)));
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "あれに座って", 0, false);
+        Assert.Empty(fixture.Executed);
+        // 公開チャットに候補名は出さず、詳細はIMへ。
+        Assert.DoesNotContain("Wooden Chair", fixture.Replies[1]);
+        Assert.Contains("Wooden Chair", fixture.Replies[2]);
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "はい", 0, true, out _));
+        await fixture.Talk.LastL2Execution;
+        Assert.Equal(new[] { "sitCommand:candidate" }, fixture.Executed);
+    }
+
+    // 曖昧で判定AIが使えない場合は無理に選ばず聞き返す。
+    [Fact]
+    public async Task SitCandidateAmbiguousAsksBackWithoutDecision() {
+        using var fixture = new Fixture(ChatApi.chatgpt, "tag", "うん [[intent:sitCommand]]", "none");
+        fixture.Talk.SitCandidates = (_, _, _) =>
+            Task.FromResult(SitSnapshot(("Chair A", 3, 3), ("Chair B", 3.5, 3.5)));
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "あれに座って", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "はい", 1));
+        Assert.Contains(fixture.Replies, r => r.Contains("迷っちゃう"));
+        Assert.DoesNotContain(fixture.Replies, r => r.Contains("Chair A"));
+    }
+
+    // 曖昧でも判定AIが有効な環境では候補番号の選択で確認へ進む。
+    // 意図判定Decisionは使わずタグ経路 + 候補選択だけDecision。
+    [Fact]
+    public async Task SitCandidateDecisionChoiceReachesConfirmation() {
+        using var fixture = new Fixture(ChatApi.gemini, "auto", "うん [[intent:sitCommand]]", "sitCommand");
+        fixture.Handler.SitChoice = "c1";
+        fixture.Talk.SitCandidates = (_, _, _) =>
+            Task.FromResult(SitSnapshot(("Chair A", 3, 3), ("Chair B", 3.5, 3.5)));
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "右の椅子に座って", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.Contains(fixture.Replies, r => r.Contains("Chair B"));
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "はい", 1));
+        await fixture.Talk.LastL2Execution;
+        Assert.Equal(new[] { "sitCommand:candidate" }, fixture.Executed);
+    }
+
+    // 候補がなければ聞き返し、確認は作らない。
+    [Fact]
+    public async Task SitCandidateNoneAsksBack() {
+        using var fixture = new Fixture(ChatApi.gemini, "tag", "うん [[intent:sitCommand]]", "none");
+        fixture.Talk.SitCandidates = (_, _, _) =>
+            Task.FromResult(SitCandidateSelection.Empty("no-sim"));
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "あれに座って", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "はい", 1));
+        Assert.Contains(fixture.Replies, r => r.Contains("見つからなかった"));
+    }
+
     private sealed class Fixture : IDisposable {
         private readonly string root = Path.Combine(Path.GetTempPath(), "2ndbot-intent-test-" + Guid.NewGuid().ToString("N"));
         private readonly List<HttpClient> clients = new();
@@ -313,6 +383,7 @@ public class IntentProviderTests {
 
     private sealed class FakeHandler(string answer, string choice, HttpStatusCode decisionStatus) : HttpMessageHandler {
         public int DecisionCalls;
+        public string SitChoice = "ambiguous";
         public bool RetryFirst;
         public readonly List<string> DecisionModels = new();
         public string Instruction = "";
@@ -327,7 +398,10 @@ public class IntentProviderTests {
                 DecisionModels.Add(decision.RootElement.GetProperty("model").GetString()!);
                 if (RetryFirst && DecisionCalls == 1) return new HttpResponseMessage(HttpStatusCode.NotFound);
                 if (decisionStatus != HttpStatusCode.OK) return new HttpResponseMessage(decisionStatus);
-                return Json(JsonSerializer.Serialize(new { answers = new { intent = new { choice } } }));
+                return Json(JsonSerializer.Serialize(new { answers = new {
+                    intent = new { choice },
+                    sit_target = new { choice = SitChoice }
+                } }));
             }
             using var json = JsonDocument.Parse(payload);
             this.RequestReceived.TrySetResult();

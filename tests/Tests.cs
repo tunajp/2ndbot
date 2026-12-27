@@ -92,6 +92,9 @@ public class UnitTests {
     public void PrimSurveyDiagnostics() => PrimSurveyDiagnosticsTests.Run();
 
     [Fact]
+    public void SitCandidateSelection() => SitCandidateSelectionTests.Run();
+
+    [Fact]
     public void LongTimeNoSee() => LongTimeNoSeeTests.Run();
 
     [Fact]
