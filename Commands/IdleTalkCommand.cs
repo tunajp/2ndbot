@@ -1285,17 +1285,35 @@ namespace SecondBot.Client {
             // 座る系意図へ倒す。権限・確認等の検証は従来どおり。
             if (!isVoice && !maySkip && selected.Candidate == null) {
                 var fallback = SitIntentFallback.Classify(message, this.IntentBotNames);
+                var linkFallback = LinkIntentFallback.Classify(message, this.IntentBotNames);
+                // 「内容知りたいな」「さっきの話題」は、直近話題が
+                // ある場合だけリンク提示へ倒す (無い話題を出さない)。
+                bool hasRecentTopic = this.lastRandomTopic.TryGet(DateTime.Now,
+                    TimeSpan.FromHours(2), out _, out _, out _);
                 if (fallback.Kind != null) {
                     Console.WriteLine("intent: missed kind=" + fallback.Kind
                         + " result=fallback reason=" + fallback.Reason);
                     selected = new IntentSelection(new IntentCandidate(fallback.Kind), "fallback-pattern");
-                } else if (fallback.Reason != "none") {
-                    Console.WriteLine("intent: missed kind=sit result=missed reason=" + fallback.Reason);
-                } else if (SitIntentFallback.HasSeatOrDirection(message)) {
-                    // 席・方向の言葉だけの希望表明は一般発言では実行
-                    // しない (明確化待ち中だけ拾う)。漏れが見えるよう
-                    // 診断だけ残す。
-                    Console.WriteLine("intent: missed kind=sit result=missed reason=no-sit-expression");
+                } else if (linkFallback.Kind != null
+                        || (linkFallback.Reason == "topic-reference" && hasRecentTopic)) {
+                    Console.WriteLine("intent: missed kind=link"
+                        + " result=fallback reason=" + linkFallback.Reason);
+                    selected = new IntentSelection(new IntentCandidate("link"), "fallback-pattern");
+                } else {
+                    if (fallback.Reason != "none") {
+                        Console.WriteLine("intent: missed kind=sit result=missed reason=" + fallback.Reason);
+                    } else if (SitIntentFallback.HasSeatOrDirection(message)) {
+                        // 席・方向の言葉だけの希望表明は一般発言では実行
+                        // しない (明確化待ち中だけ拾う)。漏れが見えるよう
+                        // 診断だけ残す。
+                        Console.WriteLine("intent: missed kind=sit result=missed reason=no-sit-expression");
+                    }
+                    if (linkFallback.Reason != "none") {
+                        Console.WriteLine("intent: missed kind=link result=missed reason="
+                            + linkFallback.Reason
+                            + (linkFallback.Reason == "topic-reference"
+                                ? " hasRecentTopic=" + hasRecentTopic : ""));
+                    }
                 }
             }
             try {
@@ -1891,7 +1909,18 @@ namespace SecondBot.Client {
                         claim.Pending.AttemptsLeft, "in-flight");
                 }
             }
+            // 直近話題 (2時間以内) のタイトル・出典を文脈へ渡す。
+            // 「内容知りたいな」「さっきの話題」で聞き返さないため。
+            // URLは入れず、外部文字列は中和して渡す。
+            string topicInstruction = "";
+            if (this.lastRandomTopic.TryGet(DateTime.Now, TimeSpan.FromHours(2),
+                    out var recentTopic, out string recentSource, out _)
+                    && recentTopic != null) {
+                topicInstruction = RandomTopicContext.Instruction(
+                    recentTopic.Title, recentSource);
+            }
             return this.botData.LoadPrompt(this.displayName, this.firstPerson) + context + this.TimeInstruction(fromUUID, isVoice, message)
+                + topicInstruction
                 + birthdayInstruction
                 + skyInstruction
                 + longTimeInstruction

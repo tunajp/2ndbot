@@ -64,4 +64,62 @@ namespace SecondBot.Client {
                 && positionOrSeat.IsMatch(text);
         }
     }
+
+    // 話題リンクのタグ漏れ受け皿。旧コマンドは呼び名直後の
+    // 定型キーワードしか拾えず、「『タイトル』リンク出せる？」
+    // のような文中の言い回しや「内容知りたいな」「さっきの
+    // 話題」が漏れた (2026-12-27実地事例)。宛先が成立した
+    // 発言に限り、決定的パターンで link 意図へ倒す。リンク
+    // 出力自体は従来どおりコード側の固定文で、LLMにURLを
+    // 生成させない。否定・引用・過去・他者宛ては除外する。
+    internal static class LinkIntentFallback {
+        internal sealed record Result(string? Kind, string Reason);
+
+        private static readonly Regex linkWord = new(
+            @"リンク|\burl\b|\blink\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // 文中のどこにあってもよいリンク要求。
+        private static readonly Regex linkRequest = new(
+            @"(リンク|url).{0,12}(出せる|出して|ちょうだい|ください|下さい|ほしい|欲しい|くれる|くれない|教えて|見せて|貼って|送って|ある|ありますか)"
+            + @"|(さっき|その|この|話題)の(記事の)?リンク"
+            + @"|記事のリンク"
+            + @"|\b(link|url) please\b|\b(send|share|give)( me)? the (link|url)\b"
+            + @"|\bcan you (send|share|give)( me)? the (link|url)\b"
+            + @"|\blink to (that|the) (article|story|topic)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // リンク語は無いが直近話題への言及らしい短い発言。
+        // 直近話題がある場合だけ呼び出し側で link へ倒す。
+        private static readonly Regex topicReference = new(
+            @"^(内容知りたいな?|内容教えて|さっきの話題|その話題|その記事|さっきの記事|続き知りたいな?)[。．.!！?？\s]*$"
+            + @"|^(tell me more|what was that (article|story|topic))[^a-z]*$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex excluded = new(
+            @"リンク(は|を)?(出さない|出さなく|いらない|不要|出すな)|出さなくていい"
+            + @"|リンク(くれた|もらった|見た)"
+            + @"|(さん|ちゃん|くん|君|彼|彼女|みんな|あなた|あんた)に(リンク|url)"
+            + @"|「[^」]*(リンク|url)[^」]*」|『[^』]*(リンク|url)[^』]*』"
+            + @"|\b(don't|do not|never) (send|share) (me )?(the )?(link|url)\b"
+            + @"|\bno (link|url) (needed|thanks)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        internal static Result Classify(string message, IReadOnlyList<string> botNames) {
+            string text = (message ?? "").Trim();
+            foreach (string name in botNames.Where(n => !string.IsNullOrWhiteSpace(n))
+                    .OrderByDescending(n => n.Length)) {
+                if (!text.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (text.Length > name.Length && char.IsAsciiLetterOrDigit(name[^1])
+                        && char.IsAsciiLetterOrDigit(text[name.Length])) continue;
+                text = text.Substring(name.Length).TrimStart(' ', '　', ',', '、', ':', '：');
+                break;
+            }
+            if (excluded.IsMatch(text)) {
+                return new Result(null, linkWord.IsMatch(text) ? "excluded" : "none");
+            }
+            if (linkRequest.IsMatch(text)) return new Result("link", "link-request");
+            if (text.Length <= 40 && topicReference.IsMatch(text)) {
+                return new Result(null, "topic-reference");
+            }
+            return new Result(null, linkWord.IsMatch(text) ? "link-word-only" : "none");
+        }
+    }
 }
