@@ -10,7 +10,7 @@ Start commands with the BOT's nickname, like "{name} manual".
 {name} manual
     Gives you this notecard.
 {name} sit uuid...
-    Sits on the object with the given UUID.
+    Sits on the object with the given UUID. You can also point at something nearby, like "sit on that chair" (it asks for confirmation first).
 {name} rest
     Sits at the preconfigured resting place.
 {name} stand
