@@ -42,6 +42,50 @@ public class SitIntentFallbackTests {
         Assert.Equal("none", SitIntentFallback.Classify("今日はいい天気だね", names).Reason);
     }
 
+    [Theory]
+    [InlineData("ボクの右の椅子がいいな", "Direction")]
+    [InlineData("右のやつ", "Direction")]
+    [InlineData("the one on the left", "Direction")]
+    [InlineData("やめて", "Negative")]
+    [InlineData("今日はいい天気だね", "None")]
+    [InlineData("それは右の人の言う通りだね、ほんとにそう思うよ", "None")]
+    public void ClarifyAnswerClassification(string message, string expected) {
+        Assert.Equal(expected, SitClarification.ClassifyAnswer(message, out _).ToString());
+    }
+
+    [Fact]
+    public void ClarifyPendingExpiresAndChannelMustMatch() {
+        var store = new SitClarification();
+        var now = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+        SitClarifyPending Pending(int channel) => new(
+            "横の椅子に座って", channel, true, "fallback-pattern", false, 1,
+            now + SitClarification.Lifetime);
+        store.Set("person", Pending(0), now);
+        var (expired, answer, reason) = store.Incoming(
+            "person", "右の椅子がいいな", 0, now.AddSeconds(91));
+        Assert.NotNull(expired);
+        Assert.Equal(SitClarifyAnswer.None, answer);
+        Assert.Equal("expired", reason);
+        store.Set("person", Pending(0), now);
+        var (_, answer2, reason2) = store.Incoming(
+            "person", "右の椅子がいいな", 1, now.AddSeconds(10));
+        Assert.Equal(SitClarifyAnswer.None, answer2);
+        Assert.Equal("channel-changed", reason2);
+        // 別話題で破棄され、その後の方向答えは拾わない。
+        store.Set("person", Pending(0), now);
+        store.Incoming("person", "今日はいい天気だね", 0, now.AddSeconds(5));
+        var (gone, _, _) = store.Incoming(
+            "person", "右の椅子がいいな", 0, now.AddSeconds(6));
+        Assert.Null(gone);
+    }
+
+    [Fact]
+    public void SeatOrDirectionWithoutSitExpressionIsDiagnosticOnly() {
+        Assert.True(SitIntentFallback.HasSeatOrDirection("右の椅子がいいな"));
+        Assert.False(SitIntentFallback.HasSeatOrDirection("右の椅子に座って"));
+        Assert.False(SitIntentFallback.HasSeatOrDirection("今日はいい天気だね"));
+    }
+
     [Fact]
     public void PostureCooldownIsShorterAndOwnerExempt() {
         var cooldown = new IntentCooldown();

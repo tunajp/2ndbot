@@ -39,8 +39,11 @@ namespace SecondBot.Client {
         internal IReadOnlyList<string> IntentBotNames = Array.Empty<string>();
         internal Func<DateTimeOffset> IntentNow = () => DateTimeOffset.UtcNow;
         private readonly IntentConfirmation intentConfirmations = new();
+        // 座る対象が曖昧で聞き返した後の明確化待ち (issue #163)。
+        private readonly SitClarification sitClarifications = new();
         private int executingL2;
         internal Task LastL2Execution { get; private set; } = Task.CompletedTask;
+        internal Task LastSitClarification { get; private set; } = Task.CompletedTask;
         private readonly IntentCooldown intentCooldown = new();
         // denied時の追いメッセージ連投対策 (同じ相手へ60秒に1回まで)。
         private readonly Dictionary<string, DateTime> intentCorrectionAt = new();
@@ -868,7 +871,37 @@ namespace SecondBot.Client {
             }
             var (result, pending) = this.intentConfirmations.Incoming(fromUUID.ToString(), text, type,
                 this.IntentNow(), onlyIfPending, out revision);
-            if (pending == null) return false;
+            if (pending == null) {
+                // L2確認が無ければ、座る対象の明確化待ちを照合する。
+                // 方向/席の短い答えだけ消費し、別話題・否定・期限切れは
+                // 破棄して通常処理へ戻す (別コマンド優先)。
+                var (clarify, answer, clarifyReason) = this.sitClarifications.Incoming(
+                    fromUUID.ToString(), text, type, this.IntentNow());
+                if (clarify == null) return false;
+                Console.WriteLine("intent: sit-clarify result="
+                    + (answer == SitClarifyAnswer.Direction ? "answer"
+                        : answer == SitClarifyAnswer.Negative ? "cancelled" : "discarded")
+                    + " reason=" + clarifyReason
+                    + " attempts=" + clarify.Attempts);
+                if (answer == SitClarifyAnswer.Negative) {
+                    bool jaNegative = this.ReplyLanguage(message) == "ja";
+                    this.SendReply(fromUUID, jaNegative
+                        ? "うん、やめておくね。" : "Okay, I won't do it.", type, false);
+                    return true;
+                }
+                if (answer != SitClarifyAnswer.Direction) return false;
+                long clarifyRevision = revision;
+                this.LastSitClarification = Task.Run(async () => {
+                    try {
+                        await this.ProcessSitClarificationAsync(
+                            clarify, fromUUID, fromName, message, type, clarifyRevision);
+                    } catch (Exception ex) {
+                        Console.WriteLine("intent: sit-clarify result=denied reason=error-"
+                            + ex.GetType().Name);
+                    }
+                });
+                return true;
+            }
             var definition = IntentCatalog.Find(pending.Kind);
             string diagnosticResult = result switch {
                 ConfirmationResult.Confirmed => "confirmed",
@@ -1258,6 +1291,11 @@ namespace SecondBot.Client {
                     selected = new IntentSelection(new IntentCandidate(fallback.Kind), "fallback-pattern");
                 } else if (fallback.Reason != "none") {
                     Console.WriteLine("intent: missed kind=sit result=missed reason=" + fallback.Reason);
+                } else if (SitIntentFallback.HasSeatOrDirection(message)) {
+                    // 席・方向の言葉だけの希望表明は一般発言では実行
+                    // しない (明確化待ち中だけ拾う)。漏れが見えるよう
+                    // 診断だけ残す。
+                    Console.WriteLine("intent: missed kind=sit result=missed reason=no-sit-expression");
                 }
             }
             try {
@@ -1303,10 +1341,18 @@ namespace SecondBot.Client {
                         // 「あれに座って」等、UUIDリテラルなしの座る依頼。
                         // 正規表現解析が失敗した場合だけ候補選択へ進む
                         // (issue #163 第1段階)。聞き返しは中で送る。
-                        prepared = await this.PrepareSitCandidateAsync(
+                        var (sitPrepared, ambiguous) = await this.PrepareSitCandidateAsync(
                             definition, fromUUID, fromName, message, type,
-                            selected.Source, isGemini, cancellationToken);
-                        if (prepared == null) return;
+                            selected.Source, isGemini, cancellationToken,
+                            SitCandidateSelection.ExtractDirectionHint(message),
+                            clarifyAttempts: 0, bypassCooldown: false);
+                        prepared = sitPrepared;
+                        if (prepared == null) {
+                            if (ambiguous) this.SetSitClarification(
+                                fromUUID, message, type, !maySkip,
+                                selected.Source, isGemini, attempts: 1);
+                            return;
+                        }
                         request = prepared.Request;
                     }
                     if (request == null) {
@@ -1336,29 +1382,8 @@ namespace SecondBot.Client {
                         Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "prepare-mismatch"));
                         return;
                     }
-                    if (!this.intentConfirmations.SetIfCurrent(fromUUID.ToString(), prepared, type, !maySkip,
-                            selected.Source, revision, this.IntentNow())) {
-                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "cancelled", "newer-message"));
-                        return;
-                    }
-                    bool ja = this.ReplyLanguage(message) == "ja";
-                    string details = ja ? "「" + prepared.Summary + "」を実行していい？ はい・いいえで教えてね。"
-                        : "May I proceed with " + (prepared.EnglishSummary ?? prepared.Summary) + "? Please reply yes or no.";
-                    try {
-                        if (type == 0) {
-                            this.SendReply(fromUUID, ja ? "確認をIMで送ったよ。ここで「はい」か「いいえ」で教えてね。"
-                                : "I sent the details by IM. Please reply yes or no here.", 0, false);
-                            this.SendReply(fromUUID, details, 1, false);
-                        } else this.SendReply(fromUUID, details, type, false);
-                    } catch {
-                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "confirmation-reply-error"));
-                        throw;
-                    }
-                    if (!this.intentConfirmations.ArmIfCurrent(fromUUID.ToString(), prepared, revision)) {
-                        Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "cancelled", "newer-message"));
-                        return;
-                    }
-                    Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "pending", "confirmation"));
+                    this.CreateL2Confirmation(definition, prepared, fromUUID,
+                        message, type, !maySkip, selected.Source, revision);
                     return;
                 }
                 try {
@@ -1369,6 +1394,93 @@ namespace SecondBot.Client {
                     throw;
                 }
             }
+        }
+
+        // L2確認の保留を作って確認文を送る。公開チャットでは詳細を
+        // IMへ送り、確認だけ公開で受ける (現行仕様)。
+        private bool CreateL2Confirmation(IntentDefinition definition,
+                PreparedL2Intent prepared, UUID fromUUID, string message,
+                int type, bool addressed, string source, long revision) {
+            if (!this.intentConfirmations.SetIfCurrent(fromUUID.ToString(), prepared, type, addressed,
+                    source, revision, this.IntentNow())) {
+                Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, source, "cancelled", "newer-message"));
+                return false;
+            }
+            // 確認待ちと明確化待ちは排他にする。
+            this.sitClarifications.Clear(fromUUID.ToString());
+            bool ja = this.ReplyLanguage(message) == "ja";
+            string details = ja ? "「" + prepared.Summary + "」を実行していい？ はい・いいえで教えてね。"
+                : "May I proceed with " + (prepared.EnglishSummary ?? prepared.Summary) + "? Please reply yes or no.";
+            try {
+                if (type == 0) {
+                    this.SendReply(fromUUID, ja ? "確認をIMで送ったよ。ここで「はい」か「いいえ」で教えてね。"
+                        : "I sent the details by IM. Please reply yes or no here.", 0, false);
+                    this.SendReply(fromUUID, details, 1, false);
+                } else this.SendReply(fromUUID, details, type, false);
+            } catch {
+                Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, source, "denied", "confirmation-reply-error"));
+                throw;
+            }
+            if (!this.intentConfirmations.ArmIfCurrent(fromUUID.ToString(), prepared, revision)) {
+                Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, source, "cancelled", "newer-message"));
+                return false;
+            }
+            Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, source, "pending", "confirmation"));
+            return true;
+        }
+
+        private void SetSitClarification(UUID fromUUID, string message, int type,
+                bool addressed, string source, bool isGemini, int attempts) {
+            string original = message.Length > 200 ? message.Substring(0, 200) : message;
+            this.sitClarifications.Set(fromUUID.ToString(),
+                new SitClarifyPending(original, type, addressed, source, isGemini,
+                    attempts, this.IntentNow() + SitClarification.Lifetime),
+                this.IntentNow());
+            Console.WriteLine("intent: sit-clarify result=pending reason=ambiguous attempts="
+                + attempts);
+        }
+
+        // 明確化待ちへの答えを受けて候補選択を再実行する。
+        // 元の依頼と答えを合成し、方向は答えが上書きする。
+        // 確定したら通常のL2確認へ、まだ曖昧なら上限まで保留を更新。
+        private async Task ProcessSitClarificationAsync(SitClarifyPending clarify,
+                UUID fromUUID, string fromName, string answer, int type, long revision) {
+            var definition = IntentCatalog.Find("sitCommand");
+            if (definition == null || this.SitCandidates == null
+                    || this.PrepareL2 == null || this.ExecuteL2 == null) {
+                Console.WriteLine("intent: sit-clarify result=denied reason=no-handler");
+                return;
+            }
+            SecurityTier speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
+                ? SecurityTier.Owner : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
+            if (!IntentCatalog.Allowed(definition, speaker, type, clarify.Addressed,
+                    this.securitySettings.Current)) {
+                Console.WriteLine("intent: sit-clarify result=denied reason=permission");
+                this.OnIntentDenied?.Invoke(fromUUID, answer);
+                return;
+            }
+            string combined = clarify.OriginalMessage + " " + answer.Trim();
+            var hint = SitCandidateSelection.MergeDirectionHint(
+                SitCandidateSelection.ExtractDirectionHint(clarify.OriginalMessage),
+                SitCandidateSelection.ExtractDirectionHint(answer));
+            var (prepared, ambiguous) = await this.PrepareSitCandidateAsync(
+                definition, fromUUID, fromName, combined, type,
+                clarify.Source, clarify.IsGemini, CancellationToken.None,
+                hint, clarify.Attempts, bypassCooldown: true);
+            if (prepared == null) {
+                if (ambiguous && clarify.Attempts < SitClarification.MaxAttempts)
+                    this.SetSitClarification(fromUUID, combined, type,
+                        clarify.Addressed, clarify.Source, clarify.IsGemini,
+                        clarify.Attempts + 1);
+                else
+                    Console.WriteLine("intent: sit-clarify result=discarded reason="
+                        + (ambiguous ? "attempts-exhausted" : "unresolved"));
+                return;
+            }
+            Console.WriteLine("intent: sit-clarify result=resolved reason=direction attempts="
+                + clarify.Attempts);
+            this.CreateL2Confirmation(definition, prepared, fromUUID,
+                answer, type, clarify.Addressed, clarify.Source, revision);
         }
 
         // 返答で「座るね」等と言いながら実行されなかった食い違いを
@@ -1408,23 +1520,29 @@ namespace SecondBot.Client {
         // 有効化したGemini環境のみ) に候補番号を選ばせる。該当なし・
         // 曖昧は無理に選ばず聞き返す。候補名の列挙は公開チャットで
         // しない (聞き返しは一般的な文面のみ)。
-        private async Task<PreparedL2Intent?> PrepareSitCandidateAsync(
+        private async Task<(PreparedL2Intent? Prepared, bool Ambiguous)>
+                PrepareSitCandidateAsync(
                 IntentDefinition definition, UUID fromUUID, string fromName,
                 string message, int type, string source, bool isGemini,
-                CancellationToken cancellationToken) {
+                CancellationToken cancellationToken,
+                SitCandidateSelection.DirectionHint hint,
+                int clarifyAttempts, bool bypassCooldown) {
             bool ja = this.ReplyLanguage(message) == "ja";
             // 候補生成・Decisionの連打でAPI枠や処理を食い潰さない
             // よう、同一相手の試行に短いクールダウンを置く。
             lock (this.sitCandidateGate) {
                 string key = fromUUID.ToString();
                 DateTime now = DateTime.UtcNow;
-                if (this.sitCandidateAttempts.TryGetValue(key, out var last)
+                // 明確化待ちへの答えは聞き返し直後でも通す (保留の
+                // 期限内・試行上限つきなので連打にはならない)。
+                if (!bypassCooldown
+                        && this.sitCandidateAttempts.TryGetValue(key, out var last)
                         && now - last < TimeSpan.FromSeconds(10)) {
                     Console.WriteLine("intent: sit-candidates skipped reason=cooldown");
                     this.SendReply(fromUUID, ja
                         ? "少し待ってからもう一度頼んでね。"
                         : "Please wait a little before asking again.", type, false);
-                    return null;
+                    return (null, false);
                 }
                 this.sitCandidateAttempts[key] = now;
                 if (this.sitCandidateAttempts.Count > 256) {
@@ -1455,10 +1573,10 @@ namespace SecondBot.Client {
                     ? "近くに座れそうなものが見つからなかったよ。もう少し近くで教えてね。"
                     : "I couldn't find anything to sit on nearby. Please tell me when it's closer.",
                     type, false);
-                return null;
+                return (null, false);
             }
             var chosen = SitCandidateSelection.CodeDetermined(
-                snapshot.Candidates, out string codeReason);
+                snapshot.Candidates, hint, out string codeReason);
             string result = "code-" + codeReason;
             if (chosen == null) {
                 bool useDecision = isGemini
@@ -1486,16 +1604,32 @@ namespace SecondBot.Client {
                     result = "ambiguous-no-decision";
                 }
             }
+            // 判定AIが方向指定と反対側を選んだら採用しない。
+            if (chosen != null && hint.Primary != null
+                    && chosen.DirectionFromSpeaker != hint.Primary) {
+                chosen = null;
+                result = "direction-mismatch";
+            }
+            if (chosen != null && hint.Beside
+                    && chosen.DistanceFromSpeaker is not <= 3.5) {
+                chosen = null;
+                result = "beside-mismatch";
+            }
             if (chosen == null) {
                 Console.WriteLine(SitCandidateSelection.Diagnostic(snapshot,
                     "ask-back", result));
                 Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition,
                     type, source, "denied", "sit-ambiguous"));
-                this.SendReply(fromUUID, ja
-                    ? "どれに座ればいいか迷っちゃう。もう少し具体的に教えてね（右の椅子、みたいに）。"
-                    : "I'm not sure which one you mean. Could you be more specific, like the chair on the right?",
+                bool canClarify = clarifyAttempts < SitClarification.MaxAttempts;
+                this.SendReply(fromUUID, canClarify
+                    ? (ja
+                        ? "どれに座ればいいか迷っちゃう。もう少し具体的に教えてね（右の椅子、みたいに）。"
+                        : "I'm not sure which one you mean. Could you be more specific, like the chair on the right?")
+                    : (ja
+                        ? "ごめんね、どれか特定できなかったよ。椅子の近くでもう一度頼んでね。"
+                        : "Sorry, I couldn't tell which one. Please ask again near the chair."),
                     type, false);
-                return null;
+                return (null, true);
             }
             // 候補取得の間に権限が変わっていないか再確認する。
             SecurityTier speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
@@ -1504,14 +1638,14 @@ namespace SecondBot.Client {
                 Console.WriteLine(SitCandidateSelection.Diagnostic(snapshot,
                     "denied", "permission"));
                 this.OnIntentDenied?.Invoke(fromUUID, message);
-                return null;
+                return (null, false);
             }
             Console.WriteLine(SitCandidateSelection.Diagnostic(snapshot, result, "ok"));
             var (summaryJa, summaryEn) = SitCandidateSelection.Summary(chosen);
             // 引数にUUIDは入れない (ログ・確認文に出さないため)。
-            return new PreparedL2Intent(
+            return (new PreparedL2Intent(
                 new IntentL2Request("sitCommand", "candidate"),
-                summaryJa, chosen.Id, summaryEn);
+                summaryJa, chosen.Id, summaryEn), false);
         }
 
         private void SetTyping(bool isVoice, bool active) {

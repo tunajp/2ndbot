@@ -17,6 +17,9 @@ internal static class SitCandidateSelectionTests {
         TestDecisionCriteriaAndChoice();
         TestDirectionAndSummary();
         TestDiagnosticDoesNotLeak();
+        TestDirectionHintAndCodeDetermined();
+        TestSeatReservedSlots();
+        TestSelectNameFetch();
     }
 
     static void TestSanitizeName() {
@@ -147,10 +150,93 @@ internal static class SitCandidateSelectionTests {
 
     static void TestDiagnosticDoesNotLeak() {
         var snapshot = new SitCandidateSelection.Snapshot(
-            new[] { Candidate("c0", 2, 2) }, 10, 1, 2, 5, 5, null);
+            new[] { Candidate("c0", 2, 2) }, 10, 1, 2, 5, 5, null, 3);
         string line = SitCandidateSelection.Diagnostic(snapshot, "code-single", "ok");
         if (!line.StartsWith("intent: sit-candidates candidates=1")
+                || !line.Contains("nearbySeatNames=3")
+                || !line.Contains("dir=[right:0,left:0,front:0,behind:0,unknown:1]")
                 || line.Contains("Chair") || line.Contains(Id(1).ToString()))
             throw new Exception("diagnostic leak: " + line);
+    }
+
+    static SitCandidateSelection.Candidate DirCandidate(string key, double speaker,
+            string? direction, string nameClass = "seat", double height = 0) =>
+        new(key, Id(1), 1, "Chair", nameClass, speaker + 1, speaker,
+            direction, direction, height);
+
+    static void TestDirectionHintAndCodeDetermined() {
+        // 抽出と上書き: 「横の椅子」→「右の椅子がいいな」= right+beside。
+        var original = SitCandidateSelection.ExtractDirectionHint("横の椅子に座って");
+        var answer = SitCandidateSelection.ExtractDirectionHint("ボクの右の椅子がいいな");
+        var merged = SitCandidateSelection.MergeDirectionHint(original, answer);
+        if (merged.Primary != "right" || !merged.Beside)
+            throw new Exception("merge hint");
+        // 相反する指定は方向を立てない。
+        if (SitCandidateSelection.ExtractDirectionHint("右か左の椅子").Primary != null)
+            throw new Exception("conflicting hint");
+        if (SitCandidateSelection.ExtractDirectionHint("the chair on my left").Primary != "left")
+            throw new Exception("english hint");
+
+        // 右側の候補が話者に明確に近ければ確定する (実地の形)。
+        var candidates = new[] {
+            DirCandidate("c0", 1.2, "right"),
+            DirCandidate("c1", 1.3, "left"),
+            DirCandidate("c2", 3.0, "right"),
+        };
+        var chosen = SitCandidateSelection.CodeDetermined(candidates, merged, out string r1);
+        if (chosen?.Key != "c0" || r1 != "direction-right-nearest")
+            throw new Exception("direction nearest: " + r1);
+        // 方向候補が無ければ反対側を選ばない。
+        var leftOnly = new[] { DirCandidate("c0", 1.0, "left") };
+        if (SitCandidateSelection.CodeDetermined(leftOnly, merged, out string r2) != null
+                || r2 != "no-direction-candidate")
+            throw new Exception("no direction candidate: " + r2);
+        // 隣指定だけでは左右両方近くて曖昧。
+        var besideHint = new SitCandidateSelection.DirectionHint(null, true);
+        if (SitCandidateSelection.CodeDetermined(candidates, besideHint, out string r3) != null)
+            throw new Exception("beside ambiguous: " + r3);
+        // 別フロア (高さ差大) は方向が合っても確定しない。
+        var upstairs = new[] { DirCandidate("c0", 1.0, "right", height: 5) };
+        if (SitCandidateSelection.CodeDetermined(upstairs, merged, out string r4) != null)
+            throw new Exception("upstairs excluded: " + r4);
+        // 座席名があれば装飾より優先する。
+        var mixed = new[] {
+            DirCandidate("c0", 1.0, "right", "other"),
+            DirCandidate("c1", 1.4, "right", "seat"),
+        };
+        if (SitCandidateSelection.CodeDetermined(mixed, merged, out _)?.Key != "c1")
+            throw new Exception("seat preferred in direction");
+    }
+
+    static void TestSeatReservedSlots() {
+        var bot = new Vector3(100, 100, 25);
+        var speaker = new Vector3(100, 100, 25);
+        var prims = new List<SitCandidateSelection.PrimInput>();
+        // 近い装飾プリムで枠が埋まっても、少し遠い椅子が入る。
+        for (uint i = 1; i <= 10; i++)
+            prims.Add(Prim(i, i, 100 + i * 0.3f, 100, "Object"));
+        prims.Add(Prim(20, 20, 106, 100, "Wooden Chair"));
+        var snapshot = SitCandidateSelection.Build(prims,
+            new HashSet<uint>(), bot, speaker,
+            new Vector3(1, 0, 0), new Vector3(1, 0, 0), 11, 11);
+        if (snapshot.Candidates.Count != SitCandidateSelection.MaxCandidates)
+            throw new Exception("candidate cap");
+        if (!snapshot.Candidates.Any(c => c.LocalId == 20))
+            throw new Exception("seat reserved slot");
+        if (snapshot.NearbySeatNames != 1)
+            throw new Exception("nearby seat names");
+    }
+
+    static void TestSelectNameFetch() {
+        // 1つのリンクセットの子プリムで枠を埋めず、代表を先に取る。
+        var inputs = new List<SitCandidateSelection.NameFetchInput>();
+        for (uint i = 1; i <= 10; i++)
+            inputs.Add(new(i, 1, i * 0.1, i * 0.1));
+        inputs.Add(new(20, 20, 5, 1)); // 話者に近い別リンクセット
+        inputs.Add(new(21, 21, 6, 6));
+        var selected = SitCandidateSelection.SelectNameFetch(inputs, 3);
+        if (!selected.Contains(20u) || !selected.Contains(21u)
+                || selected.Count != 3)
+            throw new Exception("name fetch diversity: " + string.Join(",", selected));
     }
 }
