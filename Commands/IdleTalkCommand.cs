@@ -906,14 +906,8 @@ namespace SecondBot.Client {
 
         internal bool HandleIntentConfirmation(UUID fromUUID, string fromName, string message, int type,
                 bool onlyIfPending, out long revision) {
-            string text = message.Trim();
-            foreach (string name in this.IntentBotNames.Where(n => !string.IsNullOrWhiteSpace(n)).OrderByDescending(n => n.Length)) {
-                if (!text.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
-                if (text.Length > name.Length && char.IsAsciiLetterOrDigit(name[^1])
-                        && char.IsAsciiLetterOrDigit(text[name.Length])) continue;
-                text = text.Substring(name.Length).TrimStart(' ', '　', ',', '、', ':', '：');
-                break;
-            }
+            string text = BotAddressing.StripLeadingName(message,
+                this.IntentBotNames);
             var (result, pending) = this.intentConfirmations.Incoming(fromUUID.ToString(), text, type,
                 this.IntentNow(), onlyIfPending, out revision);
             if (pending == null) {
@@ -1003,13 +997,32 @@ namespace SecondBot.Client {
                 ConfirmationResult.Expired => "expired",
                 _ => "cancelled"
             };
-            string reason = result == ConfirmationResult.Pending ? "new-message"
-                : pending.Channel != type ? "channel-changed" : "confirmation";
+            bool channelAcceptable = IntentConfirmation.ChannelAcceptable(
+                pending.Channel, type);
+            string reason = result == ConfirmationResult.Pending
+                ? IntentConfirmation.IsResponse(text) ? "not-ready" : "new-message"
+                : !channelAcceptable ? "channel-changed"
+                : pending.Channel != type ? "confirmation-via-im" : "confirmation";
             Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, pending.Channel, pending.Source, diagnosticResult, reason));
-            if (result == ConfirmationResult.Pending || pending.Channel != type) return false;
             bool ja = this.ReplyLanguage(message) == "ja";
+            // 確認待ちへの肯定/否定が実行に至らなかった場合は、通常
+            // 会話へ流して「座るねー」等の断言を出さず、取消理由を
+            // 定型文で正直に伝えて消費する。別話題の発言だけ従来
+            // どおり通常処理へ戻す。
+            if (result == ConfirmationResult.Pending
+                    || !channelAcceptable) {
+                if (!IntentConfirmation.IsResponse(text)) return false;
+                this.SendReply(fromUUID, ja
+                    ? "ごめん、確認の答えを受け取れなくて取り消しになったよ。もう一度頼んでね。"
+                    : "Sorry, I couldn't take that confirmation answer, so I cancelled it. Please ask again.",
+                    type, false);
+                return true;
+            }
             if (result == ConfirmationResult.Expired) {
-                this.SendReply(fromUUID, ja ? "確認の期限が過ぎたよ。もう一度頼んでね。" : "That confirmation expired; please ask again.", type, false);
+                this.SendReply(fromUUID, ja
+                    ? "ごめん、確認の期限が過ぎて取り消しになったよ。もう一度頼んでね。"
+                    : "Sorry, that confirmation expired and was cancelled. Please ask again.",
+                    type, false);
                 return IntentConfirmation.IsResponse(text);
             }
             if (result == ConfirmationResult.Cancelled) {
@@ -1018,10 +1031,13 @@ namespace SecondBot.Client {
             }
             SecurityTier speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
                 ? SecurityTier.Owner : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
+            // 権限再確認と実行は元の依頼チャンネル基準。公開発の
+            // 確認にIMで答えても im-only 等の条件は緩まない。
+            // 結果の定型文だけ回答チャンネル (type) へ送る。
             if (definition == null || definition.Tier is not (IntentTier.L2 or IntentTier.L3) || pending.Prepared == null
-                    || !IntentCatalog.Allowed(definition, speaker, type, pending.Addressed, this.securitySettings.Current)
+                    || !IntentCatalog.Allowed(definition, speaker, pending.Channel, pending.Addressed, this.securitySettings.Current)
                     || this.ExecuteL2 == null) {
-                Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source, "denied", "permission-or-handler"));
+                Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, pending.Channel, pending.Source, "denied", "permission-or-handler"));
                 this.OnIntentDenied?.Invoke(fromUUID, message);
                 return true;
             }
@@ -1041,21 +1057,21 @@ namespace SecondBot.Client {
                 try {
                     SecurityTier currentSpeaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
                         ? SecurityTier.Owner : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
-                    if (!IntentCatalog.Allowed(definition, currentSpeaker, type, pending.Addressed, this.securitySettings.Current)) {
-                        Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source, "denied", "permission"));
+                    if (!IntentCatalog.Allowed(definition, currentSpeaker, pending.Channel, pending.Addressed, this.securitySettings.Current)) {
+                        Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, pending.Channel, pending.Source, "denied", "permission"));
                         this.OnIntentDenied?.Invoke(fromUUID, message);
                         return;
                     }
                     bool executed;
                     try {
-                        executed = execute(pending.Prepared, fromUUID, fromName, type);
+                        executed = execute(pending.Prepared, fromUUID, fromName, pending.Channel);
                     } catch (Exception ex) {
-                        Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source,
+                        Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, pending.Channel, pending.Source,
                             "denied", "execution-error-" + ex.GetType().Name));
                         this.SendReply(fromUUID, ja ? "ごめんね、実行できなかったよ。" : "Sorry, I couldn't carry out the request.", type, false);
                         return;
                     }
-                    Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source,
+                    Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, pending.Channel, pending.Source,
                         executed ? "executed" : "denied", executed ? "ok" : "execution-failed"));
                     this.SendReply(fromUUID, executed
                         ? (ja ? "うん、依頼を受け付けたよ。" : "Okay, I've sent the request.")
@@ -1484,6 +1500,7 @@ namespace SecondBot.Client {
             // 権限・確認等の検証は従来どおり。
             if (!maySkip && selected.Candidate == null) {
                 var fallback = SitIntentFallback.Classify(message, this.IntentBotNames);
+                var standFallback = StandIntentFallback.Classify(message, this.IntentBotNames);
                 var linkFallback = LinkIntentFallback.Classify(message, this.IntentBotNames);
                 var patrolTeleport = isVoice
                     ? new PatrolTeleportIntentFallback.Result(null, "none")
@@ -1531,12 +1548,19 @@ namespace SecondBot.Client {
                     Console.WriteLine("intent: missed kind=" + fallback.Kind
                         + " result=fallback reason=" + fallback.Reason);
                     selected = new IntentSelection(new IntentCandidate(fallback.Kind), "fallback-pattern");
+                } else if (standFallback.Kind != null) {
+                    Console.WriteLine("intent: missed kind=" + standFallback.Kind
+                        + " result=fallback reason=" + standFallback.Reason);
+                    selected = new IntentSelection(new IntentCandidate(standFallback.Kind), "fallback-pattern");
                 } else if (linkFallback.Kind != null
                         || (linkFallback.Reason == "topic-reference" && hasRecentTopic)) {
                     Console.WriteLine("intent: missed kind=link"
                         + " result=fallback reason=" + linkFallback.Reason);
                     selected = new IntentSelection(new IntentCandidate("link"), "fallback-pattern");
                 } else {
+                    if (standFallback.Reason != "none") {
+                        Console.WriteLine("intent: missed kind=stand result=missed reason=" + standFallback.Reason);
+                    }
                     if (fallback.Reason != "none") {
                         Console.WriteLine("intent: missed kind=sit result=missed reason=" + fallback.Reason);
                     } else if (SitIntentFallback.HasSeatOrDirection(message)) {
@@ -1560,6 +1584,24 @@ namespace SecondBot.Client {
                     }
                 }
             }
+            // 誤タグ訂正: 位置・席の指定があるのに rest / sit_chair
+            // (L1) が選ばれたら sitCommand (L2) へ寄せる。寄せた先でも
+            // 権限表・確認・候補選択・実行時再検証をすべて通る。
+            // ボイスでは L2 が従来どおり拒否される (一般形へ倒さない)。
+            if (!maySkip && selected.Candidate != null) {
+                string corrected = SitIntentFallback.CorrectKind(
+                    selected.Candidate.Kind, message, this.IntentBotNames,
+                    out string correctReason);
+                if (corrected != selected.Candidate.Kind) {
+                    Console.WriteLine("intent: corrected kind="
+                        + selected.Candidate.Kind + "->" + corrected
+                        + " reason=" + correctReason
+                        + " source=" + selected.Source);
+                    selected = new IntentSelection(
+                        new IntentCandidate(corrected), selected.Source);
+                }
+            }
+            string? replySuppressKind = selected.Candidate?.Kind;
             // ボイス意図は返答送信前に検証し、L1確認文・拒否の訂正を
             // 同じ返答へ付ける (実行したふりの返答だけ残さない)。
             PendingVoiceIntent? voicePending = null;
@@ -1596,6 +1638,32 @@ namespace SecondBot.Client {
                     cleaned = (cleaned.Length > 0 ? cleaned + "\n" : "")
                         + VoiceIntent.ConfirmationPrompt(voiceDefinition.Kind,
                             language, this.displayName);
+                }
+            }
+            // 返事と実行の整合: L2/L3 と座る系では LLM の自由返答文を
+            // 送らず、結果を断言しない定型文に置き換える。確認文・
+            // 聞き返し・失敗文はこの後のコード側定型文だけが出る。
+            if (IntentCatalog.ShouldSuppressReply(replySuppressKind)) {
+                bool jaReply = this.ReplyLanguage(message) == "ja";
+                string suppressed = voicePending != null
+                    ? VoiceIntent.ConfirmationPrompt(voicePending.Kind,
+                        voicePending.Language, this.displayName)
+                    : isVoice && selected.Candidate == null
+                        ? (jaReply
+                            ? "ごめん、そのお願いは声だけだと受けられないんだ。"
+                            : "Sorry, I can't do that by voice alone.")
+                        : replySuppressKind is "rest" or "sit_chair" or "sit_pad"
+                            ? (jaReply ? "うん、座る場所を確認するね。"
+                                : "Okay, let me check where to sit.")
+                        : replySuppressKind == "stand"
+                            ? (jaReply ? "うん、立つ準備するね。"
+                                : "Okay, let me get up.")
+                            : (jaReply ? "うん、確認するね。"
+                                : "Okay, let me check.");
+                if (cleaned != suppressed) {
+                    Console.WriteLine("intent: reply-suppressed kind="
+                        + replySuppressKind + " reason=outcome-pending");
+                    cleaned = suppressed;
                 }
             }
             try {
@@ -1740,7 +1808,8 @@ namespace SecondBot.Client {
         }
 
         // L2確認の保留を作って確認文を送る。公開チャットでは詳細を
-        // IMへ送り、確認だけ公開で受ける (現行仕様)。
+        // IMへ送り、確認回答は公開でもIMでも受ける (同一UUIDのみ。
+        // 権限再確認は元チャンネル基準で緩まない)。
         private bool CreateL2Confirmation(IntentDefinition definition,
                 PreparedL2Intent prepared, UUID fromUUID, string message,
                 int type, bool addressed, string source, long revision) {
@@ -1757,8 +1826,8 @@ namespace SecondBot.Client {
                 : "May I proceed with " + (prepared.EnglishSummary ?? prepared.Summary) + "? Please reply yes or no.";
             try {
                 if (type == 0) {
-                    this.SendReply(fromUUID, ja ? "確認をIMで送ったよ。ここで「はい」か「いいえ」で教えてね。"
-                        : "I sent the details by IM. Please reply yes or no here.", 0, false);
+                    this.SendReply(fromUUID, ja ? "確認をIMで送ったよ。ここでもIMでも「はい」か「いいえ」で教えてね。"
+                        : "I sent the details by IM. Please reply yes or no here or by IM.", 0, false);
                     this.SendReply(fromUUID, details, 1, false);
                 } else this.SendReply(fromUUID, details, type, false);
             } catch {
@@ -1905,10 +1974,11 @@ namespace SecondBot.Client {
                     : "I'm not sure which one you mean. Please reply with a number or name.\n")
                     + string.Join("\n", lines);
             }
-            if (type == 0 && pending.Channel == 0) {
+            if (pending.Channel == 0) {
+                // 候補リストは公開に出さない。回答は公開でもIMでも可。
                 this.SendReply(fromUUID, ja
-                    ? "候補をIMで送ったよ。ここで番号か名前で教えてね。"
-                    : "I sent the candidates by IM. Please reply here with a number or name.",
+                    ? "候補をIMで送ったよ。ここでもIMでも番号か名前で教えてね。"
+                    : "I sent the candidates by IM. Please reply here or by IM with a number or name.",
                     0, false);
                 this.SendReply(fromUUID, details, 1, false);
             } else if (pending.Channel == 1 && type == 0) {
@@ -1947,7 +2017,7 @@ namespace SecondBot.Client {
                 ? SecurityTier.Owner
                 : this.shared.IsFriend(fromUUID)
                     ? SecurityTier.Friend : SecurityTier.Other;
-            if (!IntentCatalog.Allowed(definition, speaker, type,
+            if (!IntentCatalog.Allowed(definition, speaker, pending.Channel,
                     pending.Addressed, this.securitySettings.Current)) {
                 Console.WriteLine("intent: param-clarify kind=" + pending.Kind
                     + " result=denied reason=permission");
@@ -1961,8 +2031,10 @@ namespace SecondBot.Client {
                 summaryJa, chosen.Id, summaryEn);
             Console.WriteLine("intent: param-clarify kind=" + pending.Kind
                 + " result=resolved attempts=" + pending.Attempts);
+            // 確認保留のチャンネルは元の依頼チャンネルを保つ
+            // (公開発なら回答は公開でもIMでも受けられる)。
             this.CreateL2Confirmation(definition, prepared, fromUUID,
-                answer, type, pending.Addressed, pending.Source, revision);
+                answer, pending.Channel, pending.Addressed, pending.Source, revision);
         }
 
         private void ExecuteBoardCandidate(ParameterClarifyPending pending,
@@ -2039,7 +2111,7 @@ namespace SecondBot.Client {
             }
             SecurityTier speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
                 ? SecurityTier.Owner : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
-            if (!IntentCatalog.Allowed(definition, speaker, type, clarify.Addressed,
+            if (!IntentCatalog.Allowed(definition, speaker, clarify.Channel, clarify.Addressed,
                     this.securitySettings.Current)) {
                 Console.WriteLine("intent: sit-clarify result=denied reason=permission");
                 this.OnIntentDenied?.Invoke(fromUUID, answer);
@@ -2050,12 +2122,12 @@ namespace SecondBot.Client {
                 SitCandidateSelection.ExtractDirectionHint(clarify.OriginalMessage),
                 SitCandidateSelection.ExtractDirectionHint(answer));
             var (prepared, ambiguous) = await this.PrepareSitCandidateAsync(
-                definition, fromUUID, fromName, combined, type,
+                definition, fromUUID, fromName, combined, clarify.Channel,
                 clarify.Source, clarify.IsGemini, CancellationToken.None,
                 hint, clarify.Attempts, bypassCooldown: true);
             if (prepared == null) {
                 if (ambiguous && clarify.Attempts < SitClarification.MaxAttempts)
-                    this.SetSitClarification(fromUUID, combined, type,
+                    this.SetSitClarification(fromUUID, combined, clarify.Channel,
                         clarify.Addressed, clarify.Source, clarify.IsGemini,
                         clarify.Attempts + 1);
                 else
@@ -2066,7 +2138,7 @@ namespace SecondBot.Client {
             Console.WriteLine("intent: sit-clarify result=resolved reason=direction attempts="
                 + clarify.Attempts);
             this.CreateL2Confirmation(definition, prepared, fromUUID,
-                answer, type, clarify.Addressed, clarify.Source, revision);
+                answer, clarify.Channel, clarify.Addressed, clarify.Source, revision);
         }
 
         // 返答で「座るね」等と言いながら実行されなかった食い違いを
@@ -2199,16 +2271,34 @@ namespace SecondBot.Client {
                     result = "ambiguous-no-decision";
                 }
             }
+            bool fallbackNearBot = false;
+            bool fallbackBesideSpeaker = false;
             // 判定AIが方向指定と反対側を選んだら採用しない。
-            if (chosen != null && hint.Primary != null
+            if (chosen != null && !fallbackNearBot && hint.Primary != null
                     && chosen.DirectionFromSpeaker != hint.Primary) {
                 chosen = null;
                 result = "direction-mismatch";
             }
-            if (chosen != null && hint.Beside
+            if (chosen != null && !fallbackNearBot && hint.Beside
                     && chosen.DistanceFromSpeaker is not <= 3.5) {
                 chosen = null;
                 result = "beside-mismatch";
+            }
+            if (chosen == null
+                    && SitCandidateSelection.ShouldFallbackNearBot(
+                        codeReason, clarifyAttempts, snapshot.SpeakerReliable)) {
+                // 同じ聞き返しを繰り返さず、話者近くの候補を優先して
+                // 近くの椅子へ倒す。L2 確認は素通りさせず、確認文で
+                // 実対象を明示する。
+                var fallbackChoice =
+                    SitCandidateSelection.FallbackCandidate(snapshot.Candidates);
+                if (fallbackChoice != null) {
+                    chosen = fallbackChoice.Candidate;
+                    fallbackNearBot = true;
+                    fallbackBesideSpeaker = fallbackChoice.BesideSpeaker;
+                    result = fallbackBesideSpeaker
+                        ? "fallback-beside-speaker" : "fallback-near-bot";
+                }
             }
             if (chosen == null) {
                 Console.WriteLine(SitCandidateSelection.Diagnostic(snapshot,
@@ -2236,7 +2326,10 @@ namespace SecondBot.Client {
                 return (null, false);
             }
             Console.WriteLine(SitCandidateSelection.Diagnostic(snapshot, result, "ok"));
-            var (summaryJa, summaryEn) = SitCandidateSelection.Summary(chosen);
+            var (summaryJa, summaryEn) = fallbackNearBot
+                ? SitCandidateSelection.SummaryFallback(chosen, hint,
+                    fallbackBesideSpeaker)
+                : SitCandidateSelection.Summary(chosen);
             // 引数にUUIDは入れない (ログ・確認文に出さないため)。
             return (new PreparedL2Intent(
                 new IntentL2Request("sitCommand", "candidate"),

@@ -9,6 +9,10 @@ public class SitIntentFallbackTests {
     [InlineData("右隣の椅子に座れない？", "sitCommand")]
     [InlineData("左隣に座って", "sitCommand")]
     [InlineData("隣に座って", "sitCommand")]
+    [InlineData("立川君近くに座って", "sitCommand")]
+    [InlineData("そばに座って", "sitCommand")]
+    [InlineData("手前の椅子に座って", "sitCommand")]
+    [InlineData("sit near me", "sitCommand")]
     [InlineData("あれに座って", "sitCommand")]
     [InlineData("そのソファに座って", "sitCommand")]
     [InlineData("sit on the chair next to me", "sitCommand")]
@@ -34,6 +38,101 @@ public class SitIntentFallbackTests {
     [InlineData("今日はいい天気だね")]
     public void ExcludesNonRequests(string message) {
         Assert.Null(SitIntentFallback.Classify(message, names).Kind);
+    }
+
+    [Theory]
+    // 立つ/降りるのタグ漏れ受け皿 (実地 2026-12-28「立川君立って」)
+    [InlineData("立川君立って")]
+    [InlineData("立って")]
+    [InlineData("立ち上がって")]
+    [InlineData("降りて")]
+    [InlineData("ダンスパッドから降りて")]
+    [InlineData("立川君、立とうか")]
+    [InlineData("stand up")]
+    [InlineData("please get off the dance pad")]
+    public void ClassifiesStandRequests(string message) {
+        Assert.Equal("stand",
+            StandIntentFallback.Classify(message, names).Kind);
+    }
+
+    [Theory]
+    // 否定・過去・引用・仮定・他者宛ては拾わない
+    [InlineData("立たないで")]
+    [InlineData("降りないで")]
+    [InlineData("昨日立ってくれたね")]
+    [InlineData("もう立ったよ")]
+    [InlineData("立ってるよ")]
+    [InlineData("「立って」って言ったのに")]
+    [InlineData("もし終わったら立って")]
+    [InlineData("みんな立って")]
+    [InlineData("don't stand up")]
+    [InlineData("今日はいい天気だね")]
+    public void ExcludesStandNonRequests(string message) {
+        Assert.Null(StandIntentFallback.Classify(message, names).Kind);
+    }
+
+    [Theory]
+    // 位置指定があるのに rest / sit_chair タグが付いたら sitCommand へ
+    // 一方向に寄せる。通常の休む誘いは壊さない。
+    [InlineData("rest", "立川君近くに座って", "sitCommand")]
+    [InlineData("sit_chair", "そばに座って", "sitCommand")]
+    [InlineData("rest", "手前の椅子に座って", "sitCommand")]
+    [InlineData("rest", "座って休もう", "rest")]
+    [InlineData("rest", "一緒に座ろう", "rest")]
+    [InlineData("rest", "疲れたから座ろうか", "rest")]
+    [InlineData("sit_chair", "座って", "sit_chair")]
+    [InlineData("rest", "近くに座らないで", "rest")]
+    [InlineData("sitCommand", "近くに座って", "sitCommand")]
+    [InlineData("dance_solo", "近くに座って", "dance_solo")]
+    public void CorrectsMisTaggedSitIntents(string current, string message,
+            string expected) {
+        Assert.Equal(expected,
+            SitIntentFallback.CorrectKind(current, message, names, out _));
+    }
+
+
+    [Fact]
+    public void HonorificAfterShortNicknameIsAddressingNotOtherPerson() {
+        // 実環境の呼び名が「立川」だけでも「立川君立って」を拾う
+        // (2026-12-28実地: 名前剥がし後に「君立って」が残り
+        // 他者宛て除外に当たって漏れた)。
+        string[] shortNames = { "立川" };
+        Assert.Equal("stand",
+            StandIntentFallback.Classify("立川君立って", shortNames).Kind);
+        Assert.Equal("stand",
+            StandIntentFallback.Classify("立川さん立って", shortNames).Kind);
+        Assert.Equal("stand",
+            StandIntentFallback.Classify("立川ちゃん降りて", shortNames).Kind);
+        Assert.Equal("sitCommand",
+            SitIntentFallback.Classify("立川君左の椅子に座って", shortNames).Kind);
+        Assert.Equal("sitCommand",
+            SitIntentFallback.Classify("立川君近くに座って", shortNames).Kind);
+        Assert.Equal("sitCommand", SitIntentFallback.CorrectKind(
+            "rest", "立川君近くに座って", shortNames, out _));
+        Assert.Equal("link",
+            LinkIntentFallback.Classify("立川君リンク出せる？", shortNames).Kind);
+        Assert.Equal("patrolPauseCommand",
+            PatrolTeleportIntentFallback.Classify(
+                "立川君巡回を止めて", shortNames).Kind);
+        Assert.Equal("立って",
+            BotAddressing.StripLeadingName("立川君立って", shortNames));
+        // 他者宛て除外は壊さない。
+        Assert.Null(StandIntentFallback.Classify("みんな立って", shortNames).Kind);
+        Assert.Null(StandIntentFallback.Classify("花子さん立って", shortNames).Kind);
+        Assert.Null(SitIntentFallback.Classify("みんな座って", shortNames).Kind);
+        Assert.Null(SitIntentFallback.Classify("花子さん座って", shortNames).Kind);
+    }
+
+    [Fact]
+    public void ReplySuppressionCoversSitAndConfirmationIntents() {
+        Assert.True(IntentCatalog.ShouldSuppressReply("sitCommand"));
+        Assert.True(IntentCatalog.ShouldSuppressReply("rest"));
+        Assert.True(IntentCatalog.ShouldSuppressReply("sit_chair"));
+        Assert.True(IntentCatalog.ShouldSuppressReply("patrolPauseCommand"));
+        Assert.True(IntentCatalog.ShouldSuppressReply("teleportCommand"));
+        Assert.False(IntentCatalog.ShouldSuppressReply("dance_solo"));
+        Assert.False(IntentCatalog.ShouldSuppressReply("where"));
+        Assert.False(IntentCatalog.ShouldSuppressReply(null));
     }
 
     [Fact]
@@ -66,11 +165,18 @@ public class SitIntentFallbackTests {
         Assert.NotNull(expired);
         Assert.Equal(SitClarifyAnswer.None, answer);
         Assert.Equal("expired", reason);
+        // 公開発の聞き返しは同一人のIM回答も受ける。
         store.Set("person", Pending(0), now);
         var (_, answer2, reason2) = store.Incoming(
             "person", "右の椅子がいいな", 1, now.AddSeconds(10));
-        Assert.Equal(SitClarifyAnswer.None, answer2);
-        Assert.Equal("channel-changed", reason2);
+        Assert.Equal(SitClarifyAnswer.Direction, answer2);
+        Assert.Equal("direction", reason2);
+        // IM発への公開回答は受けない。
+        store.Set("person", Pending(1), now);
+        var (_, answer3, reason3) = store.Incoming(
+            "person", "右の椅子がいいな", 0, now.AddSeconds(10));
+        Assert.Equal(SitClarifyAnswer.None, answer3);
+        Assert.Equal("channel-changed", reason3);
         // 別話題で破棄され、その後の方向答えは拾わない。
         store.Set("person", Pending(0), now);
         store.Incoming("person", "今日はいい天気だね", 0, now.AddSeconds(5));
@@ -127,6 +233,7 @@ public class SitIntentFallbackTests {
     public void InstructionSeparatesSitBoundaries() {
         string instruction = IntentCatalog.Instruction(SecurityTier.Friend, 0, true);
         Assert.Contains("ボクの横の椅子に座って", instruction);
+        Assert.Contains("近くに座って", instruction);
         Assert.Contains("右隣の椅子に座れない？", instruction);
         Assert.Contains("席指定なしで休む", instruction);
         Assert.Contains("一般形のみ", instruction);

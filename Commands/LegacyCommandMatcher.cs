@@ -7,12 +7,7 @@ namespace SecondBot.Client {
     internal static class LegacyCommandMatcher {
         internal static LegacyCommandMatch? Match(string message, IEnumerable<string> names,
                 IEnumerable<KeyValuePair<string, List<string>>> commands) {
-            string text = message.Trim();
-            foreach (string name in names.Where(n => !string.IsNullOrWhiteSpace(n)).OrderByDescending(n => n.Length)) {
-                if (!text.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
-                text = text.Substring(name.Length).TrimStart(' ', '　', ',', '、', ':', '：');
-                break;
-            }
+            string text = BotAddressing.StripLeadingName(message, names);
             LegacyCommandMatch? best = null;
             foreach (var command in commands) {
                 var definition = IntentCatalog.Find(command.Key);

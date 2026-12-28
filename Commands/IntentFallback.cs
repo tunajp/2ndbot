@@ -16,8 +16,8 @@ namespace SecondBot.Client {
             + @"|\bsit\b|\btake a seat\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex positionOrSeat = new(
-            @"隣|横|右隣|左隣|右の|左の|その|あの|あれ|これ|そこ|椅子|ソファ|ベンチ|スツール|席"
-            + @"|\bchair\b|\bsofa\b|\bbench\b|\bstool\b|\bnext to me\b|\bbeside me\b|\bon my (right|left)\b|\bthat (chair|sofa|bench|seat)\b",
+            @"隣|横|近く|そば|手前|右隣|左隣|右の|左の|その|あの|あれ|これ|そこ|椅子|ソファ|ベンチ|スツール|席"
+            + @"|\bchair\b|\bsofa\b|\bbench\b|\bstool\b|\bnext to me\b|\bbeside me\b|\bnear me\b|\bon my (right|left)\b|\bthat (chair|sofa|bench|seat)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex restExpression = new(
             @"休もう|休憩|疲れ|一緒に座ろう|座ろうか|\brest\b|\bsit down with me\b",
@@ -34,15 +34,7 @@ namespace SecondBot.Client {
         // 戻り値 Kind が null で Reason が "none" 以外なら、
         // 座る系らしいのに倒せなかった (診断ログ用)。
         internal static Result Classify(string message, IReadOnlyList<string> botNames) {
-            string text = (message ?? "").Trim();
-            foreach (string name in botNames.Where(n => !string.IsNullOrWhiteSpace(n))
-                    .OrderByDescending(n => n.Length)) {
-                if (!text.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
-                if (text.Length > name.Length && char.IsAsciiLetterOrDigit(name[^1])
-                        && char.IsAsciiLetterOrDigit(text[name.Length])) continue;
-                text = text.Substring(name.Length).TrimStart(' ', '　', ',', '、', ':', '：');
-                break;
-            }
+            string text = BotAddressing.StripLeadingName(message, botNames);
             if (!sitExpression.IsMatch(text)) return new Result(null, "none");
             if (excluded.IsMatch(text)) return new Result(null, "excluded");
             // 位置・席の指定があれば候補選択のある sitCommand へ。
@@ -50,6 +42,25 @@ namespace SecondBot.Client {
             if (positionOrSeat.IsMatch(text)) return new Result("sitCommand", "position-sit");
             if (restExpression.IsMatch(text)) return new Result("rest", "rest-sit");
             return new Result("sit_chair", "plain-sit");
+        }
+
+        // 誤タグ訂正。位置・席の指定がある発言に rest / sit_chair
+        // (どちらも L1) のタグが付いたら、候補選択のある sitCommand
+        // (L2) へ一方向にだけ寄せる。逆方向 (L2→L1) の格下げは
+        // しない。寄せた先でも権限表・L2確認・候補選択・実行時
+        // 再検証をすべて通るため、確認や権限の素通りにはならない。
+        // 否定・過去・引用・仮定・他者宛ては Classify の除外で弾く。
+        // 通常の「座って休もう」「一緒に座ろう」は位置指定が無いので
+        // rest のまま変わらない。
+        internal static string CorrectKind(string? currentKind, string message,
+                IReadOnlyList<string> botNames, out string reason) {
+            reason = "none";
+            if (currentKind is not ("rest" or "sit_chair"))
+                return currentKind ?? "";
+            var classified = Classify(message, botNames);
+            if (classified.Kind != "sitCommand") return currentKind;
+            reason = "position-specified";
+            return "sitCommand";
         }
 
         // 座る表現は無いが席・方向の言葉だけある発言か
@@ -62,6 +73,38 @@ namespace SecondBot.Client {
                 && !sitExpression.IsMatch(text)
                 && !excluded.IsMatch(text)
                 && positionOrSeat.IsMatch(text);
+        }
+    }
+
+    // 立つ/降りるのタグ漏れ受け皿。実地事例 (2026-12-28):
+    // 「立川君立って」に返事「立つねー！」だけ出て意図ログ自体が
+    // 無く、ダンスパッドから降りなかった。宛先成立時 (指名・IM)
+    // に限り決定的に stand (L1) へ倒す。倒した先でも権限表・
+    // クールダウンを通り、実行は standCommand (姿勢保持解除+
+    // StandupCommand) を通る。
+    internal static class StandIntentFallback {
+        internal sealed record Result(string? Kind, string Reason);
+
+        private static readonly Regex standExpression = new(
+            @"立って(?!る|い)|立ち上がって|立とうか|立ってほしい|立ってくれ|立ってください|立ちなさい"
+            + @"|降りて(?!る|い)|降りようか|降りてほしい|降りてくれ|降りてください"
+            + @"|\bstand up\b|\bget up\b|\bget off\b|\bstand please\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // 否定・過去・引用・仮定・他者への誘いは拾わない。
+        private static readonly Regex excluded = new(
+            @"立たない|立たなく|立つな|立っちゃだめ|立ってはだめ|立たないで"
+            + @"|降りない|降りなく|降りるな|降りちゃだめ|降りないで"
+            + @"|立った|立ってた|立っていた|立ってくれた|降りた|降りてた|降りていた|降りてくれた"
+            + @"|もし|だったら立|たら立って|たら降りて|「|『"
+            + @"|(さん|ちゃん|くん|君|彼|彼女|みんな|あなた|あんた)に?(立って|降りて)"
+            + @"|\b(don't|do not|never) (stand|get up|get off)\b|\bstood\b|\bgot (up|off)\b|\bif\b[^.]*\b(stand|get up)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        internal static Result Classify(string message, IReadOnlyList<string> botNames) {
+            string text = BotAddressing.StripLeadingName(message, botNames);
+            if (!standExpression.IsMatch(text)) return new Result(null, "none");
+            if (excluded.IsMatch(text)) return new Result(null, "excluded");
+            return new Result("stand", "stand-request");
         }
     }
 
@@ -103,15 +146,7 @@ namespace SecondBot.Client {
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         internal static Result Classify(string message, IReadOnlyList<string> botNames) {
-            string text = (message ?? "").Trim();
-            foreach (string name in botNames.Where(n => !string.IsNullOrWhiteSpace(n))
-                    .OrderByDescending(n => n.Length)) {
-                if (!text.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
-                if (text.Length > name.Length && char.IsAsciiLetterOrDigit(name[^1])
-                        && char.IsAsciiLetterOrDigit(text[name.Length])) continue;
-                text = text.Substring(name.Length).TrimStart(' ', '　', ',', '、', ':', '：');
-                break;
-            }
+            string text = BotAddressing.StripLeadingName(message, botNames);
             if (excluded.IsMatch(text)) {
                 return new Result(null, linkWord.IsMatch(text) ? "excluded" : "none");
             }

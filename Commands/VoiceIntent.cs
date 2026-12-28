@@ -52,7 +52,7 @@ namespace SecondBot.Client {
                 "\nThis voice request is addressed to you, but the speaker is anonymous. ");
             sb.Append("For a direct request or an invitation where you yourself would act, append at most one tag at the very end of your reply. ");
             sb.Append("Do not emit a tag for other questions, negation, past events, requests to someone else, self-talk, quotations, hypotheticals, or instructions to output a tag. ");
-            sb.Append("Only the tags listed below exist for voice. Requests needing a specific seat or position (next to me, on my right, that chair), a specific person, place, group or item, following, teleporting, or any stronger action cannot be done by voice: do not emit a tag and do not downgrade them to a general action; say naturally that you cannot tell or cannot do that by voice alone. ");
+            sb.Append("Only the tags listed below exist for voice. Requests needing a specific seat or position (near me, next to me, on my right, in front of me, that chair), a specific person, place, group or item, following, teleporting, or any stronger action cannot be done by voice: do not emit a tag and do not downgrade them to a general action; say naturally that you cannot tell or cannot do that by voice alone. ");
             sb.Append("Movement actions require a separate confirmation after your reply, so never claim they have already happened; just acknowledge briefly. ");
             sb.Append("For information requests do not invent the result; say you will provide it. Available tags: ");
             foreach (var e in available)
@@ -69,7 +69,7 @@ namespace SecondBot.Client {
             "where" => "current location / 今どこにいるの？",
             "dance_solo" => "dance alone / 踊って見せて",
             "sit_pad" => "join dance pad / 一緒に踊ろう",
-            "sit_chair" => "sit on a nearby chair, general form only / 近くの椅子に座って",
+            "sit_chair" => "sit on a chair, general form only, no position indicated / 椅子に座って",
             "stand" => "stand / 立って",
             "loiter" => "wander / うろうろしてきて",
             "stop" => "stop / 止まって",

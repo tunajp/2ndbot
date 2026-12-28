@@ -42,7 +42,9 @@ namespace SecondBot.Client {
             double? DistanceFromSpeaker, string? DirectionFromSpeaker,
             string? DirectionFromBot, double HeightFromBot = 0) {
             internal double EffectiveDistance => this.DistanceFromSpeaker ?? this.DistanceFromBot;
-            internal bool SeatLike => this.NameClass is "seat" or "sit";
+            // rezzer/配布物らしい名前は座席そのものとして扱わない。
+            internal bool SeatLike => this.NameClass is "seat" or "sit"
+                && !IsRezLikeName(this.Name);
         }
 
         // NearbySeatNames は候補外も含む近傍代表の座席名件数。
@@ -51,7 +53,14 @@ namespace SecondBot.Client {
         internal sealed record Snapshot(IReadOnlyList<Candidate> Candidates,
             int NearbyPrims, int OccupiedExcluded, int AttachedExcluded,
             int NameRequested, int NameReceived, string? SkipReason,
-            int NearbySeatNames = 0);
+            int NearbySeatNames = 0,
+            bool SpeakerSeated = false,
+            string SpeakerPositionSource = "direct") {
+            // 話者位置が方向・距離判定に使えるか。座席プリム経由で
+            // 合成できた場合も信頼できる。解決できない場合は推測しない。
+            internal bool SpeakerReliable =>
+                this.SpeakerPositionSource is "direct" or "parent-chain";
+        }
 
         // 発言から決定的に抽出した方向指定。Primary は話者基準の
         // right/left/front/behind、Beside は隣・横 (左右不問)。
@@ -59,6 +68,29 @@ namespace SecondBot.Client {
             internal static readonly DirectionHint None = new(null, false);
             internal bool HasAny => this.Primary != null || this.Beside;
         }
+
+        // 座席そのものではなく rezzer/配布物らしい名前か。実地事例
+        // (2026-12-28) は「... Lawn Chair rez version」が座席扱いで
+        // 約10m先のフォールバック先に選ばれた。語境界で判定し、
+        // 推測で除外語を広げすぎない (診断ログの rezLike 件数で
+        // 実データを見てから調整する)。
+        private static readonly Regex rezLikeName = new(
+            @"\b(rez|rezzer|rezzing|rezzed|version|unpack|unpacked)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        internal static bool IsRezLikeName(string? name) =>
+            !string.IsNullOrEmpty(name) && rezLikeName.IsMatch(name);
+
+        // ランキング用の実効クラス。rez系の座席名は other 扱いに
+        // 落とし、座席枠確保や近さボーナスで実在の椅子を押し出さない。
+        private static string EffectiveNameClass(string? name) {
+            string nameClass = PrimSurveyDiagnostics.ClassifyName(name);
+            return nameClass is "seat" or "sit" && IsRezLikeName(name)
+                ? "other" : nameClass;
+        }
+
+        private static bool IsSeatLikeName(string? name) =>
+            EffectiveNameClass(name) is "seat" or "sit";
 
         internal static Snapshot Empty(string reason) =>
             new(Array.Empty<Candidate>(), 0, 0, 0, 0, 0, reason);
@@ -130,7 +162,9 @@ namespace SecondBot.Client {
                 IReadOnlySet<uint> occupiedLocalIds,
                 Vector3 botPosition, Vector3? speakerPosition,
                 Vector3? speakerForward, Vector3? botForward,
-                int nameRequested, int nameReceived) {
+                int nameRequested, int nameReceived,
+                bool speakerSeated = false,
+                string speakerPositionSource = "direct") {
             int attachedExcluded = 0, occupiedExcluded = 0, nearby = 0;
             var usable = new List<(PrimInput Prim, double Bot, double? Speaker)>();
             foreach (var prim in prims) {
@@ -153,23 +187,22 @@ namespace SecondBot.Client {
             var representatives = usable
                 .GroupBy(u => u.Prim.RootLocalId)
                 .Select(group => group
-                    .OrderBy(u => ClassRank(PrimSurveyDiagnostics.ClassifyName(u.Prim.Name)))
+                    .OrderBy(u => ClassRank(EffectiveNameClass(u.Prim.Name)))
                     .ThenBy(u => u.Speaker ?? u.Bot)
                     .First())
                 .ToList();
             int nearbySeatNames = representatives.Count(u =>
-                PrimSurveyDiagnostics.ClassifyName(u.Prim.Name) is "seat" or "sit");
+                IsSeatLikeName(u.Prim.Name));
             double Score((PrimInput Prim, double Bot, double? Speaker) u) =>
                 (u.Speaker ?? u.Bot)
-                - ClassBonus(PrimSurveyDiagnostics.ClassifyName(u.Prim.Name));
+                - ClassBonus(EffectiveNameClass(u.Prim.Name));
             // 近い順だけだと装飾プリムで枠が埋まり実在の椅子が
             // 入らない (実地 seat=0/8)。座席らしい名前へ枠を確保し、
             // 残りを近い順で埋めて、提示順は距離順に戻す。
             var selected = new List<(PrimInput Prim, double Bot, double? Speaker)>();
             var selectedRoots = new HashSet<uint>();
             foreach (var u in representatives
-                    .Where(u => PrimSurveyDiagnostics.ClassifyName(u.Prim.Name)
-                        is "seat" or "sit")
+                    .Where(u => IsSeatLikeName(u.Prim.Name))
                     .OrderBy(u => u.Speaker ?? u.Bot).ThenBy(u => u.Bot)
                     .Take(SeatReservedSlots)) {
                 selected.Add(u);
@@ -182,7 +215,7 @@ namespace SecondBot.Client {
             }
             var ranked = selected
                 .OrderBy(u => u.Speaker ?? u.Bot)
-                .ThenBy(u => ClassRank(PrimSurveyDiagnostics.ClassifyName(u.Prim.Name)))
+                .ThenBy(u => ClassRank(EffectiveNameClass(u.Prim.Name)))
                 .ThenBy(u => u.Bot)
                 .ToList();
             var candidates = new List<Candidate>(ranked.Count);
@@ -201,7 +234,9 @@ namespace SecondBot.Client {
             }
             return new Snapshot(candidates, nearby, occupiedExcluded,
                 attachedExcluded, nameRequested, nameReceived, null,
-                nearbySeatNames);
+                nearbySeatNames, speakerSeated,
+                speakerPosition == null && speakerPositionSource == "direct"
+                    ? "missing" : speakerPositionSource);
         }
 
         private static readonly Regex rightWord = new(
@@ -209,13 +244,13 @@ namespace SecondBot.Client {
         private static readonly Regex leftWord = new(
             @"左|ひだり|\bleft\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex frontWord = new(
-            @"正面|目の前|前の(椅子|席|ソファ|ベンチ)|\bin front\b|\bfront\b",
+            @"正面|目の前|手前|前の(椅子|席|ソファ|ベンチ)|\bin front\b|\bfront\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex behindWord = new(
             @"後ろ|うしろ|後方|\bbehind\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex besideWord = new(
-            @"隣|横|\bbeside\b|\bnext to\b",
+            @"隣|横|近く|そば|\bbeside\b|\bnext to\b|\bnear me\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // 発言から方向指定を決定的に抽出する。左右両方など相反する
@@ -310,6 +345,95 @@ namespace SecondBot.Client {
             }
             reason = "ambiguous-" + prefix;
             return null;
+        }
+
+        // 聞き返しを繰り返さず BOT 自身の近くの椅子へ倒してよいか。
+        // 方向候補が無い・話者位置が信頼できない場合は、同じ判定を
+        // やり直しても結果は変わらない。聞き返し後も曖昧な場合も、
+        // 3回目の同じ質問はしない。倒した先でも L2 確認は必須で、
+        // 確認文で実対象を明示する (呼び出し側)。
+        internal static bool ShouldFallbackNearBot(string codeReason,
+                int clarifyAttempts, bool speakerReliable) =>
+            codeReason is "no-direction-candidate" or "no-beside-candidate"
+                || !speakerReliable
+                || clarifyAttempts >= 1;
+
+        // フォールバック先は座席らしい名前で、BOTから10m以内、
+        // 高さが大きく違わない候補だけ。占有中の席は候補生成で
+        // 除外済みで、実行時にも再検証される。話者3.5m以内の
+        // 候補があれば BOT 近くの遠い候補より優先する (実地事例:
+        // beside=4 あるのに約10m先の候補が選ばれた)。座席らしい
+        // 候補が無ければ倒さない (装飾プリム等へ勝手に座らない)。
+        internal sealed record FallbackChoice(Candidate Candidate,
+            bool BesideSpeaker);
+
+        internal static FallbackChoice? FallbackCandidate(
+                IReadOnlyList<Candidate> candidates) {
+            var pool = candidates
+                .Where(c => c.SeatLike && c.DistanceFromBot <= 10
+                    && Math.Abs(c.HeightFromBot) <= 3)
+                .ToList();
+            var beside = pool
+                .Where(c => c.DistanceFromSpeaker is <= 3.5)
+                .OrderBy(c => c.DistanceFromSpeaker)
+                .ThenBy(c => c.DistanceFromBot)
+                .FirstOrDefault();
+            if (beside != null) return new FallbackChoice(beside, true);
+            var nearBot = pool.OrderBy(c => c.DistanceFromBot).FirstOrDefault();
+            return nearBot == null ? null : new FallbackChoice(nearBot, false);
+        }
+
+        internal static Candidate? FallbackNearBot(
+                IReadOnlyList<Candidate> candidates) =>
+            FallbackCandidate(candidates)?.Candidate;
+
+        // フォールバック時の確認要約。指定の席ではないことを明示し、
+        // 距離と方向も入れて依頼者が却下できるようにする。話者近く
+        // の候補へ倒した場合はその実態に合った言い方にする。
+        internal static (string Ja, string En) SummaryFallback(Candidate candidate,
+                DirectionHint? hint = null, bool besideSpeaker = false) {
+            string nameJa = candidate.Name.Length > 0 ? candidate.Name : "近くの椅子";
+            string nameEn = candidate.Name.Length > 0 ? candidate.Name : "the nearby chair";
+            string indicatedJa = hint?.Primary switch {
+                "right" => "右の席",
+                "left" => "左の席",
+                "front" => "手前の席",
+                "behind" => "後ろの席",
+                _ => "指定の席"
+            };
+            string indicatedEn = hint?.Primary switch {
+                "right" => "the seat on your right",
+                "left" => "the seat on your left",
+                "front" => "the seat in front of you",
+                "behind" => "the seat behind you",
+                _ => "the seat you indicated"
+            };
+            if (besideSpeaker) {
+                string directionJa = DirectionJa(candidate.DirectionFromSpeaker);
+                int speakerMeters = Math.Max(1, (int)Math.Round(
+                    candidate.DistanceFromSpeaker ?? candidate.DistanceFromBot));
+                string jaBeside = indicatedJa + "は特定できなかったので、近くの"
+                    + nameJa + "（約" + speakerMeters + "m先"
+                    + (directionJa.Length > 0 ? "、" + directionJa : "")
+                    + "）に座る";
+                string enBeside = "sitting on " + nameEn + " near you (about "
+                    + speakerMeters + "m away"
+                    + (candidate.DirectionFromSpeaker != null
+                        ? ", " + candidate.DirectionFromSpeaker : "")
+                    + ") because I could not identify " + indicatedEn;
+                return (jaBeside, enBeside);
+            }
+            int meters = Math.Max(1, (int)Math.Round(candidate.DistanceFromBot));
+            string directionJaBot = DirectionJa(candidate.DirectionFromBot);
+            string ja = indicatedJa + "を特定できなかったので、ボクの近くの"
+                + nameJa + "（約" + meters + "m先"
+                + (directionJaBot.Length > 0 ? "、" + directionJaBot : "") + "）に座る";
+            string en = "sitting on " + nameEn + " near me (about " + meters
+                + "m away"
+                + (candidate.DirectionFromBot != null
+                    ? ", " + candidate.DirectionFromBot : "")
+                + ") because I could not identify " + indicatedEn;
+            return (ja, en);
         }
 
         // 名前取得対象の選択。近い順だけだと1つの装飾リンクセットの
@@ -418,6 +542,20 @@ namespace SecondBot.Client {
             return (ja, en);
         }
 
+        static string NearestSpeakerBand(Snapshot snapshot) {
+            double? nearest = snapshot.Candidates
+                .Select(c => c.DistanceFromSpeaker)
+                .Where(d => d != null)
+                .Min();
+            return nearest switch {
+                null => "none",
+                <= 2 => "very-close",
+                <= 5 => "close",
+                <= 10 => "a-little-away",
+                _ => "far"
+            };
+        }
+
         internal static string Diagnostic(Snapshot snapshot, string result,
                 string reason) {
             int DirectionCount(string direction) =>
@@ -433,10 +571,15 @@ namespace SecondBot.Client {
                     c => c.DirectionFromSpeaker == null) + "]"
                 + " beside=" + snapshot.Candidates.Count(
                     c => c.DistanceFromSpeaker is <= 3.5)
+                + " rezLike=" + snapshot.Candidates.Count(
+                    c => IsRezLikeName(c.Name))
                 + " nearbyPrims=" + snapshot.NearbyPrims
                 + " occupiedExcluded=" + snapshot.OccupiedExcluded
                 + " attachedExcluded=" + snapshot.AttachedExcluded
                 + " names=" + snapshot.NameReceived + "/" + snapshot.NameRequested
+                + " speakerSeated=" + snapshot.SpeakerSeated
+                + " speakerPos=" + snapshot.SpeakerPositionSource
+                + " nearestSpeakerBand=" + NearestSpeakerBand(snapshot)
                 + " result=" + result + " reason=" + reason;
         }
     }

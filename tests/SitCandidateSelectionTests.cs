@@ -20,6 +20,7 @@ internal static class SitCandidateSelectionTests {
         TestDirectionHintAndCodeDetermined();
         TestSeatReservedSlots();
         TestSelectNameFetch();
+        TestFallbackNearBotAndDirectionWords();
     }
 
     static void TestSanitizeName() {
@@ -238,5 +239,90 @@ internal static class SitCandidateSelectionTests {
         if (!selected.Contains(20u) || !selected.Contains(21u)
                 || selected.Count != 3)
             throw new Exception("name fetch diversity: " + string.Join(",", selected));
+    }
+
+    static void TestFallbackNearBotAndDirectionWords() {
+        // 手前は正面、近く・そばは隣扱い。
+        if (SitCandidateSelection.ExtractDirectionHint("手前の椅子に座って")
+                .Primary != "front")
+            throw new Exception("temae is front");
+        if (!SitCandidateSelection.ExtractDirectionHint("近くに座って").Beside)
+            throw new Exception("chikaku is beside");
+        if (!SitCandidateSelection.ExtractDirectionHint("そばに座って").Beside)
+            throw new Exception("soba is beside");
+        // 聞き返しループ回避の判定。
+        if (!SitCandidateSelection.ShouldFallbackNearBot(
+                "no-direction-candidate", 0, true))
+            throw new Exception("fallback on no direction candidate");
+        if (!SitCandidateSelection.ShouldFallbackNearBot(
+                "ambiguous-beside", 0, false))
+            throw new Exception("fallback on unreliable speaker");
+        if (!SitCandidateSelection.ShouldFallbackNearBot(
+                "ambiguous-beside", 1, true))
+            throw new Exception("fallback after clarification");
+        if (SitCandidateSelection.ShouldFallbackNearBot(
+                "ambiguous-beside", 0, true))
+            throw new Exception("first ambiguity asks back");
+        // フォールバック先は BOT 近くの座席らしい候補だけ。
+        var candidates = new[] {
+            new SitCandidateSelection.Candidate("c0", Id(1), 1,
+                "Object", "other", 1, null, null, "front"),
+            new SitCandidateSelection.Candidate("c1", Id(2), 2,
+                "Wooden Chair", "seat", 3, null, null, "left"),
+            new SitCandidateSelection.Candidate("c2", Id(3), 3,
+                "Far Chair", "seat", 12, null, null, "front"),
+        };
+        var fallback = SitCandidateSelection.FallbackNearBot(candidates);
+        if (fallback == null || fallback.Key != "c1")
+            throw new Exception("fallback picks nearby seat");
+        var (ja, en) = SitCandidateSelection.SummaryFallback(fallback);
+        if (!ja.Contains("特定できなかった") || !ja.Contains("約3m先")
+                || ja.Contains("00000000"))
+            throw new Exception("fallback summary ja: " + ja);
+        if (!en.Contains("could not identify"))
+            throw new Exception("fallback summary en: " + en);
+        // 座席らしい候補が無ければ倒さない。
+        if (SitCandidateSelection.FallbackNearBot(
+                new[] { candidates[0] }) != null)
+            throw new Exception("no seat-like fallback");
+        TestFallbackBesideSpeakerAndRezNames();
+    }
+
+    static void TestFallbackBesideSpeakerAndRezNames() {
+        // 実地事例 (2026-12-28): beside=4 あるのに約10m先の
+        // 「... Lawn Chair rez version」が選ばれた。話者3.5m以内の
+        // 実在の椅子を優先し、rez系名前は座席扱いしない。
+        var candidates = new[] {
+            new SitCandidateSelection.Candidate("c0", Id(11), 11,
+                "wn Lawn Chair rez version", "seat", 10, 9, "behind", "right"),
+            new SitCandidateSelection.Candidate("c1", Id(12), 12,
+                "Blue Chair", "seat", 8, 2, "right", "front"),
+            new SitCandidateSelection.Candidate("c2", Id(13), 13,
+                "Near Chair", "seat", 2, 6, "front", "left"),
+        };
+        var choice = SitCandidateSelection.FallbackCandidate(candidates);
+        if (choice == null || choice.Candidate.Key != "c1"
+                || !choice.BesideSpeaker)
+            throw new Exception("fallback prefers beside speaker");
+        var hint = SitCandidateSelection.ExtractDirectionHint("左の椅子に座って");
+        var (ja, en) = SitCandidateSelection.SummaryFallback(
+            choice.Candidate, hint, choice.BesideSpeaker);
+        if (!ja.Contains("左の席は特定できなかったので、近くのBlue Chair"))
+            throw new Exception("beside fallback summary ja: " + ja);
+        if (!en.Contains("near you") || !en.Contains("seat on your left"))
+            throw new Exception("beside fallback summary en: " + en);
+        // rez系しか無ければ倒さない。語境界判定なので通常の椅子名は通る。
+        if (SitCandidateSelection.FallbackCandidate(
+                new[] { candidates[0] }) != null)
+            throw new Exception("rez-like name is not a seat");
+        if (!SitCandidateSelection.IsRezLikeName("Chair Rezzer")
+                || SitCandidateSelection.IsRezLikeName("Blue Chair"))
+            throw new Exception("rez-like name classification");
+        // 話者近くが無ければ BOT 近くの実在の椅子へ倒す。
+        var nearBot = SitCandidateSelection.FallbackCandidate(
+            new[] { candidates[0], candidates[2] });
+        if (nearBot == null || nearBot.Candidate.Key != "c2"
+                || nearBot.BesideSpeaker)
+            throw new Exception("fallback near bot without beside");
     }
 }

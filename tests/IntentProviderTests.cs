@@ -203,6 +203,53 @@ public class IntentProviderTests {
         Assert.Single(fixture.Executed);
     }
 
+    [Fact]
+    public async Task PublicConfirmationAcceptsImYesFromSamePersonOnly() {
+        // 実地事例 (2026-12-28): 公開発確認の詳細はIMで届くため、
+        // 同一UUIDのIM「はい」も受ける。第三者のIM/公開「はい」は
+        // 保留を消費も実行もしない。
+        using var fixture = new Fixture(ChatApi.gemini, "tag", "Okay [[intent:teleportCommand]]", "none");
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "teleport to Region/128/64/20", 0, false);
+        Assert.Contains("here or by IM", fixture.Replies[1]);
+        var other = new UUID("22222222-2222-2222-2222-222222222222");
+        Assert.False(fixture.Talk.HandleIntentConfirmation(other, "Someone", "yes", 1));
+        Assert.False(fixture.Talk.HandleIntentConfirmation(other, "Someone", "yes", 0, true, out _));
+        Assert.Empty(fixture.Executed);
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        await fixture.Talk.LastL2Execution;
+        Assert.Single(fixture.Executed);
+        // 結果の定型文は回答チャンネル (IM) へ返る。
+        Assert.Equal(1, fixture.ReplyChannels[^1]);
+    }
+
+    [Fact]
+    public async Task ImConfirmationPublicYesCancelsWithNotice() {
+        // IM発確認への公開「はい」は実行せず、取消理由の定型文で
+        // 消費する (通常会話の断言返答へ流さない)。
+        using var fixture = new Fixture(ChatApi.gemini, "tag", "Okay [[intent:teleportCommand]]", "none");
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "teleport to Region/128/64/20", 1, false);
+        // 指名なしの公開「yes」は相槌として無視し、保留は残る。
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 0, true, out _));
+        // 指名ありの公開「yes」は取消理由の定型文で消費する。
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 0));
+        Assert.Empty(fixture.Executed);
+        Assert.Contains("cancelled it", fixture.Replies[^1]);
+        Assert.False(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        Assert.Empty(fixture.Executed);
+    }
+
+    [Fact]
+    public async Task ExpiredYesGetsCancellationNotice() {
+        using var fixture = new Fixture(ChatApi.gemini, "tag", "Okay [[intent:teleportCommand]]", "none");
+        var now = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+        fixture.Talk.IntentNow = () => now;
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "teleport to Region/128/64/20", 1, false);
+        now = now.AddSeconds(90);
+        Assert.True(fixture.Talk.HandleIntentConfirmation(fixture.Person, "Owner", "yes", 1));
+        Assert.Empty(fixture.Executed);
+        Assert.Contains("expired and was cancelled", fixture.Replies[^1]);
+    }
+
     [Theory]
     [InlineData(ChatApi.gemini, "tag")]
     [InlineData(ChatApi.chatgpt, "tag")]
@@ -357,6 +404,51 @@ public class IntentProviderTests {
         await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner", "右の椅子に座って", 1, false);
         Assert.Contains(fixture.Replies, r => r.Contains("Chair Right"));
         Assert.DoesNotContain(fixture.Replies, r => r.Contains("迷っちゃう"));
+    }
+
+    // 実地事例: 「近くに座って」に rest タグが付いても、位置指定が
+    // あるので sitCommand 候補選択へ寄せ、L2確認を通す。返事は
+    // 「近くの椅子に座るねー」と断言しない定型文になる。
+    [Theory]
+    [InlineData(ChatApi.gemini)]
+    [InlineData(ChatApi.chatgpt)]
+    public async Task NearSitMisTaggedAsRestReachesSitConfirmation(ChatApi api) {
+        using var fixture = new Fixture(api, "tag",
+            "はーい、すぐ近くの椅子に座るねー！ [[intent:rest]]", "none");
+        fixture.Talk.SitCandidates = (_, _, _) =>
+            Task.FromResult(SitSnapshot(("Wooden Chair", 3, 1)));
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner",
+            "立川君近くに座って", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.DoesNotContain(fixture.Replies,
+            r => r.Contains("すぐ近くの椅子に座るねー"));
+        Assert.Contains(fixture.Replies, r => r.Contains("Wooden Chair"));
+        Assert.True(fixture.Talk.HandleIntentConfirmation(
+            fixture.Person, "Owner", "はい", 1));
+        await fixture.Talk.LastL2Execution;
+        Assert.Equal(new[] { "sitCommand:candidate" }, fixture.Executed);
+    }
+
+    // 実地事例: 「左の椅子」なのに候補が全件frontで方向候補0件なら、
+    // 同じ聞き返しを繰り返さず BOT 近くの椅子へのフォールバック確認へ。
+    // 確認文では指定の席を特定できなかったことを明示する。
+    [Fact]
+    public async Task NoDirectionCandidateFallsBackNearBotWithConfirmation() {
+        using var fixture = new Fixture(ChatApi.chatgpt, "tag",
+            "はーい、左の椅子に座るねー！", "none");
+        fixture.Talk.SitCandidates = (_, _, _) => Task.FromResult(SitSnapshotDir(
+            ("Chair Front", 2.0, "front"), ("Chair Front B", 3.0, "front")));
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner",
+            "立川君左の椅子に座って", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.DoesNotContain(fixture.Replies, r => r.Contains("左の椅子に座るねー"));
+        Assert.DoesNotContain(fixture.Replies, r => r.Contains("迷っちゃう"));
+        Assert.Contains(fixture.Replies,
+            r => r.Contains("特定できなかった") && r.Contains("Chair Front"));
+        Assert.True(fixture.Talk.HandleIntentConfirmation(
+            fixture.Person, "Owner", "はい", 1));
+        await fixture.Talk.LastL2Execution;
+        Assert.Equal(new[] { "sitCommand:candidate" }, fixture.Executed);
     }
 
     // 明確化待ち中の否定で破棄され、その後の方向答えは拾わない。

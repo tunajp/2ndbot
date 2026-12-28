@@ -60,7 +60,9 @@ namespace SecondBot.Client {
                 this.pending.Remove(person);
                 if (now >= item.ExpiresAt)
                     return (item, SitClarifyAnswer.None, "expired");
-                if (item.Channel != channel)
+                // 公開発の聞き返しは同一UUIDのIM回答も受ける
+                // (確認待ちと同じ作法。IM発への公開回答は受けない)。
+                if (!IntentConfirmation.ChannelAcceptable(item.Channel, channel))
                     return (item, SitClarifyAnswer.None, "channel-changed");
                 var answer = ClassifyAnswer(text, out string reason);
                 return (item, answer, reason);
@@ -74,7 +76,7 @@ namespace SecondBot.Client {
         // 短い方向/席フレーズだけ。長い文中のキーワード
         // (第三者との会話等) を拾わないよう、長さと形を絞る。
         private static readonly Regex directionOrSeat = new(
-            @"右|左|みぎ|ひだり|正面|目の前|前|後ろ|うしろ|横|隣|椅子|ソファ|ベンチ|スツール|席|それ|あれ|これ|そこ|近い|遠い"
+            @"右|左|みぎ|ひだり|正面|目の前|手前|前|後ろ|うしろ|横|隣|近く|そば|椅子|ソファ|ベンチ|スツール|席|それ|あれ|これ|そこ|近い|遠い"
             + @"|\b(right|left|front|behind|beside|next|chair|sofa|bench|stool|seat|that one|this one|closer|farther)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex excluded = new(
@@ -85,7 +87,7 @@ namespace SecondBot.Client {
             @"椅子|ソファ|ベンチ|スツール|席|\b(chair|sofa|bench|stool|seat)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex directionPhrase = new(
-            @"^(右|左|みぎ|ひだり|正面|目の前|前|後ろ|うしろ|横|隣|それ|あれ|これ|そこ|近い方|遠い方)"
+            @"^(右|左|みぎ|ひだり|正面|目の前|手前|前|後ろ|うしろ|横|隣|近く|そば|それ|あれ|これ|そこ|近い方|遠い方)"
             + @"|のやつ|がいい|でいい|だよ$|\b(right|left|front|behind|beside|closer|farther)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
