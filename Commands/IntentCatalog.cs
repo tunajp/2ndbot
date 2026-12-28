@@ -116,6 +116,31 @@ namespace SecondBot.Client {
             return entry.Tier < IntentTier.L2 || channel == 1 || addressed;
         }
 
+        // Allowed が false の理由を分ける。指名なし公開チャットで
+        // L2 が止まっただけなら "not-addressed" (権限不足ではない。
+        // 2026-12-28実地事例で permission と誤表示され混乱した)。
+        // オーナーの L3 を公開チャットで止めた場合は "im-only"。
+        // それ以外 (最低権限不足・非オーナーのL2+/L3等) は従来どおり
+        // "permission" に丸め、判定基準を明かさない。
+        internal static string? DenialReason(IntentDefinition entry, SecurityTier speaker,
+                int channel, bool addressed, SecuritySettings? settings = null) {
+            if (Allowed(entry, speaker, channel, addressed, settings)) return null;
+            SecurityTier minimum = settings?.MinimumFor(entry) ?? entry.Minimum;
+            bool meetsMinimum = minimum switch {
+                SecurityTier.Owner => speaker == SecurityTier.Owner,
+                SecurityTier.Friend => speaker != SecurityTier.Other,
+                _ => true,
+            };
+            if (!meetsMinimum) return "permission";
+            if (entry.Tier is IntentTier.L2Plus or IntentTier.L3) {
+                // ここに来るのはオーナー (最低権限を満たす) のみ。
+                return channel == 1 ? "permission" : "im-only";
+            }
+            if (entry.Tier >= IntentTier.L2 && channel == 0 && !addressed)
+                return "not-addressed";
+            return "permission";
+        }
+
         internal static string Instruction(SecurityTier speaker, int channel, bool addressed,
                 SecuritySettings? settings = null) {
             var available = Conversational(speaker, channel, addressed, settings);

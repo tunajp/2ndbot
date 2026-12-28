@@ -1467,17 +1467,67 @@ namespace SecondBot.Client {
                 Console.WriteLine(VoiceIntent.Diagnostic("", null,
                     "tag", "denied", "invalid-tag"));
             }
+            // 指名なし公開チャットで巡回・テレポートの厳格パターンに
+            // 一致しても実行も訂正もしない (他人の会話への割り込みと
+            // 場所の存在漏洩を避ける)。漏れが見えるよう診断だけ残す。
+            if (maySkip && !isVoice && selected.Candidate == null) {
+                var unaddressed = PatrolTeleportIntentFallback.Classify(
+                    message, this.IntentBotNames);
+                if (unaddressed.Kind != null) {
+                    Console.WriteLine("intent: missed kind=" + unaddressed.Kind
+                        + " result=missed reason=not-addressed");
+                }
+            }
             // タグ漏れの受け皿: 指名・IMなど宛先が成立した発言で
             // タグも判定AIの選択も無い場合だけ、決定的パターンで
-            // 座る系意図へ倒す。権限・確認等の検証は従来どおり。
+            // 座る系・巡回・既知場所テレポート意図へ倒す。
+            // 権限・確認等の検証は従来どおり。
             if (!maySkip && selected.Candidate == null) {
                 var fallback = SitIntentFallback.Classify(message, this.IntentBotNames);
                 var linkFallback = LinkIntentFallback.Classify(message, this.IntentBotNames);
+                var patrolTeleport = isVoice
+                    ? new PatrolTeleportIntentFallback.Result(null, "none")
+                    : PatrolTeleportIntentFallback.Classify(message, this.IntentBotNames);
+                // 巡回・テレポートは権限を先に見る。最低権限を満たさ
+                // ない相手には候補照合もせず診断だけ残す (既知場所の
+                // 存在を漏らさない)。オーナーの公開チャットL3だけは
+                // 候補に残し、下流で im-only 訂正を出す。
+                string? patrolTeleportBlock = null;
+                if (patrolTeleport.Kind != null) {
+                    var ptDefinition = IntentCatalog.Find(patrolTeleport.Kind)!;
+                    string? denial = IntentCatalog.DenialReason(ptDefinition,
+                        speaker, type, true, this.securitySettings.Current);
+                    if (denial == "permission") patrolTeleportBlock = denial;
+                    else if (denial == null
+                            && patrolTeleport.Kind == "teleportCommand") {
+                        // 既知場所 (Askable) に一致する場合だけ倒す。
+                        // 一致しない「○○へ行って」は通常の会話として
+                        // 扱い、対象不明の訂正で割り込まない。
+                        ParameterCandidates.MatchResult? placeMatch = null;
+                        try {
+                            placeMatch = this.NamedParameterCandidates?.Invoke(
+                                "teleportCommand", patrolTeleport.Argument);
+                        } catch (Exception ex) {
+                            Console.WriteLine("intent: missed kind=teleportCommand"
+                                + " result=missed reason=place-source-error-"
+                                + ex.GetType().Name);
+                        }
+                        if (placeMatch == null
+                                || placeMatch.Status is ParameterCandidates.MatchStatus.None
+                                    or ParameterCandidates.MatchStatus.TooShort)
+                            patrolTeleportBlock = "no-known-place";
+                    }
+                }
                 // 「内容知りたいな」「さっきの話題」は、直近話題が
                 // ある場合だけリンク提示へ倒す (無い話題を出さない)。
                 bool hasRecentTopic = this.lastRandomTopic.TryGet(DateTime.Now,
                     TimeSpan.FromHours(2), out _, out _, out _);
-                if (fallback.Kind != null) {
+                if (patrolTeleport.Kind != null && patrolTeleportBlock == null) {
+                    Console.WriteLine("intent: missed kind=" + patrolTeleport.Kind
+                        + " result=fallback reason=" + patrolTeleport.Reason);
+                    selected = new IntentSelection(
+                        new IntentCandidate(patrolTeleport.Kind), "fallback-pattern");
+                } else if (fallback.Kind != null) {
                     Console.WriteLine("intent: missed kind=" + fallback.Kind
                         + " result=fallback reason=" + fallback.Reason);
                     selected = new IntentSelection(new IntentCandidate(fallback.Kind), "fallback-pattern");
@@ -1500,6 +1550,13 @@ namespace SecondBot.Client {
                             + linkFallback.Reason
                             + (linkFallback.Reason == "topic-reference"
                                 ? " hasRecentTopic=" + hasRecentTopic : ""));
+                    }
+                    if (patrolTeleport.Kind != null && patrolTeleportBlock != null) {
+                        Console.WriteLine("intent: missed kind=" + patrolTeleport.Kind
+                            + " result=missed reason=" + patrolTeleportBlock);
+                    } else if (patrolTeleport.Reason != "none") {
+                        Console.WriteLine("intent: missed kind=patrol-teleport"
+                            + " result=missed reason=" + patrolTeleport.Reason);
                     }
                 }
             }
@@ -1590,7 +1647,7 @@ namespace SecondBot.Client {
                     ? SecurityTier.Owner : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
                 var definition = IntentCatalog.Find(selected.Candidate.Kind);
                 string? reason = definition == null ? "unknown"
-                    : !IntentCatalog.Allowed(definition, speaker, type, !maySkip, this.securitySettings.Current) ? "permission"
+                    : IntentCatalog.DenialReason(definition, speaker, type, !maySkip, this.securitySettings.Current) is string denial ? denial
                     : !definition.Conversational ? "not-enabled"
                     : definition.Tier is IntentTier.L2 or IntentTier.L3 && (this.PrepareL2 == null || this.ExecuteL2 == null) ? "no-handler"
                     : definition.Tier < IntentTier.L2 && this.OnNaturalAction == null ? "no-handler"
@@ -2031,10 +2088,19 @@ namespace SecondBot.Client {
                 }
             }
             bool ja = this.ReplyLanguage(message) == "ja";
-            this.SendReply(fromUUID, reason == "cooldown"
-                ? (ja ? "ごめん、少し待ってからもう一度頼んでね。" : "Sorry, please wait a little and ask again.")
-                : (ja ? "ごめん、今はできなかったよ。" : "Sorry, I couldn't do that just now."),
-                type, false);
+            // not-addressed / im-only の訂正は意図名を含めない抽象的な
+            // 文面にする (判定基準・場所リストの漏洩防止)。連打対策の
+            // 60秒クールダウンは上の共通処理で効く。
+            this.SendReply(fromUUID, reason switch {
+                "cooldown" => ja ? "ごめん、少し待ってからもう一度頼んでね。"
+                    : "Sorry, please wait a little and ask again.",
+                "not-addressed" => ja ? "ごめん、名前を呼んで頼んでね。"
+                    : "Sorry, please call my name when you ask me.",
+                "im-only" => ja ? "ごめん、それはIMで頼んでね。"
+                    : "Sorry, please ask me that by IM.",
+                _ => ja ? "ごめん、今はできなかったよ。"
+                    : "Sorry, I couldn't do that just now.",
+            }, type, false);
         }
 
         // Decision (意図判定・座る候補選択) の消費を日次API上限へ

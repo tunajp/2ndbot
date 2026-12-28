@@ -122,4 +122,41 @@ namespace SecondBot.Client {
             return new Result(null, linkWord.IsMatch(text) ? "link-word-only" : "none");
         }
     }
+
+    // 巡回停止/再開・既知場所テレポートのタグ漏れ受け皿。
+    // 2026-12-28実地事例: IM「巡回を止めて」に返事だけして
+    // タグが出ず、確認待ちが作られなかった。厳格パターンは
+    // IntentL2Arguments (発言全体一致) を流用し、否定・引用・
+    // 仮定・他者への依頼は一致しない。倒した先でも権限表・
+    // 90秒確認・実行時再検証をすべて通る。既知場所かどうか
+    // (Askableな場所への一致) は呼び出し側が候補照合で確かめ、
+    // 一致しない「○○へ行って」は倒さない。
+    internal static class PatrolTeleportIntentFallback {
+        internal sealed record Result(string? Kind, string Reason, string Argument = "");
+
+        private static readonly Regex patrolWord = new(
+            @"巡回|\bpatrol\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex teleportWord = new(
+            @"テレポート|\bteleport\b|へ行って|に行って|\bgo to\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        internal static Result Classify(string message, IReadOnlyList<string> botNames) {
+            foreach (string kind in new[] { "patrolPauseCommand", "patrolResumeCommand" }) {
+                if (IntentL2Arguments.Parse(kind, message, botNames) != null)
+                    return new Result(kind, "strict-pattern");
+            }
+            var teleport = IntentL2Arguments.Parse("teleportCommand", message, botNames);
+            if (teleport != null && teleport.Argument.Length > 0) {
+                // 座標形式 (シム名/x/y/z) は既知場所名ではないので
+                // ここでは倒さない (旧コマンドの逃げ道は従来どおり)。
+                if (teleport.Argument.Contains('/'))
+                    return new Result(null, "location-form", teleport.Argument);
+                return new Result("teleportCommand", "strict-pattern", teleport.Argument);
+            }
+            string text = (message ?? "").Trim();
+            if (patrolWord.IsMatch(text)) return new Result(null, "patrol-word-only");
+            if (teleportWord.IsMatch(text)) return new Result(null, "teleport-word-only");
+            return new Result(null, "none");
+        }
+    }
 }
