@@ -24,6 +24,10 @@
       "Description": "The usual resting place",
       "_comment_Kind": "Place type (optional). Only sandbox enables object creation (build) and stops random speech. home/dance and the like are just labels; empty is fine",
       "Kind": "home",
+      "_comment_Askable": "Whether people may ask conversationally, e.g. 'go to the usual place' (true = askable, false = not). Defaults to false; set true only for places you are happy to be asked about. Only close friends or the owner can ask, with a confirmation first. Region names and coordinates are never shown in confirmations or candidate lists",
+      "Askable": false,
+      "_comment_Aliases": "Optional conversational aliases, e.g. [\"usual\"]. The first alias is shown in confirmations and candidate lists instead of the formal name",
+      "Aliases": [],
       "_comment_Actions": "Things the BOT can do at this place. Autonomous behavior picks by mood: idle = do nothing / loiter = wander / sit_chair = sit on a chair / sit_pad = sit on a dance pad / stand = stand / build = make objects in a sandbox",
       "Actions": [
         "idle",

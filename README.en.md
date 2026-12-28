@@ -209,7 +209,7 @@ Ask for help, the manual, version, link or current location, or request dancing,
 
 **Every conversational L2 request requires confirmation.** After reviewing the summary, the same person must reply with just “yes” or “no” in the same channel within 90 seconds. Ambiguous replies or another message discard the pending request. In public chat the details are sent by IM, and the confirmation is given in public chat. Permissions and targets are rechecked before execution. Explicit legacy commands remain compatible and execute directly without this confirmation.
 
-For example, say “please teleport to Region Name/128/64/20”, “switch the group to Cats”, or “turn random speech off”. Coordinates, names, UUIDs and modes are extracted strictly from the original message; missing or ambiguous values do not execute. Group and item names must have exactly one full match. Model-generated arguments are not used. L2+ cannot be executed through conversation tags. L3 (exit, patrol pause/resume) can be asked conversationally by the owner via IM only, always with a 90-second yes/no confirmation.
+For example, say “go to the usual place”, “please teleport to Region Name/128/64/20”, “switch the group to Cats”, or “turn random speech off”. Place names only match patrol places marked `Askable: true` in `patrol.json`. Coordinates, names, UUIDs and modes are extracted strictly from the original message; missing values do not execute, and ambiguous names are clarified first. Model-generated arguments are not used. L2+ cannot be executed through conversation tags. L3 (exit, patrol pause/resume) can be asked conversationally by the owner via IM only, always with a 90-second yes/no confirmation.
 
 Shared notes also accept “please remember for everyone: meeting tomorrow”, and the blacklist accepts “please add Alice to my blacklist”. Blacklist names must resolve uniquely in the close-friend list.
 
@@ -325,7 +325,11 @@ Edits are picked up without a restart. Times are judged in Japan time
 (JST). See the Japanese README for the full field reference; the sample
 file shows the structure (`Places` with `From`/`To` time ranges and
 `Actions` such as `loiter`, `sit_pad`, `sit_chair`, `build`, `stand`,
-`idle`).
+`idle`). A place with `Askable: true` can also be asked for
+conversationally by name or alias ("go to the usual place"); only
+close friends or the owner can ask, with a confirmation first, and
+region names and coordinates are never shown. `Askable` defaults to
+false, so set it only for places you are happy to be asked about.
 
 ### security.json (auto-accept permissions)
 

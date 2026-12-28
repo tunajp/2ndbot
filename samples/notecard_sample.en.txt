@@ -10,7 +10,8 @@ just talk to it naturally and ask.
 "Give me the manual", "What can you do?"
     Just say it like that. Bigger requests, such as moving somewhere,
     ask for a yes/no confirmation before acting.
-    You can also ask by name, like "Follow X". A partial name is
+    You can also ask by name, like "Follow X" or "Go to the usual
+    place" (only places set up as askable). A partial name is
     fine; if several candidates match, it will ask which one.
     Messages: "Tell X that ..." / shared notes: "Remember that ...".
     The owner can also ask by IM: "Please log out for today",

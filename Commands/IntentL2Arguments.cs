@@ -30,7 +30,9 @@ namespace SecondBot.Client {
                     + @"|" + Name + @"(?:さん|ちゃん|くん|君)?(?:に|へ)(?:ついて行って|付いて行って|追いかけて|追従して)(?:ね)?"
                     + @"|(?:please )?follow " + Name + @"(?: please)?",
                 "gotoHomeCommand" => @"(?:お家|家|ホーム)に帰って(?:ね)?|(?:please )?(?:go home|return home)(?: please)?",
-                "teleportCommand" => Location + @"(?:に|へ)テレポートして(?:ね)?|(?:please )?teleport to " + Location + @"(?: please)?",
+                "teleportCommand" => Location + @"(?:に|へ)(?:テレポートして|行って)(?:ね)?|(?:please )?(?:teleport|go) to " + Location + @"(?: please)?"
+                    // 既知場所名 (patrol.json の Askable な場所。候補選択は ParameterCandidates)。
+                    + @"|" + Name + @"(?:へ|に)(?:テレポートして|行って)(?:ね)?|(?:please )?(?:teleport|go) to " + Name + @"(?: please)?",
                 "groupCommand" => Name + @"(?:のグループに|にグループを)(?:変えて|変更して|切り替えて)(?:ね)?|グループを" + Name + @"に(?:変えて|変更して|切り替えて)(?:ね)?|(?:please )?(?:switch|change) (?:the |your )?group to " + Name + @"(?: please)?",
                 "attachCommand" => Name + @"を(?:装着して|着けて|つけて)(?:ね)?|(?:please )?(?:attach|wear) " + Name + @"(?: please)?",
                 "detachCommand" => Name + @"を(?:外して|はずして|取り外して)(?:ね)?|(?:please )?(?:detach|take off) " + Name + @"(?: please)?",
@@ -49,7 +51,10 @@ namespace SecondBot.Client {
             if (!match.Success) return null;
             string argument = match.Groups["value"].Value.Trim();
             if (kind is "groupCommand" or "attachCommand" or "detachCommand" && argument.Length == 0) return null;
-            if (kind == "teleportCommand" && !ValidLocation(argument)) return null;
+            if (kind == "teleportCommand" && argument.Length == 0) return null;
+            // 座標形式らしい断片 (スラッシュ入り) は場所名として扱わない。
+            if (kind == "teleportCommand" && argument.Contains('/')
+                    && !ValidLocation(argument)) return null;
             if (kind == "sitCommand" && (!UUID.TryParse(argument, out var id) || id == UUID.Zero)) return null;
             // 「私について行って」等は話者への追従として扱う。
             if (kind == "followCommand" && argument is "私" or "わたし" or "ぼく" or "ボク"

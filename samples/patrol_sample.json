@@ -24,6 +24,10 @@
       "Description": "いつもの休憩場所",
       "_comment_Kind": "場所の種別（任意）。sandbox のときだけオブジェクト作成（build）ができ、ランダム発言は止まります。home/dance などは目印用で、空でも構いません",
       "Kind": "home",
+      "_comment_Askable": "会話で「いつもの場所へ行って」と頼める場所にするか（true=頼める、false=頼めない）。既定は false で、頼まれてよい場所だけ true にします。頼めるのは仲いい人以上で、実行前に確認が入ります。確認や候補一覧にはリージョン名・座標は出ません",
+      "Askable": false,
+      "_comment_Aliases": "会話で使う別名（任意）。例: [\"いつもの\"]。確認や候補一覧には最初の別名が優先して出ます",
+      "Aliases": [],
       "_comment_Actions": "この場所でできることの候補。自律行動が気分で選びます。idle=ぼーっとする / loiter=うろうろ / sit_chair=椅子に座る / sit_pad=ダンスパッドに座る / stand=立つ / build=サンドボックスで物を作る",
       "Actions": [
         "idle",
