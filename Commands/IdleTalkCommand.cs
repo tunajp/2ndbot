@@ -923,7 +923,7 @@ namespace SecondBot.Client {
             }
             SecurityTier speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
                 ? SecurityTier.Owner : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
-            if (definition == null || definition.Tier != IntentTier.L2 || pending.Prepared == null
+            if (definition == null || definition.Tier is not (IntentTier.L2 or IntentTier.L3) || pending.Prepared == null
                     || !IntentCatalog.Allowed(definition, speaker, type, pending.Addressed, this.securitySettings.Current)
                     || this.ExecuteL2 == null) {
                 Console.WriteLine(IntentCatalog.Diagnostic(pending.Kind, definition, type, pending.Source, "denied", "permission-or-handler"));
@@ -1341,7 +1341,7 @@ namespace SecondBot.Client {
                 string? reason = definition == null ? "unknown"
                     : !IntentCatalog.Allowed(definition, speaker, type, !maySkip, this.securitySettings.Current) ? "permission"
                     : !definition.Conversational ? "not-enabled"
-                    : definition.Tier == IntentTier.L2 && (this.PrepareL2 == null || this.ExecuteL2 == null) ? "no-handler"
+                    : definition.Tier is IntentTier.L2 or IntentTier.L3 && (this.PrepareL2 == null || this.ExecuteL2 == null) ? "no-handler"
                     : definition.Tier < IntentTier.L2 && this.OnNaturalAction == null ? "no-handler"
                     : definition.Tier == IntentTier.L1 && !this.intentCooldown.TryAcquire(definition, fromUUID.ToString(), DateTime.UtcNow, speaker, this.securitySettings.Current) ? "cooldown"
                     : null;
@@ -1351,7 +1351,8 @@ namespace SecondBot.Client {
                     else this.SendIntentCorrection(fromUUID, message, type, reason);
                     return;
                 }
-                if (definition!.Tier == IntentTier.L2) {
+                // L2 と L3 (owner・IMのみ) はどちらも90秒確認を必須にする。
+                if (definition!.Tier is IntentTier.L2 or IntentTier.L3) {
                     var request = IntentL2Arguments.Parse(definition.Kind, message, this.IntentBotNames);
                     PreparedL2Intent? prepared = null;
                     if (request == null && definition.Kind == "sitCommand"

@@ -41,9 +41,9 @@ namespace SecondBot.Client {
             new("debugCommand", IntentTier.L2Plus, SecurityTier.Owner, ""),
             new("inventoryCommand", IntentTier.L2Plus, SecurityTier.Owner, ""),
             new("itemListCommand", IntentTier.L2Plus, SecurityTier.Owner, ""),
-            new("exitCommand", IntentTier.L3, SecurityTier.Owner, ""),
-            new("patrolPauseCommand", IntentTier.L3, SecurityTier.Owner, ""),
-            new("patrolResumeCommand", IntentTier.L3, SecurityTier.Owner, ""),
+            new("exitCommand", IntentTier.L3, SecurityTier.Owner, "log out and exit, owner only / 終了してログアウト、ownerのみ (e.g. 今日はもう終了して / please log out for today)", true),
+            new("patrolPauseCommand", IntentTier.L3, SecurityTier.Owner, "pause patrol, owner only / 巡回を止める、ownerのみ (e.g. 巡回を止めて / pause your patrol)", true),
+            new("patrolResumeCommand", IntentTier.L3, SecurityTier.Owner, "resume patrol, owner only / 巡回を再開する、ownerのみ (e.g. 巡回を再開して / resume your patrol)", true),
             new("helpCommand", IntentTier.L0, SecurityTier.Other, ""),
             new("manualCommand", IntentTier.L0, SecurityTier.Other, ""),
             new("manualJaCommand", IntentTier.L0, SecurityTier.Other, ""),
@@ -106,7 +106,10 @@ namespace SecondBot.Client {
             SecurityTier minimum = settings?.MinimumFor(entry) ?? entry.Minimum;
             if (minimum == SecurityTier.Owner && speaker != SecurityTier.Owner) return false;
             if (minimum == SecurityTier.Friend && speaker == SecurityTier.Other) return false;
-            if (entry.Tier == IntentTier.L2Plus && (speaker != SecurityTier.Owner || channel != 1)) return false;
+            // L2+ と L3 は owner・IMのみ。公開チャットでは意図仕様自体を
+            // 指示文に入れない (Conversational 経由) ため存在も推測させない。
+            if (entry.Tier is IntentTier.L2Plus or IntentTier.L3
+                    && (speaker != SecurityTier.Owner || channel != 1)) return false;
             return entry.Tier < IntentTier.L2 || channel == 1 || addressed;
         }
 

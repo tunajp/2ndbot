@@ -905,6 +905,9 @@ namespace SecondBot.Client {
                 "detachCommand" => ("解除: " + request.Argument, "detaching " + request.Argument),
                 // UUIDは相手にも出さない (issue #163)。
                 "sitCommand" => ("指定されたオブジェクトに座る", "sitting on the specified object"),
+                "exitCommand" => ("終了してログアウトする", "logging out and exiting"),
+                "patrolPauseCommand" => ("巡回を止める", "pausing patrol"),
+                "patrolResumeCommand" => ("巡回を再開する", "resuming patrol"),
                 _ => ("", "")
             };
             if (summary.Length == 0) return null;
@@ -1000,6 +1003,22 @@ namespace SecondBot.Client {
                     this.mclient.Self.RequestSit(prepared.Target, Vector3.Zero);
                     this.mclient.Self.Sit();
                     this.HoldPosture("sitCommand");
+                    return true;
+                case "patrolPauseCommand":
+                    if (!IsOwner(fromUUID, fromName)) return false;
+                    this.patrol.Pause();
+                    return true;
+                case "patrolResumeCommand":
+                    if (!IsOwner(fromUUID, fromName)) return false;
+                    this.patrol.Resume();
+                    return true;
+                case "exitCommand":
+                    if (!IsOwner(fromUUID, fromName)) return false;
+                    // 確認への返信を送ってから終了する。
+                    _ = Task.Run(async () => {
+                        await Task.Delay(TimeSpan.FromSeconds(3));
+                        this.exitApp();
+                    });
                     return true;
                 default:
                     return false;

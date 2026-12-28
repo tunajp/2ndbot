@@ -20,6 +20,12 @@ public class IntentL2ArgumentsTests {
     [InlineData("attachCommand", "帽子を装着して", "帽子")]
     [InlineData("detachCommand", "please take off Hat", "Hat")]
     [InlineData("sitCommand", "sit on 11111111-1111-1111-1111-111111111111", "11111111-1111-1111-1111-111111111111")]
+    [InlineData("exitCommand", "今日はもう終了して", "")]
+    [InlineData("exitCommand", "please log out for today", "")]
+    [InlineData("patrolPauseCommand", "巡回を止めて", "")]
+    [InlineData("patrolPauseCommand", "pause your patrol", "")]
+    [InlineData("patrolResumeCommand", "巡回を再開して", "")]
+    [InlineData("patrolResumeCommand", "please resume patrol", "")]
     public void ExtractsOnlyFromTheRequest(string kind, string message, string argument) {
         Assert.Equal(argument, IntentL2Arguments.Parse(kind, message, new[] { "BOT" })?.Argument);
     }
@@ -43,6 +49,13 @@ public class IntentL2ArgumentsTests {
     [InlineData("groupCommand", "Catsのグループに切り替えないで")]
     [InlineData("groupCommand", "Can you switch the group to Cats?")]
     [InlineData("sitCommand", "sit on 00000000-0000-0000-0000-000000000000")]
+    [InlineData("exitCommand", "終了しないで")]
+    [InlineData("exitCommand", "彼は終了してと言った")]
+    [InlineData("exitCommand", "「終了して」")]
+    [InlineData("exitCommand", "もし終了してもいいなら")]
+    [InlineData("exitCommand", "Don't log out")]
+    [InlineData("patrolPauseCommand", "巡回を止めないで")]
+    [InlineData("patrolResumeCommand", "巡回を再開しないで")]
     public void RejectsIndirectOrInvalidRequests(string kind, string message) {
         Assert.Null(IntentL2Arguments.Parse(kind, message, Array.Empty<string>()));
     }

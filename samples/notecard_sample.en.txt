@@ -1,10 +1,20 @@
 {name} (2ndbot) Manual
 
 ■ Overview
-{name} is a BOT. You can give commands by local chat or IM.
-Start commands with the BOT's nickname, like "{name} manual".
+{name} is a BOT. You do not need to memorize command phrasings;
+just talk to it naturally and ask.
 
-■ Commands
+■ Ways to ask
+"Dance with me", "Shall we sit down?", "Sit on the chair next to me",
+"Come here", "Come back home", "Where are you?",
+"Give me the manual", "What can you do?"
+    Just say it like that. Bigger requests, such as moving somewhere,
+    ask for a yes/no confirmation before acting.
+    Messages: "Tell X that ..." / shared notes: "Remember that ...".
+    The owner can also ask by IM: "Please log out for today",
+    "Pause your patrol", "Resume your patrol" (confirmed first).
+
+■ Commands (kept for compatibility; no need to memorize)
 {name} commands
     Lists the commands.
 {name} manual
