@@ -23,7 +23,7 @@ namespace SecondBot.Client {
             new("rest", IntentTier.L1, SecurityTier.Other, "rest or sit down to relax, ONLY when no specific seat or position is indicated; 隣/横/右隣/左隣など位置指定があればsitCommand / 席指定なしで休む・座って休む (e.g. 疲れたから座ろうか / 座って休もう / ちょっと休憩しよう / 一緒に座ろう / sit and rest with me)", true),
             new("gal_on", IntentTier.L1, SecurityTier.Other, "turn gal-moji on / ギャル文字ON (e.g. ギャル文字にして)", true),
             new("gal_off", IntentTier.L1, SecurityTier.Other, "turn gal-moji off / ギャル文字OFF (e.g. ギャル文字やめて)", true),
-            new("followCommand", IntentTier.L2, SecurityTier.Friend, "follow the speaker / 話者に追従 (e.g. こっち来て / ついてきて / come here, follow me)", true),
+            new("followCommand", IntentTier.L2, SecurityTier.Friend, "follow the speaker or a named nearby person / 話者または名前で指定した近くの人に追従 (e.g. こっち来て / ついてきて / ○○について行って / come here, follow me / follow ○○)", true),
             new("teleportCommand", IntentTier.L2, SecurityTier.Friend, "teleport to explicit region/coordinates / 指定座標へテレポート (e.g. ○○へ行って / go to a named place)", true),
             new("groupCommand", IntentTier.L2, SecurityTier.Friend, "change active group / グループ変更 (e.g. グループ変えて)", true),
             new("gotoHomeCommand", IntentTier.L2, SecurityTier.Friend, "go home / 帰宅 (e.g. 帰ってきて / 戻っておいで / come back home)", true),

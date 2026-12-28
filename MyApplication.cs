@@ -26,7 +26,9 @@ namespace SecondBot.Client {
 
         List<UUID> currentAnims;
         private System.Timers.Timer updateTimer;
-        private string? followTarget;
+        // 追従対象は表示名ではなくUUIDで保持する (issue #163 第2段階)。
+        // 同名・酷似名の別人へ乗り換えないため。UUID.Zero は追従なし。
+        private UUID followTargetId = UUID.Zero;
 
         private bool randomChat;
 
@@ -253,7 +255,7 @@ namespace SecondBot.Client {
             // gemini_apikeyが設定されていたら最初からGeminiで会話する
             this.chatApi = (gemini_apikey != null && gemini_apikey.Length > 0) ? ChatApi.gemini : ChatApi.chatgpt;
             this.currentAnims = new List<UUID>();
-            this.followTarget = null;
+            this.followTargetId = UUID.Zero;
             this.randomChat = true;
             this.loiter = false;
             this.explicitLoiter = false;
@@ -404,6 +406,7 @@ namespace SecondBot.Client {
             this.idletalkcommand.PrepareL2 = this.PrepareConversationalL2;
             this.idletalkcommand.ExecuteL2 = this.ExecuteConversationalL2;
             this.idletalkcommand.SitCandidates = this.GetSitCandidatesAsync;
+            this.idletalkcommand.NamedParameterCandidates = this.MatchNamedParameter;
             this.idletalkcommand.SkySnapshotProvider = () => this.skySnapshot;
             this.idletalkcommand.FriendsListReadyProvider = () => this.friendsListReady;
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, message, type) => {
@@ -914,13 +917,21 @@ namespace SecondBot.Client {
             if (request.Kind == "gotoHomeCommand") {
                 if (string.IsNullOrWhiteSpace(this.home) || !IntentL2Arguments.ValidLocation(this.home)) return null;
                 request = request with { Argument = this.home };
-            } else if (request.Kind == "groupCommand") {
-                target = this.ResolveConversationalGroup(request.Argument);
-                if (target == UUID.Zero) return null;
-            } else if (request.Kind is "attachCommand" or "detachCommand") {
-                var item = this.ResolveConversationalItem(request.Argument);
-                if (item == null) return null;
-                target = item.UUID;
+            } else if (request.Kind is "groupCommand" or "attachCommand" or "detachCommand"
+                    || (request.Kind == "followCommand" && request.Argument.Length > 0)) {
+                // 名前パラメータは候補選択で解決する (issue #163 第2段階)。
+                // 完全一致1件・部分一致1件だけここで確定し、確認要約には
+                // 正式名を出す。曖昧・該当なしは null を返し、呼び出し側
+                // (IdleTalkCommand) が判定AI/聞き返しへ回す。
+                var match = this.MatchNamedParameter(request.Kind, request.Argument);
+                var candidate = match?.Single;
+                Console.WriteLine(ParameterCandidates.Diagnostic(request.Kind,
+                    match ?? ParameterCandidates.Empty(),
+                    candidate != null ? "prepared" : "unresolved",
+                    match?.Status.ToString() ?? "no-source"));
+                if (candidate == null) return null;
+                target = candidate.Id;
+                (summary, english) = ParameterCandidates.Summary(request.Kind, candidate);
             } else if (request.Kind == "sitCommand") {
                 if (!UUID.TryParse(request.Argument, out target) || target == UUID.Zero
                         || this.mclient.Network.CurrentSim == null
@@ -929,18 +940,44 @@ namespace SecondBot.Client {
             return new PreparedL2Intent(request, summary, target, english);
         }
 
-        private UUID ResolveConversationalGroup(string name) {
-            if (this.mclient.GroupsCache == null || this.mclient.GroupsCache.Count == 0)
-                this.mclient.ReloadGroupsCache();
-            var cache = this.mclient.GroupsCache;
-            if (cache == null) return UUID.Zero;
-            lock (cache) {
-                return IntentL2Arguments.ResolveUnique(name,
-                    cache.Values.Select(g => (g.Name, g.ID)));
+        // 名前パラメータの候補を実在リストから作る。UUIDは候補の
+        // 中だけに保持し、LLMにも相手にも出さない。
+        private ParameterCandidates.MatchResult? MatchNamedParameter(string kind, string query) {
+            switch (kind) {
+                case "followCommand": {
+                    // 第三者への追従は同じリージョンにいる人だけ。
+                    var sim = this.mclient.Network.CurrentSim;
+                    if (sim == null) return null;
+                    var avatars = sim.ObjectsAvatars.Values
+                        .Where(av => av.ID != this.mclient.Self.AgentID)
+                        .Select(av => (av.Name, av.ID)).ToArray();
+                    return ParameterCandidates.Match(query, avatars,
+                        stripHonorific: true);
+                }
+                case "groupCommand": {
+                    if (this.mclient.GroupsCache == null || this.mclient.GroupsCache.Count == 0)
+                        this.mclient.ReloadGroupsCache();
+                    var cache = this.mclient.GroupsCache;
+                    if (cache == null) return null;
+                    (string Name, UUID Id)[] groups;
+                    lock (cache) {
+                        groups = cache.Values.Select(g => (g.Name, g.ID)).ToArray();
+                    }
+                    return ParameterCandidates.Match(query, groups);
+                }
+                case "attachCommand":
+                case "detachCommand": {
+                    var items = this.ConversationalItems();
+                    if (items == null) return null;
+                    return ParameterCandidates.Match(query,
+                        items.Select(i => (i.Name, i.UUID)));
+                }
+                default:
+                    return null;
             }
         }
 
-        private InventoryItem? ResolveConversationalItem(string name) {
+        private InventoryItem[]? ConversationalItems() {
             var store = this.mclient.Inventory.Store;
             var root = store?.RootFolder;
             if (store == null || root == null) return null;
@@ -950,17 +987,49 @@ namespace SecondBot.Client {
             if (folders.Length != 1) return null;
             var items = this.FolderContentsSync(folders[0].UUID);
             if (items == null) return null;
-            var inventory = items.OfType<InventoryItem>().ToArray();
-            UUID target = IntentL2Arguments.ResolveUnique(name, inventory.Select(i => (i.Name, i.UUID)));
-            return target == UUID.Zero ? null : inventory.First(i => i.UUID == target
-                && string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+            return items.OfType<InventoryItem>().ToArray();
+        }
+
+        // 実行時再検証: 候補確定時から状態が変わっていないか、
+        // UUIDで実在リストを引き直す (名前では引き直さない)。
+        private bool NamedTargetStillValid(string kind, UUID target) {
+            if (target == UUID.Zero) return false;
+            switch (kind) {
+                case "followCommand": {
+                    var sim = this.mclient.Network.CurrentSim;
+                    return sim != null && sim.ObjectsAvatars.Values
+                        .Any(av => av.ID == target);
+                }
+                case "groupCommand": {
+                    var cache = this.mclient.GroupsCache;
+                    if (cache == null) return false;
+                    lock (cache) return cache.Values.Any(g => g.ID == target);
+                }
+                case "attachCommand":
+                case "detachCommand": {
+                    var items = this.ConversationalItems();
+                    return items != null && items.Any(i => i.UUID == target);
+                }
+                default:
+                    return false;
+            }
         }
 
         private bool ExecuteConversationalL2(PreparedL2Intent prepared, UUID fromUUID, string fromName, int type) {
             var request = prepared.Request;
             switch (request.Kind) {
                 case "followCommand":
-                    this.followCommand(fromUUID, fromName, "", type);
+                    if (request.Argument.Length == 0) {
+                        this.followCommand(fromUUID, fromName, "", type);
+                        return true;
+                    }
+                    // 第三者への追従。実行時再検証で対象がまだ
+                    // 同じリージョンにいるかUUIDで確認する。
+                    if (!this.NamedTargetStillValid(request.Kind, prepared.Target)) {
+                        Console.WriteLine("intent: param-candidates kind=followCommand result=denied reason=target-invalid-at-execute");
+                        return false;
+                    }
+                    this.StartFollow(prepared.Target, fromUUID, fromName, "", type);
                     return true;
                 case "gotoHomeCommand":
                 case "teleportCommand":
@@ -975,7 +1044,10 @@ namespace SecondBot.Client {
                     this.standupcommand.Execute(fromUUID, fromName, "", type);
                     return this.teleportcommand.TryTeleport(request.Argument, fromUUID, type);
                 case "groupCommand":
-                    if (this.ResolveConversationalGroup(request.Argument) != prepared.Target) return false;
+                    if (!this.NamedTargetStillValid(request.Kind, prepared.Target)) {
+                        Console.WriteLine("intent: param-candidates kind=groupCommand result=denied reason=target-invalid-at-execute");
+                        return false;
+                    }
                     return this.ActivateConversationalGroup(prepared.Target);
                 case "chatModeCommand":
                     this.chatModeCommand(fromUUID, fromName, request.Argument, type);
@@ -985,8 +1057,12 @@ namespace SecondBot.Client {
                     return true;
                 case "attachCommand":
                 case "detachCommand": {
-                    var item = this.ResolveConversationalItem(request.Argument);
-                    if (item == null || item.UUID != prepared.Target) return false;
+                    var item = this.ConversationalItems()?
+                        .FirstOrDefault(i => i.UUID == prepared.Target);
+                    if (item == null) {
+                        Console.WriteLine("intent: param-candidates kind=" + request.Kind + " result=denied reason=target-invalid-at-execute");
+                        return false;
+                    }
                     if (request.Kind == "attachCommand") this.mclient.Appearance.Attach(item, AttachmentPoint.Default);
                     else this.mclient.Appearance.Detach(item);
                     return true;
@@ -1142,6 +1218,11 @@ namespace SecondBot.Client {
             standupcommand.Execute(fromUUID, fromName, message, type);
         }
         void followCommand(UUID fromUUID, string fromName, string message ,int type) {
+            this.StartFollow(fromUUID, fromUUID, fromName, message, type);
+        }
+        // 追従対象をUUIDで保持して追従を始める。話者本人でも
+        // 第三者 (候補選択で確定したUUID) でも同じ経路。
+        void StartFollow(UUID targetId, UUID fromUUID, string fromName, string message ,int type) {
             this.ReleasePosture("follow");
             this.loiter = false;
             this.explicitLoiter = false;
@@ -1149,13 +1230,11 @@ namespace SecondBot.Client {
             this.mclient.Self.AutoPilotCancel();
             standupcommand.setCurrentAnims(this.currentAnims);
             standupcommand.Execute(fromUUID, fromName, message, type);
-
-            //followTarget = e.SourceID;
-            followTarget = fromName;
+            this.followTargetId = targetId;
         }
         void stopCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.ReleasePosture("stop");
-            followTarget = null;
+            this.followTargetId = UUID.Zero;
             this.loiter = false;
             this.explicitLoiter = false;
             this.stopDance();
@@ -1432,7 +1511,7 @@ namespace SecondBot.Client {
             this.ReleasePosture("loiter");
             //this.findRandomObject();
             //this.targetPrim = this.getNextPrim();
-            this.followTarget = null;
+            this.followTargetId = UUID.Zero;
             this.loiterStartRegionPos = this.mclient.Self.SimPosition;
             this.loiter = true;
             // 自律行動はUUID.Zeroで呼ぶ。相手に頼まれた場合だけ
@@ -1812,7 +1891,7 @@ namespace SecondBot.Client {
             else if (this.quietMode) blocked = "quiet";
             else if ((now - this.lastIncomingChatDateTime).TotalMinutes < 5) blocked = "in-conversation";
             else if (this.dancing) blocked = "dancing";
-            else if (this.followTarget != null) blocked = "following";
+            else if (this.followTargetId != UUID.Zero) blocked = "following";
             else if (this.PostureHeld) blocked = "posture-held";
             Vector3 me = this.mclient.Self.SimPosition;
             var candidates = new List<GreetCandidate>();
@@ -1887,7 +1966,7 @@ namespace SecondBot.Client {
             this.follow();
             try {
                 bool inConversation = (DateTime.Now - this.lastIncomingChatDateTime).TotalMinutes < 5
-                    || this.dancing || this.followTarget != null;
+                    || this.dancing || this.followTargetId != UUID.Zero;
                 string currentSim = this.mclient.Network.CurrentSim != null
                     ? this.mclient.Network.CurrentSim.Name : "";
                 Vector3 currentPos = this.mclient.Self.SimPosition;
@@ -1935,7 +2014,7 @@ namespace SecondBot.Client {
             // 混雑・サンドボックス・ランダム発言OFF・ダンス中・追従中は振らない。
             try {
                 bool nudgeBlocked = !this.randomChat || this.quietMode
-                    || !placeAllowsRandom || this.dancing || this.followTarget != null
+                    || !placeAllowsRandom || this.dancing || this.followTargetId != UUID.Zero
                     || !this.mclient.Network.Connected;
                 bool partnerNearby = false;
                 UUID nudgePartner = this.idletalkcommand.TopicNudgePartner;
@@ -2112,7 +2191,7 @@ namespace SecondBot.Client {
         private void CheckStuck() {
             if (!this.mclient.Network.Connected) return;
             bool inConversation = (DateTime.Now - this.lastIncomingChatDateTime).TotalMinutes < 5;
-            bool shouldMove = this.loiter && !this.dancing && this.followTarget == null
+            bool shouldMove = this.loiter && !this.dancing && this.followTargetId == UUID.Zero
                 && this.mclient.Self.SittingOn == 0
                 && (!inConversation || this.explicitLoiter);
             Vector3 pos = this.mclient.Self.SimPosition;
@@ -2151,7 +2230,7 @@ namespace SecondBot.Client {
             bool inSandbox = place != null
                 && string.Equals(place.Kind, "sandbox", StringComparison.OrdinalIgnoreCase);
             bool inConversation = (DateTime.Now - this.lastIncomingChatDateTime).TotalMinutes < 5
-                || this.dancing || this.followTarget != null;
+                || this.dancing || this.followTargetId != UUID.Zero;
             // 座る依頼に応じた姿勢保持中は自律行動で崩さない
             // (サンドボックスの物作りは止めない)。
             if (this.PostureHeld && !inSandbox) {
@@ -2642,17 +2721,12 @@ namespace SecondBot.Client {
             }
         }
         private void follow() {
-            if (followTarget != null) {
+            if (this.followTargetId != UUID.Zero) {
                 lock(this.mclient.Network.Simulators) {
-                    //Console.WriteLine(followTarget);
                     foreach(var t in this.mclient.Network.Simulators) {
-                        //Console.WriteLine(t.Name); // MEMO:Simulatorsは現在いるリージョンを含め十字に5個のリージョンが返ってくる
-                        Avatar targetAv = t.ObjectsAvatars.Values.FirstOrDefault(avatar => avatar.Name == followTarget);
-
-                        //Avatar targetAv;
-                        ////t.ObjectAvatarsはUUIDじゃないのか・・・
-                        //if (t.ObjectsAvatars.TryGetValue(followTarget, out targetAv)) {
-                        //}
+                        // MEMO:Simulatorsは現在いるリージョンを含め十字に5個のリージョンが返ってくる
+                        // 対象はUUIDで引く。同名・酷似名の別人へ乗り換えない。
+                        Avatar targetAv = t.ObjectsAvatars.Values.FirstOrDefault(avatar => avatar.ID == this.followTargetId);
 
                         // MEMO:追いかけてる途中でリージョンをまたいた場合と、別のリージョンから呼びかけた場合で挙動が異なる
                         // 追いかけてる途中でリージョンをまたぐと、ターゲットがすべてのSimulatarsから全く見つからなくなる

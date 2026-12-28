@@ -34,6 +34,11 @@ namespace SecondBot.Client {
         // 候補の中だけに保持し、LLMにも相手にも出さない。
         internal Func<UUID, string, CancellationToken,
             Task<SitCandidateSelection.Snapshot>>? SitCandidates;
+        // 名前パラメータ (第三者追従・グループ・アイテム) の候補
+        // 取得 (issue #163 第2段階)。MyApplication が実在リスト
+        // から作る。UUIDは候補の中だけに保持する。
+        internal Func<string, string,
+            ParameterCandidates.MatchResult?>? NamedParameterCandidates;
         private readonly Dictionary<string, DateTime> sitCandidateAttempts = new();
         private readonly object sitCandidateGate = new();
         internal IReadOnlyList<string> IntentBotNames = Array.Empty<string>();
@@ -41,9 +46,12 @@ namespace SecondBot.Client {
         private readonly IntentConfirmation intentConfirmations = new();
         // 座る対象が曖昧で聞き返した後の明確化待ち (issue #163)。
         private readonly SitClarification sitClarifications = new();
+        // 名前パラメータが曖昧で聞き返した後の明確化待ち。
+        private readonly ParameterClarification parameterClarifications = new();
         private int executingL2;
         internal Task LastL2Execution { get; private set; } = Task.CompletedTask;
         internal Task LastSitClarification { get; private set; } = Task.CompletedTask;
+        internal Task LastParameterClarification { get; private set; } = Task.CompletedTask;
         private readonly IntentCooldown intentCooldown = new();
         // denied時の追いメッセージ連投対策 (同じ相手へ60秒に1回まで)。
         private readonly Dictionary<string, DateTime> intentCorrectionAt = new();
@@ -563,9 +571,13 @@ namespace SecondBot.Client {
                     var target = this.shared.ResolveFriend(parsed.Name);
                     bool natural = parsed.Kind is SharedCommandParser.Kind.NaturalBlacklistAdd
                         or SharedCommandParser.Kind.NaturalBlacklistRemove;
-                    if (natural && target == null) return false;
                     bool add = parsed.Kind is SharedCommandParser.Kind.BlacklistAdd
                         or SharedCommandParser.Kind.NaturalBlacklistAdd;
+                    if (target == null && this.TryAskBoardCandidate(
+                            add ? "blacklistAdd" : "blacklistRemove",
+                            fromUUID, parsed.Name, "", language, type, natural))
+                        return true;
+                    if (natural && target == null) return false;
                     var result = add
                         ? this.shared.AddBlacklist(fromUUID, target)
                         : this.shared.RemoveBlacklist(fromUUID, target);
@@ -616,10 +628,38 @@ namespace SecondBot.Client {
             }
         }
 
+        // 伝言宛先・ブラックリスト対象が完全一致しない場合の候補
+        // 選択 (issue #163 第2段階)。部分一致1件でも勝手に預けず
+        // 「○○のことかな？」と確認し、複数なら番号/名前で聞き返す。
+        // 候補列挙を防ぐため、仲いい人からの依頼でだけ聞き返し、
+        // リストはIMのみに出す。扱ったら true。
+        private bool TryAskBoardCandidate(string kind, UUID fromUUID,
+                string toName, string body, string language, int type,
+                bool natural) {
+            if (!this.shared.IsFriend(fromUUID)) return false;
+            var match = this.shared.FriendCandidates(toName);
+            if (match.Status is not (ParameterCandidates.MatchStatus.PartialUnique
+                    or ParameterCandidates.MatchStatus.Ambiguous))
+                return false;
+            Console.WriteLine(ParameterCandidates.Diagnostic(kind, match,
+                "ask-back", match.Status.ToString()));
+            int channel = kind == "boardMessage" ? type : 1;
+            this.AskParameterClarification(fromUUID, body, type,
+                new ParameterClarifyPending(kind, channel, true, "board",
+                    false, 1,
+                    this.IntentNow() + ParameterClarification.Lifetime,
+                    match.Candidates, body, language, natural));
+            return true;
+        }
+
         private bool HandleBoardMessage(UUID fromUUID, string fromName, string toName,
                 string body, string language, int type, bool natural) {
             var target = this.shared.ResolveFriend(toName);
             if (target == null) {
+                // 部分一致候補があれば聞き返して確定させる。
+                if (this.TryAskBoardCandidate("boardMessage", fromUUID,
+                        toName, body, language, type, natural))
+                    return true;
                 // 宛先が仲いい人リストにいない・同名で曖昧な場合は預からない。
                 // 明示コマンドで仲いい人からのものだけ正直に返し、
                 // それ以外 (自然な言い方・リスト外) は通常会話に回す。
@@ -877,7 +917,57 @@ namespace SecondBot.Client {
                 // 破棄して通常処理へ戻す (別コマンド優先)。
                 var (clarify, answer, clarifyReason) = this.sitClarifications.Incoming(
                     fromUUID.ToString(), text, type, this.IntentNow());
-                if (clarify == null) return false;
+                if (clarify == null) {
+                    // 名前パラメータの明確化待ちを照合する。番号・
+                    // 名前の断片・はい/いいえだけ消費し、それ以外は
+                    // 破棄して通常処理へ戻す。
+                    var (paramPending, chosen, paramReason) =
+                        this.parameterClarifications.Incoming(
+                            fromUUID.ToString(), text, type, this.IntentNow());
+                    if (paramPending == null) return false;
+                    Console.WriteLine("intent: param-clarify kind="
+                        + paramPending.Kind + " result="
+                        + (chosen != null ? "answer"
+                            : paramReason == "negative" ? "cancelled"
+                            : "discarded")
+                        + " reason=" + paramReason
+                        + " attempts=" + paramPending.Attempts);
+                    if (paramReason == "negative") {
+                        bool jaParamNegative = this.ReplyLanguage(message) == "ja";
+                        this.SendReply(fromUUID, jaParamNegative
+                            ? "うん、やめておくね。" : "Okay, I won't do it.",
+                            type, false);
+                        return true;
+                    }
+                    if (chosen == null) {
+                        if (paramReason == "ambiguous-answer"
+                                && paramPending.Attempts
+                                    < ParameterClarification.MaxAttempts) {
+                            this.AskParameterClarification(fromUUID, message,
+                                type, paramPending with {
+                                    Attempts = paramPending.Attempts + 1,
+                                    ExpiresAt = this.IntentNow()
+                                        + ParameterClarification.Lifetime
+                                });
+                            return true;
+                        }
+                        return false;
+                    }
+                    long paramRevision = revision;
+                    this.LastParameterClarification = Task.Run(() => {
+                        try {
+                            this.ProcessParameterClarification(paramPending,
+                                chosen, fromUUID, fromName, message, type,
+                                paramRevision);
+                        } catch (Exception ex) {
+                            Console.WriteLine("intent: param-clarify kind="
+                                + paramPending.Kind
+                                + " result=denied reason=error-"
+                                + ex.GetType().Name);
+                        }
+                    });
+                    return true;
+                }
                 Console.WriteLine("intent: sit-clarify result="
                     + (answer == SitClarifyAnswer.Direction ? "answer"
                         : answer == SitClarifyAnswer.Negative ? "cancelled" : "discarded")
@@ -1390,6 +1480,18 @@ namespace SecondBot.Client {
                         }
                     }
                     if (prepared == null) {
+                        // 名前パラメータが曖昧な場合は候補選択へ
+                        // (issue #163 第2段階)。判定AIが有効なら候補
+                        // 番号選択、無ければ聞き返し保留を作る。
+                        var (paramPrepared, handled) =
+                            await this.TryPrepareParameterCandidateAsync(
+                                definition, request, fromUUID, message, type,
+                                !maySkip, selected.Source, isGemini,
+                                cancellationToken);
+                        if (handled) return;
+                        prepared = paramPrepared;
+                    }
+                    if (prepared == null) {
                         Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "target-unavailable"));
                         this.SendReply(fromUUID, this.ReplyLanguage(message) == "ja"
                             ? "ごめんね、対象を確認できなかったよ。"
@@ -1397,7 +1499,11 @@ namespace SecondBot.Client {
                         return;
                     }
                     if (prepared.Request.Kind != request.Kind
-                            || (request.Kind != "gotoHomeCommand" && prepared.Request.Argument != request.Argument)) {
+                            || (request.Kind != "gotoHomeCommand"
+                                && prepared.Request.Argument != request.Argument
+                                // 候補選択で確定した場合は引数にUUIDを
+                                // 入れず "candidate" とする (座る対象と同じ)。
+                                && prepared.Request.Argument != "candidate")) {
                         Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind, definition, type, selected.Source, "denied", "prepare-mismatch"));
                         return;
                     }
@@ -1427,6 +1533,7 @@ namespace SecondBot.Client {
             }
             // 確認待ちと明確化待ちは排他にする。
             this.sitClarifications.Clear(fromUUID.ToString());
+            this.parameterClarifications.Clear(fromUUID.ToString());
             bool ja = this.ReplyLanguage(message) == "ja";
             string details = ja ? "「" + prepared.Summary + "」を実行していい？ はい・いいえで教えてね。"
                 : "May I proceed with " + (prepared.EnglishSummary ?? prepared.Summary) + "? Please reply yes or no.";
@@ -1448,9 +1555,238 @@ namespace SecondBot.Client {
             return true;
         }
 
+        private static bool IsNamedParameterKind(string kind) =>
+            kind is "followCommand" or "groupCommand"
+                or "attachCommand" or "detachCommand";
+
+        // 名前パラメータが曖昧な場合の候補選択 (issue #163 第2段階)。
+        // 判定AIが有効な環境では候補番号だけを選ばせ、無効・失敗・
+        // 該当なし/曖昧の場合は聞き返し保留を作る (ChatGPT経路でも
+        // 聞き返しで同じことができる)。候補名の列挙はIMのみで、
+        // 公開チャットには通知だけ出す (列挙攻撃・漏洩防止)。
+        // 戻り値 Handled=true は聞き返し済みで呼び出し側は終了。
+        private async Task<(PreparedL2Intent? Prepared, bool Handled)>
+                TryPrepareParameterCandidateAsync(
+                IntentDefinition definition, IntentL2Request request,
+                UUID fromUUID, string message, int type, bool addressed,
+                string source, bool isGemini,
+                CancellationToken cancellationToken) {
+            if (!IsNamedParameterKind(request.Kind)
+                    || request.Argument.Length == 0
+                    || this.NamedParameterCandidates == null)
+                return (null, false);
+            ParameterCandidates.MatchResult? match;
+            try {
+                match = this.NamedParameterCandidates(request.Kind, request.Argument);
+            } catch (Exception ex) {
+                Console.WriteLine("intent: param-candidates kind=" + request.Kind
+                    + " result=denied reason=source-error-" + ex.GetType().Name);
+                return (null, false);
+            }
+            if (match == null || match.Status != ParameterCandidates.MatchStatus.Ambiguous)
+                return (null, false);
+            bool ja = this.ReplyLanguage(message) == "ja";
+            // 候補生成・Decisionの連打対策 (座る候補と同じ10秒)。
+            lock (this.sitCandidateGate) {
+                string key = "param:" + fromUUID.ToString();
+                DateTime now = DateTime.UtcNow;
+                if (this.sitCandidateAttempts.TryGetValue(key, out var last)
+                        && now - last < TimeSpan.FromSeconds(10)) {
+                    Console.WriteLine(ParameterCandidates.Diagnostic(
+                        request.Kind, match, "denied", "cooldown"));
+                    this.SendReply(fromUUID, ja
+                        ? "少し待ってからもう一度頼んでね。"
+                        : "Please wait a little before asking again.", type, false);
+                    return (null, true);
+                }
+                this.sitCandidateAttempts[key] = now;
+            }
+            ParameterCandidates.Candidate? chosen = null;
+            string result = "ambiguous-no-decision";
+            bool useDecision = isGemini
+                && this.IntentMode is "auto" or "decision"
+                && !string.IsNullOrWhiteSpace(this.gemini_apikey);
+            if (useDecision && !this.TryCountDecisionDaily()) {
+                Console.WriteLine("intent-decision: skipped reason=daily-api-limit");
+                useDecision = false;
+            }
+            if (useDecision) {
+                try {
+                    using var timeout = CancellationTokenSource
+                        .CreateLinkedTokenSource(cancellationToken);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                    string? choice = await new IntentDecisionClient(
+                            this.gemini_apikey!, this.voiceHttpClient?.Invoke())
+                        .DecideParameterCandidateAsync(message, request.Kind,
+                            match.Candidates, timeout.Token);
+                    chosen = ParameterCandidates.ValidateChoice(
+                        choice, match.Candidates, out result);
+                } catch (OperationCanceledException)
+                        when (!cancellationToken.IsCancellationRequested) {
+                    result = "decision-timeout";
+                } catch (Exception ex) {
+                    result = "decision-error-" + ex.GetType().Name;
+                }
+            }
+            if (chosen != null) {
+                Console.WriteLine(ParameterCandidates.Diagnostic(
+                    request.Kind, match, result, "ok"));
+                var (summaryJa, summaryEn) =
+                    ParameterCandidates.Summary(request.Kind, chosen);
+                // 引数にUUIDは入れない (ログ・確認文に出さないため)。
+                return (new PreparedL2Intent(
+                    new IntentL2Request(request.Kind, "candidate"),
+                    summaryJa, chosen.Id, summaryEn), false);
+            }
+            Console.WriteLine(ParameterCandidates.Diagnostic(
+                request.Kind, match, "ask-back", result));
+            Console.WriteLine(IntentCatalog.Diagnostic(definition.Kind,
+                definition, type, source, "denied", "param-ambiguous"));
+            this.AskParameterClarification(fromUUID, message, type,
+                new ParameterClarifyPending(request.Kind, type, addressed,
+                    source, isGemini, 1,
+                    this.IntentNow() + ParameterClarification.Lifetime,
+                    match.Candidates));
+            return (null, true);
+        }
+
+        // 聞き返しの候補リストを送って保留を作る。リストはIMのみ。
+        // 候補1件のときは「○○でいい？ はい・いいえ」形式。
+        private void AskParameterClarification(UUID fromUUID, string message,
+                int type, ParameterClarifyPending pending) {
+            bool ja = pending.Language.Length > 0
+                ? pending.Language == "ja"
+                : this.ReplyLanguage(message) == "ja";
+            this.parameterClarifications.Set(fromUUID.ToString(), pending,
+                this.IntentNow());
+            this.sitClarifications.Clear(fromUUID.ToString());
+            string details;
+            if (pending.Candidates.Count == 1) {
+                string name = pending.Candidates[0].Name;
+                details = ja
+                    ? "「" + name + "」のことかな？ はい・いいえで教えてね。"
+                    : "Do you mean \"" + name + "\"? Please reply yes or no.";
+            } else {
+                var lines = pending.Candidates.Select((c, i) =>
+                    (i + 1) + ". " + c.Name);
+                details = (ja
+                    ? "どれのことか迷っちゃう。番号か名前で教えてね。\n"
+                    : "I'm not sure which one you mean. Please reply with a number or name.\n")
+                    + string.Join("\n", lines);
+            }
+            if (type == 0 && pending.Channel == 0) {
+                this.SendReply(fromUUID, ja
+                    ? "候補をIMで送ったよ。ここで番号か名前で教えてね。"
+                    : "I sent the candidates by IM. Please reply here with a number or name.",
+                    0, false);
+                this.SendReply(fromUUID, details, 1, false);
+            } else if (pending.Channel == 1 && type == 0) {
+                this.SendReply(fromUUID, ja
+                    ? "候補をIMで送ったよ。IMで番号か名前で教えてね。"
+                    : "I sent the candidates by IM. Please reply there with a number or name.",
+                    0, false);
+                this.SendReply(fromUUID, details, 1, false);
+            } else {
+                this.SendReply(fromUUID, details, pending.Channel, false);
+            }
+            Console.WriteLine("intent: param-clarify kind=" + pending.Kind
+                + " result=pending candidates=" + pending.Candidates.Count
+                + " attempts=" + pending.Attempts);
+        }
+
+        // 明確化待ちで候補が確定した後の処理。L2意図は通常の90秒
+        // 確認へ、伝言/ブラックリストは権限を再確認して実行する。
+        private void ProcessParameterClarification(
+                ParameterClarifyPending pending,
+                ParameterCandidates.Candidate chosen,
+                UUID fromUUID, string fromName, string answer, int type,
+                long revision) {
+            if (pending.Kind is "boardMessage" or "blacklistAdd" or "blacklistRemove") {
+                this.ExecuteBoardCandidate(pending, chosen, fromUUID, fromName, type);
+                return;
+            }
+            var definition = IntentCatalog.Find(pending.Kind);
+            if (definition == null || this.ExecuteL2 == null) {
+                Console.WriteLine("intent: param-clarify kind=" + pending.Kind
+                    + " result=denied reason=no-handler");
+                return;
+            }
+            SecurityTier speaker = OwnerIdentity.Matches(fromUUID, fromName,
+                    this.OwnerName, this.OwnerUuid, diagnostic: true)
+                ? SecurityTier.Owner
+                : this.shared.IsFriend(fromUUID)
+                    ? SecurityTier.Friend : SecurityTier.Other;
+            if (!IntentCatalog.Allowed(definition, speaker, type,
+                    pending.Addressed, this.securitySettings.Current)) {
+                Console.WriteLine("intent: param-clarify kind=" + pending.Kind
+                    + " result=denied reason=permission");
+                this.OnIntentDenied?.Invoke(fromUUID, answer);
+                return;
+            }
+            var (summaryJa, summaryEn) =
+                ParameterCandidates.Summary(pending.Kind, chosen);
+            var prepared = new PreparedL2Intent(
+                new IntentL2Request(pending.Kind, "candidate"),
+                summaryJa, chosen.Id, summaryEn);
+            Console.WriteLine("intent: param-clarify kind=" + pending.Kind
+                + " result=resolved attempts=" + pending.Attempts);
+            this.CreateL2Confirmation(definition, prepared, fromUUID,
+                answer, type, pending.Addressed, pending.Source, revision);
+        }
+
+        private void ExecuteBoardCandidate(ParameterClarifyPending pending,
+                ParameterCandidates.Candidate chosen,
+                UUID fromUUID, string fromName, int type) {
+            string language = pending.Language.Length > 0
+                ? pending.Language : this.ReplyLanguage(pending.Body);
+            // 実行時再検証: 宛先がまだ仲いい人リストにいるか。
+            var target = this.shared.FriendEntryFor(chosen.Id);
+            if (target == null || !this.shared.IsFriend(fromUUID)) {
+                Console.WriteLine("intent: param-clarify kind=" + pending.Kind
+                    + " result=denied reason=target-invalid-at-execute");
+                this.mclient.Say(fromUUID,
+                    this.lang.GetFor(language, "reply.board_cannot"), 0,
+                    pending.Kind == "boardMessage" ? type : 1);
+                return;
+            }
+            if (pending.Kind == "boardMessage") {
+                var result = this.shared.AddMessage(fromUUID, fromName,
+                    target, pending.Body, language);
+                string reply = result switch {
+                    BoardResult.Ok => this.lang.FormatFor(language,
+                        "reply.board_message_saved", target.Name),
+                    BoardResult.TooLong => this.lang.FormatFor(language,
+                        "reply.board_message_too_long",
+                        SharedMemoryStore.MaxTextLength),
+                    BoardResult.TooMany => this.lang.GetFor(language,
+                        "reply.board_message_full"),
+                    _ => this.lang.GetFor(language, "reply.board_message_cannot"),
+                };
+                Console.WriteLine("intent: param-clarify kind=boardMessage"
+                    + " result=" + (result == BoardResult.Ok ? "executed" : "denied")
+                    + " reason=" + result);
+                this.mclient.Say(fromUUID, reply, 0, type);
+                return;
+            }
+            bool add = pending.Kind == "blacklistAdd";
+            var boardResult = add
+                ? this.shared.AddBlacklist(fromUUID, target)
+                : this.shared.RemoveBlacklist(fromUUID, target);
+            string blacklistReply = boardResult == BoardResult.Ok
+                ? this.lang.FormatFor(language,
+                    add ? "reply.board_blacklist_added"
+                        : "reply.board_blacklist_removed", target.Name)
+                : this.lang.GetFor(language, "reply.board_cannot");
+            Console.WriteLine("intent: param-clarify kind=" + pending.Kind
+                + " result=" + (boardResult == BoardResult.Ok ? "executed" : "denied")
+                + " reason=" + boardResult);
+            this.mclient.Say(fromUUID, blacklistReply, 0, 1);
+        }
+
         private void SetSitClarification(UUID fromUUID, string message, int type,
                 bool addressed, string source, bool isGemini, int attempts) {
             string original = message.Length > 200 ? message.Substring(0, 200) : message;
+            this.parameterClarifications.Clear(fromUUID.ToString());
             this.sitClarifications.Set(fromUUID.ToString(),
                 new SitClarifyPending(original, type, addressed, source, isGemini,
                     attempts, this.IntentNow() + SitClarification.Lifetime),

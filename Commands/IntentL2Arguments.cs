@@ -24,7 +24,11 @@ namespace SecondBot.Client {
                 break;
             }
             string? pattern = kind switch {
-                "followCommand" => @"(?:私に)?(?:ついてきて|付いてきて|追従して)(?:ね)?|(?:please )?(?:follow me|come with me)(?: please)?",
+                // 話者への追従 (引数なし) と、第三者への追従
+                // (名前の断片が引数。候補選択は ParameterCandidates)。
+                "followCommand" => @"(?:私に|わたしに)?(?:ついてきて|付いてきて|追従して)(?:ね)?|(?:please )?(?:follow me|come with me)(?: please)?"
+                    + @"|" + Name + @"(?:さん|ちゃん|くん|君)?(?:に|へ)(?:ついて行って|付いて行って|追いかけて|追従して)(?:ね)?"
+                    + @"|(?:please )?follow " + Name + @"(?: please)?",
                 "gotoHomeCommand" => @"(?:お家|家|ホーム)に帰って(?:ね)?|(?:please )?(?:go home|return home)(?: please)?",
                 "teleportCommand" => Location + @"(?:に|へ)テレポートして(?:ね)?|(?:please )?teleport to " + Location + @"(?: please)?",
                 "groupCommand" => Name + @"(?:のグループに|にグループを)(?:変えて|変更して|切り替えて)(?:ね)?|グループを" + Name + @"に(?:変えて|変更して|切り替えて)(?:ね)?|(?:please )?(?:switch|change) (?:the |your )?group to " + Name + @"(?: please)?",
@@ -47,6 +51,12 @@ namespace SecondBot.Client {
             if (kind is "groupCommand" or "attachCommand" or "detachCommand" && argument.Length == 0) return null;
             if (kind == "teleportCommand" && !ValidLocation(argument)) return null;
             if (kind == "sitCommand" && (!UUID.TryParse(argument, out var id) || id == UUID.Zero)) return null;
+            // 「私について行って」等は話者への追従として扱う。
+            if (kind == "followCommand" && argument is "私" or "わたし" or "ぼく" or "ボク"
+                    || kind == "followCommand"
+                    && (argument.Equals("me", StringComparison.OrdinalIgnoreCase)
+                        || argument.Equals("myself", StringComparison.OrdinalIgnoreCase)))
+                argument = "";
             if (kind == "randomCommand") argument = argument.Equals("on", StringComparison.OrdinalIgnoreCase) || argument == "オン" ? "on" : "off";
             if (kind == "chatModeCommand") argument = argument.Equals("all", StringComparison.OrdinalIgnoreCase) || argument == "全レス" ? "全レス" : "指名";
             return new IntentL2Request(kind, argument);
