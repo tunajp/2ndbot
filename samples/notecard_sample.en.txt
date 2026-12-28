@@ -14,6 +14,10 @@ just talk to it naturally and ask.
     place" (only places set up as askable). A partial name is
     fine; if several candidates match, it will ask which one.
     Messages: "Tell X that ..." / shared notes: "Remember that ...".
+    By voice you can also ask "Dance with me" or "Shall we sit
+    down?" (after the prompt, say "{name}, yes, do it").
+    A specific seat, following or teleporting is not accepted
+    by voice alone.
     The owner can also ask by IM: "Please log out for today",
     "Pause your patrol", "Resume your patrol" (confirmed first).
 

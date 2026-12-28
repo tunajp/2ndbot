@@ -100,6 +100,9 @@ namespace SecondBot.Client {
                 SecuritySettings? settings = null) =>
             entries.Where(e => e.Conversational && Allowed(e, speaker, channel, addressed, settings)).ToArray();
 
+        internal static IntentDefinition[] AllConversational() =>
+            entries.Where(e => e.Conversational).ToArray();
+
         internal static bool Allowed(IntentDefinition entry, SecurityTier speaker, int channel, bool addressed,
                 SecuritySettings? settings = null) {
             if (channel is not (0 or 1)) return false;
@@ -140,7 +143,7 @@ namespace SecondBot.Client {
                 string source, string result, string reason) =>
             "intent: kind=" + (definition?.Kind ?? "unknown")
             + " tier=" + (definition?.Tier == IntentTier.L2Plus ? "L2+" : definition?.Tier.ToString() ?? "unknown")
-            + " channel=" + (channel == 0 ? "public" : channel == 1 ? "im" : "other")
+            + " channel=" + (channel == 0 ? "public" : channel == 1 ? "im" : channel == 2 ? "voice" : "other")
             + " source=" + source + " result=" + result + " reason=" + reason;
     }
 
