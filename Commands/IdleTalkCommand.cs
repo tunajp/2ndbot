@@ -103,6 +103,11 @@ namespace SecondBot.Client {
         private readonly object voiceHistoryLock = new object();
         private readonly List<(string User, string Assistant)> voiceHistory = new();
         private const int VoiceHistoryLimit = 10;
+        // ボイスL1意図の確認待ち (issue #163 第3段階その2)。
+        // 話者匿名のため全体で1件だけ持ち、無関係発言・期限切れで破棄。
+        private readonly object voiceIntentGate = new();
+        private PendingVoiceIntent? pendingVoiceIntent;
+        private readonly Dictionary<string, DateTime> voiceL0Last = new();
 
         private List<(string User, string Assistant)> VoiceHistory() {
             lock (this.voiceHistoryLock) return new(this.voiceHistory);
@@ -1198,6 +1203,10 @@ namespace SecondBot.Client {
                 Console.WriteLine("voice: reply unavailable (filtered transcript)");
                 return Task.CompletedTask;
             }
+            // L1確認待ちへの答えはAPIを呼ばず決定的に処理する。
+            // 肯定は専用フレーズだけ、否定優先、無関係発言で破棄。
+            if (this.TryHandleVoiceConfirmation(message, maySkip))
+                return Task.CompletedTask;
             // ボイス返答も日次上限に数える (間隔制限はボイス側のクールダウンに任せる)。
             int dailyLimit = this.securitySettings.Current.DailyApiLimitValue;
             if (!this.replyRateLimiter.TryCountDaily(DateTime.UtcNow, dailyLimit)) {
@@ -1206,6 +1215,81 @@ namespace SecondBot.Client {
                 return Task.CompletedTask;
             }
             return this.GenerateReplyAsync(UUID.Zero, "", message, 0, maySkip, true, cancellationToken);
+        }
+
+        // L0情報開示の連呼対策: 同じ種類は60秒に1回まで。
+        private bool TryAcquireVoiceL0(string kind) {
+            lock (this.voiceIntentGate) {
+                DateTime now = DateTime.UtcNow;
+                if (this.voiceL0Last.TryGetValue(kind, out var last)
+                        && now - last < TimeSpan.FromSeconds(60))
+                    return false;
+                this.voiceL0Last[kind] = now;
+                return true;
+            }
+        }
+
+        // 戻り値 true は確認の答えとして処理済み (通常返答しない)。
+        // 宛先不明 (maySkip) の声では確認を受け付けず、保留も破棄する。
+        private bool TryHandleVoiceConfirmation(string message, bool maySkip) {
+            PendingVoiceIntent? pending;
+            lock (this.voiceIntentGate) {
+                pending = this.pendingVoiceIntent;
+                if (pending != null) this.pendingVoiceIntent = null;
+            }
+            if (pending == null) return false;
+            var definition = IntentCatalog.Find(pending.Kind);
+            var confirmation = VoiceIntent.ClassifyConfirmation(message);
+            string jaReply;
+            if (this.IntentNow() >= pending.ExpiresAt) {
+                Console.WriteLine(VoiceIntent.Diagnostic(pending.Kind, definition,
+                    "voice-confirm", "cancelled", "expired"));
+                if (confirmation == VoiceConfirmation.None) return false;
+                jaReply = pending.Language == "ja"
+                    ? "ごめん、確認の時間が過ぎちゃった。もう一度頼んでね。"
+                    : "Sorry, that confirmation expired. Please ask again.";
+            } else if (maySkip) {
+                Console.WriteLine(VoiceIntent.Diagnostic(pending.Kind, definition,
+                    "voice-confirm", "cancelled", "not-addressed"));
+                return false;
+            } else if (confirmation == VoiceConfirmation.Negative) {
+                Console.WriteLine(VoiceIntent.Diagnostic(pending.Kind, definition,
+                    "voice-confirm", "cancelled", "negative"));
+                jaReply = pending.Language == "ja"
+                    ? "分かった、やめとくね。"
+                    : "Okay, I won't do it.";
+            } else if (confirmation == VoiceConfirmation.Affirmative) {
+                // 実行時再検証: 設定で権限が上がっていたら実行しない。
+                if (!VoiceIntent.Allowed(definition, this.securitySettings.Current)
+                        || this.OnNaturalAction == null) {
+                    Console.WriteLine(VoiceIntent.Diagnostic(pending.Kind, definition,
+                        "voice-confirm", "denied", "voice-not-allowed"));
+                    jaReply = pending.Language == "ja"
+                        ? "ごめん、今は声だけだと受けられないんだ。"
+                        : "Sorry, I can't do that by voice alone right now.";
+                } else {
+                    try {
+                        this.OnNaturalAction(pending.Kind, UUID.Zero, "",
+                            pending.Message, 0);
+                        Console.WriteLine(VoiceIntent.Diagnostic(pending.Kind,
+                            definition, "voice-confirm", "executed", "ok"));
+                        jaReply = pending.Language == "ja"
+                            ? "了解、やるね。"
+                            : "Okay, doing it.";
+                    } catch {
+                        Console.WriteLine(VoiceIntent.Diagnostic(pending.Kind,
+                            definition, "voice-confirm", "denied", "execution-error"));
+                        throw;
+                    }
+                }
+            } else {
+                Console.WriteLine(VoiceIntent.Diagnostic(pending.Kind, definition,
+                    "voice-confirm", "cancelled", "unrelated"));
+                return false;
+            }
+            this.SendReply(UUID.Zero, jaReply, 0, true);
+            this.RecordVoiceTurn(message, jaReply);
+            return true;
         }
 
 
@@ -1349,7 +1433,10 @@ namespace SecondBot.Client {
             }
             if (isVoice && !maySkip && answer.Contains("[[skip]]")) answer = answer.Replace("[[skip]]", "").Trim();
             var tag = IntentCatalog.Parse(answer, out string cleaned);
-            SecurityTier speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true) ? SecurityTier.Owner
+            // ボイスは話者匿名のため、名前・UUIDがあっても権限判定に
+            // 使わず常にOtherとして扱う。
+            SecurityTier speaker = isVoice ? SecurityTier.Other
+                : OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true) ? SecurityTier.Owner
                 : this.shared.IsFriend(fromUUID) ? SecurityTier.Friend : SecurityTier.Other;
             bool useDecision = !isVoice && isGemini
                 && this.IntentMode is "auto" or "decision" && !string.IsNullOrWhiteSpace(this.gemini_apikey);
@@ -1359,7 +1446,10 @@ namespace SecondBot.Client {
                 Console.WriteLine("intent-decision: skipped reason=daily-api-limit");
                 useDecision = false;
             }
-            var selected = isVoice ? new IntentSelection(null, "tag")
+            // ボイスは判定AIを使わず共通タグ経路のみ (Gemini/ChatGPT
+            // 同等)。宛先不明 (maySkip) ではタグを受け付けない。
+            var selected = isVoice
+                ? new IntentSelection(!maySkip ? tag : null, "tag")
                 : await IntentSelector.SelectAsync(tag, useDecision,
                     token => new IntentDecisionClient(this.gemini_apikey!, this.voiceHttpClient?.Invoke())
                         .DecideAsync(message, speaker, type, !maySkip, token, this.securitySettings.Current), cancellationToken);
@@ -1369,11 +1459,18 @@ namespace SecondBot.Client {
             } else if (!isVoice && selected.Source != "decision" && tag == null
                     && (answer.Contains("[[intent:") || answer.Contains("[[action:"))) {
                 Console.WriteLine(IntentCatalog.Diagnostic("", null, type, selected.Source, "denied", "invalid-tag"));
+            } else if (isVoice && tag != null && maySkip) {
+                Console.WriteLine(VoiceIntent.Diagnostic(tag.Kind,
+                    IntentCatalog.Find(tag.Kind), "tag", "denied", "not-addressed"));
+            } else if (isVoice && tag == null
+                    && (answer.Contains("[[intent:") || answer.Contains("[[action:"))) {
+                Console.WriteLine(VoiceIntent.Diagnostic("", null,
+                    "tag", "denied", "invalid-tag"));
             }
             // タグ漏れの受け皿: 指名・IMなど宛先が成立した発言で
             // タグも判定AIの選択も無い場合だけ、決定的パターンで
             // 座る系意図へ倒す。権限・確認等の検証は従来どおり。
-            if (!isVoice && !maySkip && selected.Candidate == null) {
+            if (!maySkip && selected.Candidate == null) {
                 var fallback = SitIntentFallback.Classify(message, this.IntentBotNames);
                 var linkFallback = LinkIntentFallback.Classify(message, this.IntentBotNames);
                 // 「内容知りたいな」「さっきの話題」は、直近話題が
@@ -1406,6 +1503,44 @@ namespace SecondBot.Client {
                     }
                 }
             }
+            // ボイス意図は返答送信前に検証し、L1確認文・拒否の訂正を
+            // 同じ返答へ付ける (実行したふりの返答だけ残さない)。
+            PendingVoiceIntent? voicePending = null;
+            if (isVoice && selected.Candidate != null) {
+                var voiceDefinition = IntentCatalog.Find(selected.Candidate.Kind);
+                string language = this.ReplyLanguage(message);
+                string? voiceReason = voiceDefinition == null ? "unknown"
+                    : !VoiceIntent.Allowed(voiceDefinition, this.securitySettings.Current)
+                        ? "voice-not-allowed"
+                    : this.OnNaturalAction == null ? "no-handler"
+                    : voiceDefinition.Tier == IntentTier.L1
+                        && !this.intentCooldown.TryAcquire(voiceDefinition,
+                            "voice", DateTime.UtcNow, SecurityTier.Other,
+                            this.securitySettings.Current) ? "cooldown"
+                    : voiceDefinition.Tier == IntentTier.L0
+                        && !this.TryAcquireVoiceL0(voiceDefinition.Kind)
+                        ? "cooldown"
+                    : null;
+                if (voiceReason != null) {
+                    Console.WriteLine(VoiceIntent.Diagnostic(
+                        selected.Candidate.Kind, voiceDefinition, selected.Source,
+                        "denied", voiceReason));
+                    if (voiceReason == "voice-not-allowed") {
+                        cleaned = (cleaned.Length > 0 ? cleaned + "\n" : "")
+                            + (language == "ja"
+                                ? "ごめん、そのお願いは声だけだと受けられないんだ。"
+                                : "Sorry, I can't do that by voice alone.");
+                    }
+                    selected = new IntentSelection(null, selected.Source);
+                } else if (voiceDefinition!.Tier == IntentTier.L1) {
+                    voicePending = new PendingVoiceIntent(voiceDefinition.Kind,
+                        message, language,
+                        this.IntentNow() + VoiceIntent.Lifetime);
+                    cleaned = (cleaned.Length > 0 ? cleaned + "\n" : "")
+                        + VoiceIntent.ConfirmationPrompt(voiceDefinition.Kind,
+                            language, this.displayName);
+                }
+            }
             try {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (cleaned.Length == 0) cleaned = this.lang.GetFor(this.ReplyLanguage(message), "reply.empty_fallback");
@@ -1420,9 +1555,35 @@ namespace SecondBot.Client {
             } catch {
                 if (selected.Candidate != null) {
                     Console.WriteLine(IntentCatalog.Diagnostic(selected.Candidate.Kind,
-                        IntentCatalog.Find(selected.Candidate.Kind), type, selected.Source, "denied", "reply-error"));
+                        IntentCatalog.Find(selected.Candidate.Kind),
+                        isVoice ? 2 : type, selected.Source, "denied", "reply-error"));
                 }
                 throw;
+            }
+            if (selected.Candidate != null && isVoice) {
+                var voiceDefinition = IntentCatalog.Find(selected.Candidate.Kind);
+                if (voicePending != null) {
+                    lock (this.voiceIntentGate)
+                        this.pendingVoiceIntent = voicePending;
+                    Console.WriteLine(VoiceIntent.Diagnostic(
+                        selected.Candidate.Kind, voiceDefinition, selected.Source,
+                        "pending", "confirmation"));
+                    return;
+                }
+                // L0は確認なしで実行する (種類ごと60秒制限済み)。
+                try {
+                    this.OnNaturalAction!(selected.Candidate.Kind, UUID.Zero,
+                        "", message, 0);
+                    Console.WriteLine(VoiceIntent.Diagnostic(
+                        selected.Candidate.Kind, voiceDefinition, selected.Source,
+                        "executed", "ok"));
+                } catch {
+                    Console.WriteLine(VoiceIntent.Diagnostic(
+                        selected.Candidate.Kind, voiceDefinition, selected.Source,
+                        "denied", "execution-error"));
+                    throw;
+                }
+                return;
             }
             if (selected.Candidate != null) {
                 speaker = OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
@@ -2281,10 +2442,14 @@ namespace SecondBot.Client {
                 + (sleepyJst != null ? SleepyLateNight.Instruction() : "")
                 + (repeat != null ? RepeatQuestion.Instruction() : "")
                 + (maySkip ? SkipInstruction(recentLines, isVoice) : "")
-                + (!isVoice ? IntentCatalog.Instruction(
-                    OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
-                        ? SecurityTier.Owner : isClose ? SecurityTier.Friend : SecurityTier.Other,
-                    type, !maySkip, this.securitySettings.Current) : "");
+                + (isVoice
+                    ? (!maySkip
+                        ? VoiceIntent.Instruction(this.securitySettings.Current)
+                        : "")
+                    : IntentCatalog.Instruction(
+                        OwnerIdentity.Matches(fromUUID, fromName, this.OwnerName, this.OwnerUuid, diagnostic: true)
+                            ? SecurityTier.Owner : isClose ? SecurityTier.Friend : SecurityTier.Other,
+                        type, !maySkip, this.securitySettings.Current));
         }
 
         // 全レスモードでも、自分宛てでない会話には黙るための指示。

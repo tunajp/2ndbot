@@ -126,6 +126,9 @@ public class UnitTests {
     public async Task VoiceReply() => await VoiceReplyTests.RunAsync();
 
     [Fact]
+    public async Task VoiceIntent() => await VoiceIntentTests.RunAsync();
+
+    [Fact]
     public async Task VoiceMixer() => await VoiceMixerTests.RunAsync();
 
     [Fact]
