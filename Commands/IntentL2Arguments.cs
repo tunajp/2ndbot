@@ -33,6 +33,11 @@ namespace SecondBot.Client {
                 "sitCommand" => ObjectId + @"(?:に|へ)座って(?:ね)?|(?:please )?sit on " + ObjectId + @"(?: please)?",
                 "chatModeCommand" => @"(?:チャットモードを)?(?<value>全レス|指名)(?:モード)?に(?:して|変えて|切り替えて)(?:ね)?|(?:please )?(?:switch|change) (?:the )?chat mode to (?<value>all|nominate)(?: please)?",
                 "randomCommand" => @"ランダム発言を?(?<value>オン|オフ|on|off)にして(?:ね)?|(?:please )?turn random (?:speech|chat) (?<value>on|off)(?: please)?",
+                // L3 は引数なし。元発言全体が厳格パターンに一致するときだけ
+                // 通す (否定・引用・仮定・他者への依頼は一致しない)。
+                "exitCommand" => @"(?:今日はもう|今日は|もう)?(?:終了して|ログアウトして)(?:ね)?|(?:please )?(?:log out|exit|shut down)(?: for today)?(?: please)?",
+                "patrolPauseCommand" => @"巡回を(?:止めて|停止して|やめて)(?:ね)?|(?:please )?(?:pause|stop) (?:your )?patrol(?: please)?",
+                "patrolResumeCommand" => @"巡回を(?:再開して|始めて|戻して)(?:ね)?|(?:please )?resume (?:your )?patrol(?: please)?",
                 _ => null
             };
             if (pattern == null) return null;

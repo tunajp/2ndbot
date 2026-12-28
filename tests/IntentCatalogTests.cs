@@ -9,7 +9,7 @@ public class IntentCatalogTests {
     [InlineData(SecurityTier.Friend, 0, true, true, true, true, false, false)]
     [InlineData(SecurityTier.Friend, 1, true, true, true, true, false, false)]
     [InlineData(SecurityTier.Owner, 0, false, true, true, false, false, false)]
-    [InlineData(SecurityTier.Owner, 0, true, true, true, true, false, true)]
+    [InlineData(SecurityTier.Owner, 0, true, true, true, true, false, false)]
     [InlineData(SecurityTier.Owner, 1, true, true, true, true, true, true)]
     public void AppliesPermissionAndChannelMatrix(SecurityTier speaker, int channel, bool addressed,
             bool l0, bool l1, bool l2, bool l2plus, bool l3) {
@@ -23,6 +23,8 @@ public class IntentCatalogTests {
         Assert.Contains("[[intent:stand]]", instruction);
         Assert.Equal(l2, instruction.Contains("[[intent:teleportCommand]]"));
         Assert.DoesNotContain("shootCommand", instruction);
+        // L3 は owner・IM のときだけ指示文に入る
+        Assert.Equal(l3, instruction.Contains("[[intent:exitCommand]]"));
     }
 
     [Fact]
