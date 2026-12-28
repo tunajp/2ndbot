@@ -269,6 +269,9 @@ public class UnitTests {
     public void ChatMessageSplitter() => ChatMessageSplitterTests.Run();
 
     [Fact]
+    public void ChatMemoryCorrupt() => ChatMemoryCorruptTests.Run();
+
+    [Fact]
     [Trait("Category", "Integration")]
     public async Task VoiceTransportLoopback() => await VoiceTransportTests.RunAsync();
 }

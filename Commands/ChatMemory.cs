@@ -33,6 +33,10 @@ namespace SecondBot.Client {
         public const int MaxTurnsBeforeCompaction = 24;
         // 要約後もそのまま残す直近の往復数
         public const int KeepTurnsAfterCompaction = 10;
+        // 壊れた記憶ファイルの退避を残す世代数 (issue #182)。
+        // 復旧の手がかりとして残すが、個人の記憶を含むファイルを
+        // 無制限に溜めないよう古いものから消す。
+        public const int MaxCorruptGenerations = 3;
 
         private readonly string directory;
         private readonly object lockObject = new object();
@@ -41,6 +45,9 @@ namespace SecondBot.Client {
         // 迎え指示を渡した返答が生成中の相手。並行返答で同じ迎えを
         // 二重に指示しないための一時的な確保で、保存はしない。
         private readonly HashSet<UUID> longTimeNoSeeInFlight = new HashSet<UUID>();
+        // 壊れた記憶ファイルの退避に失敗した相手。元ファイルを
+        // 上書きで消さないよう、再起動まで保存を止める (issue #182)。
+        private readonly HashSet<UUID> saveBlocked = new HashSet<UUID>();
 
         public ChatMemoryStore() : this(Path.Combine(AppContext.BaseDirectory, "memory")) {
         }
@@ -60,32 +67,71 @@ namespace SecondBot.Client {
             }
             var data = new ChatMemoryData() { Uuid = uuid.ToString() };
             string path = this.FilePath(uuid);
-            try {
-                if (File.Exists(path)) {
+            if (File.Exists(path)) {
+                try {
                     string json = File.ReadAllText(path);
                     var loaded = JsonSerializer.Deserialize<ChatMemoryData>(json);
-                    if (loaded != null) {
-                        data = loaded;
-                        data.Uuid = uuid.ToString();
-                        if (data.Turns == null) data.Turns = new List<ChatMemoryTurn>();
-                        if (data.Summary == null) data.Summary = "";
-                        if (data.PendingLongTimeNoSee != null) {
-                            data.PendingLongTimeNoSee.Kind ??= "";
-                            data.PendingLongTimeNoSee.Bucket ??= "";
-                            data.PendingLongTimeNoSee.DetectedAt ??= "";
-                        }
+                    // 空ファイルや null は正常な保存では起きないため、
+                    // 異常終了の痕跡として壊れたファイルと同じ扱いにする。
+                    if (loaded == null)
+                        throw new InvalidDataException("memory file is empty or null");
+                    data = loaded;
+                    data.Uuid = uuid.ToString();
+                    if (data.Turns == null) data.Turns = new List<ChatMemoryTurn>();
+                    if (data.Summary == null) data.Summary = "";
+                    if (data.PendingLongTimeNoSee != null) {
+                        data.PendingLongTimeNoSee.Kind ??= "";
+                        data.PendingLongTimeNoSee.Bucket ??= "";
+                        data.PendingLongTimeNoSee.DetectedAt ??= "";
+                    }
+                } catch (Exception e) {
+                    // 壊れたファイルで会話自体を止めない。ただし次の保存で
+                    // 上書きして復旧の手がかりを消さないよう、元ファイルを
+                    // 退避してから空の記憶で始める (issue #182)。
+                    // ログには中身・パス・相手の識別子を出さず例外の種類だけ残す。
+                    try {
+                        this.QuarantineCorruptFile(uuid, path);
+                        Console.WriteLine("ChatMemory load error: quarantined corrupt file reason="
+                            + e.GetType().Name);
+                    } catch (Exception quarantineError) {
+                        this.saveBlocked.Add(uuid);
+                        Console.WriteLine("ChatMemory load error: quarantine failed reason="
+                            + quarantineError.GetType().Name
+                            + " (saving disabled for this partner until restart)");
                     }
                 }
-            } catch (Exception e) {
-                // 壊れたファイルで会話自体を止めない。空の記憶から始める。
-                Console.WriteLine("ChatMemory load error: " + e.Message);
             }
             this.cache[uuid] = data;
             return data;
         }
 
+        // 壊れた記憶ファイルを日時付きの名前へ移動し、世代上限を
+        // 超えた古い退避を消す。呼び出し側で lockObject を保持していること。
+        private void QuarantineCorruptFile(UUID uuid, string path) {
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            string quarantinePath = path + ".corrupt-" + stamp;
+            for (int suffix = 2; File.Exists(quarantinePath); suffix++)
+                quarantinePath = path + ".corrupt-" + stamp + "-" + suffix;
+            File.Move(path, quarantinePath);
+            string pattern = uuid.ToString() + ".json.corrupt-*";
+            var generations = Directory.GetFiles(this.directory, pattern)
+                .OrderByDescending(file => file, StringComparer.Ordinal)
+                .ToList();
+            foreach (string old in generations.Skip(MaxCorruptGenerations)) {
+                try {
+                    File.Delete(old);
+                } catch (Exception e) {
+                    Console.WriteLine("ChatMemory corrupt cleanup error: "
+                        + e.GetType().Name);
+                }
+            }
+        }
+
         // 呼び出し側で lockObject を保持していること
         private void SaveLocked(ChatMemoryData data) {
+            // 退避に失敗した相手は元ファイルを上書きしない (issue #182)。
+            if (UUID.TryParse(data.Uuid, out var uuid) && this.saveBlocked.Contains(uuid))
+                return;
             try {
                 Directory.CreateDirectory(this.directory);
                 data.Updated = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss");
@@ -236,11 +282,18 @@ namespace SecondBot.Client {
                 this.cache.Remove(uuid);
                 this.compacting.Remove(uuid);
                 this.longTimeNoSeeInFlight.Remove(uuid);
+                this.saveBlocked.Remove(uuid);
                 try {
                     string path = this.FilePath(uuid);
                     if (File.Exists(path)) File.Delete(path);
+                    // 退避した壊れたファイルも個人の記憶なので一緒に消す。
+                    if (Directory.Exists(this.directory)) {
+                        foreach (string old in Directory.GetFiles(this.directory,
+                                uuid.ToString() + ".json.corrupt-*"))
+                            File.Delete(old);
+                    }
                 } catch (Exception e) {
-                    Console.WriteLine("ChatMemory delete error: " + e.Message);
+                    Console.WriteLine("ChatMemory delete error: " + e.GetType().Name);
                 }
             }
         }
