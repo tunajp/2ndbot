@@ -222,6 +222,23 @@ namespace SecondBot.Client {
             }
         }
 
+        // 名前の断片から仲いい人の候補を作る (issue #163 第2段階)。
+        // 完全一致・部分一致・曖昧の判定は ParameterCandidates に
+        // 任せ、ここでは実在リスト (friends.json) を渡すだけ。
+        // UUIDが壊れている登録は候補に入れない。
+        internal ParameterCandidates.MatchResult FriendCandidates(string name) {
+            lock (this.lockObject) {
+                this.ReloadLocked();
+                var source = new List<(string Name, UUID Id)>();
+                foreach (var friend in this.friends) {
+                    if (UUID.TryParse(friend.Uuid, out var id) && id != UUID.Zero)
+                        source.Add((friend.Name ?? "", id));
+                }
+                return ParameterCandidates.Match(name, source,
+                    stripHonorific: true);
+            }
+        }
+
         // ---- ブラックリスト ----
 
         private bool BlacklistContainsLocked(string ownerUuid, string targetUuid) {

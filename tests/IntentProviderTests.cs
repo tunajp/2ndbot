@@ -385,6 +385,75 @@ public class IntentProviderTests {
         Assert.Contains(fixture.Replies, r => r.Contains("見つからなかった"));
     }
 
+    private static ParameterCandidates.MatchResult GroupMatch(string query) =>
+        ParameterCandidates.Match(query, new[] {
+            ("Cats", new UUID("44444444-4444-4444-4444-444444444444")),
+            ("Cats Club", new UUID("55555555-5555-5555-5555-555555555555"))
+        });
+
+    // グループ名の部分一致が曖昧なら聞き返し、番号の答えで
+    // 候補確定→90秒確認→実行まで通る。候補リストはIMのみ。
+    // ChatGPT経路でも同じ (機能差なし)。
+    [Theory]
+    [InlineData(ChatApi.gemini)]
+    [InlineData(ChatApi.chatgpt)]
+    public async Task ParameterCandidateAskBackReachesConfirmation(ChatApi api) {
+        using var fixture = new Fixture(api, "tag", "Okay [[intent:groupCommand]]", "none");
+        fixture.Talk.PrepareL2 = _ => null;
+        fixture.Talk.NamedParameterCandidates = (_, query) => GroupMatch(query);
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner",
+            "switch the group to Cat", 0, false);
+        Assert.Empty(fixture.Executed);
+        // 公開チャットに候補名は出さず、リストはIMへ。
+        int listIndex = fixture.Replies.FindIndex(r => r.Contains("Cats Club"));
+        Assert.True(listIndex >= 0);
+        Assert.Equal(1, fixture.ReplyChannels[listIndex]);
+        Assert.DoesNotContain(fixture.Replies.Where((_, i) =>
+            fixture.ReplyChannels[i] == 0), r => r.Contains("Cats"));
+        Assert.True(fixture.Talk.HandleIntentConfirmation(
+            fixture.Person, "Owner", "2", 0, true, out _));
+        await fixture.Talk.LastParameterClarification;
+        Assert.Contains(fixture.Replies, r => r.Contains("Cats Club"));
+        Assert.True(fixture.Talk.HandleIntentConfirmation(
+            fixture.Person, "Owner", "はい", 0, true, out _));
+        await fixture.Talk.LastL2Execution;
+        Assert.Equal(new[] { "groupCommand:candidate" }, fixture.Executed);
+    }
+
+    // 判定AIが有効な環境では候補番号の選択で確認へ進む。
+    [Fact]
+    public async Task ParameterCandidateDecisionChoiceReachesConfirmation() {
+        using var fixture = new Fixture(ChatApi.gemini, "auto",
+            "Okay [[intent:groupCommand]]", "groupCommand");
+        fixture.Handler.ParameterChoice = "c1";
+        fixture.Talk.PrepareL2 = _ => null;
+        fixture.Talk.NamedParameterCandidates = (_, query) => GroupMatch(query);
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner",
+            "switch the group to Cat", 1, false);
+        Assert.Empty(fixture.Executed);
+        Assert.Contains(fixture.Replies, r => r.Contains("Cats Club"));
+        Assert.True(fixture.Talk.HandleIntentConfirmation(
+            fixture.Person, "Owner", "yes", 1));
+        await fixture.Talk.LastL2Execution;
+        Assert.Equal(new[] { "groupCommand:candidate" }, fixture.Executed);
+    }
+
+    // 聞き返しへの否定で破棄され、その後の番号は拾わない。
+    [Fact]
+    public async Task ParameterClarificationNegativeDiscardsPending() {
+        using var fixture = new Fixture(ChatApi.chatgpt, "tag",
+            "Okay [[intent:groupCommand]]", "none");
+        fixture.Talk.PrepareL2 = _ => null;
+        fixture.Talk.NamedParameterCandidates = (_, query) => GroupMatch(query);
+        await fixture.Talk.GenerateReplyAsync(fixture.Person, "Owner",
+            "switch the group to Cat", 1, false);
+        Assert.True(fixture.Talk.HandleIntentConfirmation(
+            fixture.Person, "Owner", "no", 1));
+        Assert.False(fixture.Talk.HandleIntentConfirmation(
+            fixture.Person, "Owner", "2", 1));
+        Assert.Empty(fixture.Executed);
+    }
+
     private sealed class Fixture : IDisposable {
         private readonly string root = Path.Combine(Path.GetTempPath(), "2ndbot-intent-test-" + Guid.NewGuid().ToString("N"));
         private readonly List<HttpClient> clients = new();
@@ -443,6 +512,7 @@ public class IntentProviderTests {
     private sealed class FakeHandler(string answer, string choice, HttpStatusCode decisionStatus) : HttpMessageHandler {
         public int DecisionCalls;
         public string SitChoice = "ambiguous";
+        public string ParameterChoice = "ambiguous";
         public bool RetryFirst;
         public readonly List<string> DecisionModels = new();
         public string Instruction = "";
@@ -459,7 +529,8 @@ public class IntentProviderTests {
                 if (decisionStatus != HttpStatusCode.OK) return new HttpResponseMessage(decisionStatus);
                 return Json(JsonSerializer.Serialize(new { answers = new {
                     intent = new { choice },
-                    sit_target = new { choice = SitChoice }
+                    sit_target = new { choice = SitChoice },
+                    parameter_target = new { choice = ParameterChoice }
                 } }));
             }
             using var json = JsonDocument.Parse(payload);
