@@ -46,13 +46,29 @@ namespace SecondBot.Client {
             }
         }
 
+        // 回答チャンネルとして受け付けるか。公開チャット (0) 発の
+        // 確認は詳細をIM (1) で送るため、同一UUIDからのIM回答も
+        // 受ける (IMは公開より私的)。逆にIM発の確認への公開回答は
+        // 受けない。権限再確認は呼び出し側が元チャンネルで行い、
+        // IM回答で im-only 等の条件が緩まないようにする。
+        internal static bool ChannelAcceptable(int pendingChannel,
+                int answerChannel) =>
+            pendingChannel == answerChannel
+            || (pendingChannel == 0 && answerChannel == 1);
+
         internal (ConfirmationResult Result, PendingIntent? Intent) Incoming(
                 string person, string text, int channel, DateTimeOffset now, bool onlyIfPending,
                 out long revision) {
             lock (this.gate) {
                 this.pending.TryGetValue(person, out var intent);
                 revision = this.revisions.GetValueOrDefault(person);
-                if (onlyIfPending && (intent == null || intent.Channel != channel))
+                // 指名なし発言の照合では、関係ない発言や受け付けない
+                // チャンネルの発言で保留を消さない (公開の相槌「はい」
+                // でIM確認が消えない)。指名あり・IMの発言でチャンネル
+                // 不一致の肯定/否定は下で取消として表面化し、呼び出し
+                // 側が取消理由の定型文で消費する。
+                if (onlyIfPending && (intent == null
+                        || !ChannelAcceptable(intent.Channel, channel)))
                     return (ConfirmationResult.None, null);
                 this.revisions[person] = ++revision;
                 if (intent == null) return (ConfirmationResult.None, null);
@@ -60,7 +76,7 @@ namespace SecondBot.Client {
                     this.pending.Remove(person);
                     return (ConfirmationResult.Expired, intent);
                 }
-                if (intent.Channel != channel) {
+                if (!ChannelAcceptable(intent.Channel, channel)) {
                     this.pending.Remove(person);
                     return (ConfirmationResult.Cancelled, intent);
                 }

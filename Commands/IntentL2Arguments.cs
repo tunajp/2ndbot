@@ -16,13 +16,7 @@ namespace SecondBot.Client {
             string text = (message ?? "").Trim();
             if (text.Length == 0 || text.Length > 256 || text.Contains('\n') || text.Contains('\r')
                     || text.Contains("[[") || text.Contains("]]")) return null;
-            foreach (string name in botNames.Where(n => !string.IsNullOrWhiteSpace(n)).OrderByDescending(n => n.Length)) {
-                if (!text.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
-                if (text.Length > name.Length && char.IsAsciiLetterOrDigit(name[^1])
-                        && char.IsAsciiLetterOrDigit(text[name.Length])) continue;
-                text = text.Substring(name.Length).TrimStart(' ', '　', ',', '、', ':', '：');
-                break;
-            }
+            text = BotAddressing.StripLeadingName(text, botNames);
             string? pattern = kind switch {
                 // 話者への追従 (引数なし) と、第三者への追従
                 // (名前の断片が引数。候補選択は ParameterCandidates)。

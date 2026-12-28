@@ -14,41 +14,162 @@ namespace SecondBot.Client {
     // 分類件数だけを出す。
     public static class PrimSurveyDiagnostics {
 
+        // Qx/Qy/Qz/Qw はそのプリム自身の回転 (子プリムなら親相対)。
+        // 既定は単位クォータニオンで、回転を持たない入力でも使える。
         public sealed record PrimNode(uint LocalId, uint ParentId,
-            float X, float Y, float Z);
+            float X, float Y, float Z,
+            float Qx = 0, float Qy = 0, float Qz = 0, float Qw = 1);
 
         public sealed record ResolvedPrim(uint LocalId, uint ParentId,
-            float X, float Y, float Z, bool Attached, bool Resolved);
+            float X, float Y, float Z, bool Attached, bool Resolved,
+            float Qx = 0, float Qy = 0, float Qz = 0, float Qw = 1);
 
-        // 子プリムの Position は親相対なので、親チェーンを辿って
-        // ワールド座標へ合成する。親がアバターなら装着プリムとして
-        // Attached=true (座席候補からは外すべきもの)。親が見つからない・
-        // 循環している場合は Resolved=false で、距離判定には使えない。
+        // アバターのワールド位置・向きの解決結果。Source は
+        // direct (親なし) / parent-chain (座席プリム経由で合成) /
+        // unresolved (親が見つからない・循環・親がアバター) / missing。
+        // 座標そのものは診断ログに出さない前提で、ここでは値だけ返す。
+        public sealed record AvatarWorld(bool Resolved, bool Seated, string Source,
+            float X, float Y, float Z,
+            float Qx, float Qy, float Qz, float Qw);
+
+        // 子プリムの Position / Rotation は親相対なので、親チェーンを
+        // 辿って回転込みでワールド座標へ合成する。単純な位置の足し算
+        // だと、回転したリンクセットや座席に座ったアバターで方向・
+        // 距離が狂う (2026-12-28実地: 候補が全件front/behindに固まった)。
+        // 親がアバターなら装着プリムとして Attached=true (座席候補からは
+        // 外すべきもの)。親が見つからない・循環している場合は
+        // Resolved=false で、距離判定には使えない。
         public static List<ResolvedPrim> ResolveWorldPositions(
                 IReadOnlyCollection<PrimNode> prims,
                 IReadOnlySet<uint> avatarLocalIds) {
             var byLocalId = new Dictionary<uint, PrimNode>();
             foreach (var prim in prims) byLocalId[prim.LocalId] = prim;
-            var result = new List<ResolvedPrim>(prims.Count);
-            foreach (var prim in prims) {
-                float x = prim.X, y = prim.Y, z = prim.Z;
-                bool attached = false, resolved = true;
-                var seen = new HashSet<uint> { prim.LocalId };
-                uint parentId = prim.ParentId;
-                while (parentId != 0) {
-                    if (avatarLocalIds.Contains(parentId)) { attached = true; break; }
-                    if (!seen.Add(parentId)
-                            || !byLocalId.TryGetValue(parentId, out var parent)) {
-                        resolved = false;
-                        break;
-                    }
-                    x += parent.X; y += parent.Y; z += parent.Z;
-                    parentId = parent.ParentId;
+            var memo = new Dictionary<uint, ResolvedPrim>();
+            var visiting = new HashSet<uint>();
+
+            ResolvedPrim Resolve(PrimNode prim) {
+                if (memo.TryGetValue(prim.LocalId, out var cached)) return cached;
+                ResolvedPrim result;
+                if (!visiting.Add(prim.LocalId)) {
+                    return new ResolvedPrim(prim.LocalId, prim.ParentId,
+                        prim.X, prim.Y, prim.Z, false, false,
+                        prim.Qx, prim.Qy, prim.Qz, prim.Qw);
                 }
-                result.Add(new ResolvedPrim(prim.LocalId, prim.ParentId,
-                    x, y, z, attached, resolved));
+                try {
+                    if (prim.ParentId == 0) {
+                        var q = Normalize(prim.Qx, prim.Qy, prim.Qz, prim.Qw);
+                        result = new ResolvedPrim(prim.LocalId, prim.ParentId,
+                            prim.X, prim.Y, prim.Z, false, true,
+                            q.Qx, q.Qy, q.Qz, q.Qw);
+                    } else if (avatarLocalIds.Contains(prim.ParentId)) {
+                        result = new ResolvedPrim(prim.LocalId, prim.ParentId,
+                            prim.X, prim.Y, prim.Z, true, true,
+                            prim.Qx, prim.Qy, prim.Qz, prim.Qw);
+                    } else if (!byLocalId.TryGetValue(prim.ParentId, out var parent)) {
+                        result = new ResolvedPrim(prim.LocalId, prim.ParentId,
+                            prim.X, prim.Y, prim.Z, false, false,
+                            prim.Qx, prim.Qy, prim.Qz, prim.Qw);
+                    } else {
+                        var parentWorld = Resolve(parent);
+                        if (!parentWorld.Resolved || parentWorld.Attached) {
+                            result = new ResolvedPrim(prim.LocalId, prim.ParentId,
+                                prim.X, prim.Y, prim.Z,
+                                parentWorld.Attached, false,
+                                prim.Qx, prim.Qy, prim.Qz, prim.Qw);
+                        } else {
+                            var offset = Rotate(
+                                parentWorld.Qx, parentWorld.Qy,
+                                parentWorld.Qz, parentWorld.Qw,
+                                prim.X, prim.Y, prim.Z);
+                            var q = Multiply(
+                                parentWorld.Qx, parentWorld.Qy,
+                                parentWorld.Qz, parentWorld.Qw,
+                                prim.Qx, prim.Qy, prim.Qz, prim.Qw);
+                            result = new ResolvedPrim(prim.LocalId, prim.ParentId,
+                                parentWorld.X + offset.X,
+                                parentWorld.Y + offset.Y,
+                                parentWorld.Z + offset.Z,
+                                false, true, q.Qx, q.Qy, q.Qz, q.Qw);
+                        }
+                    }
+                } finally {
+                    visiting.Remove(prim.LocalId);
+                }
+                memo[prim.LocalId] = result;
+                return result;
             }
-            return result;
+
+            return prims.Select(Resolve).ToList();
+        }
+
+        // アバターの位置・向きをワールド座標へ合成する。座っている
+        // アバターは座席プリムの子で、Position / Rotation が親相対値に
+        // なるため、そのまま使うと話者基準の方向・距離が狂う。親が
+        // 解決できない場合は Resolved=false とし、呼び出し側は話者位置を
+        // 信頼できないものとして扱う (推測で方向を決めない)。
+        public static AvatarWorld ResolveAvatarWorldPosition(
+                uint parentId, float x, float y, float z,
+                float qx, float qy, float qz, float qw,
+                IReadOnlyCollection<PrimNode> prims,
+                IReadOnlySet<uint> avatarLocalIds) {
+            if (parentId == 0) {
+                var q = Normalize(qx, qy, qz, qw);
+                return new AvatarWorld(true, false, "direct",
+                    x, y, z, q.Qx, q.Qy, q.Qz, q.Qw);
+            }
+            if (avatarLocalIds.Contains(parentId)) {
+                return new AvatarWorld(false, true, "unresolved",
+                    x, y, z, qx, qy, qz, qw);
+            }
+            var parent = ResolveWorldPositions(prims, avatarLocalIds)
+                .FirstOrDefault(r => r.LocalId == parentId);
+            if (parent == null || !parent.Resolved || parent.Attached) {
+                return new AvatarWorld(false, true, "unresolved",
+                    x, y, z, qx, qy, qz, qw);
+            }
+            var offset = Rotate(parent.Qx, parent.Qy, parent.Qz, parent.Qw,
+                x, y, z);
+            var world = Multiply(parent.Qx, parent.Qy, parent.Qz, parent.Qw,
+                qx, qy, qz, qw);
+            return new AvatarWorld(true, true, "parent-chain",
+                parent.X + offset.X, parent.Y + offset.Y, parent.Z + offset.Z,
+                world.Qx, world.Qy, world.Qz, world.Qw);
+        }
+
+        static (float Qx, float Qy, float Qz, float Qw) Normalize(
+                float qx, float qy, float qz, float qw) {
+            double length = Math.Sqrt(
+                (double)qx * qx + (double)qy * qy
+                + (double)qz * qz + (double)qw * qw);
+            if (length < 1e-6) return (0, 0, 0, 1);
+            return ((float)(qx / length), (float)(qy / length),
+                (float)(qz / length), (float)(qw / length));
+        }
+
+        // a * b (bを先に適用し、次にaを適用する合成)。
+        static (float Qx, float Qy, float Qz, float Qw) Multiply(
+                float ax, float ay, float az, float aw,
+                float bx, float by, float bz, float bw) {
+            var a = Normalize(ax, ay, az, aw);
+            var b = Normalize(bx, by, bz, bw);
+            return Normalize(
+                a.Qw * b.Qx + a.Qx * b.Qw + a.Qy * b.Qz - a.Qz * b.Qy,
+                a.Qw * b.Qy - a.Qx * b.Qz + a.Qy * b.Qw + a.Qz * b.Qx,
+                a.Qw * b.Qz + a.Qx * b.Qy - a.Qy * b.Qx + a.Qz * b.Qw,
+                a.Qw * b.Qw - a.Qx * b.Qx - a.Qy * b.Qy - a.Qz * b.Qz);
+        }
+
+        static (float X, float Y, float Z) Rotate(
+                float qx, float qy, float qz, float qw,
+                float x, float y, float z) {
+            var q = Normalize(qx, qy, qz, qw);
+            // v' = v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v)
+            float cx = q.Qy * z - q.Qz * y + q.Qw * x;
+            float cy = q.Qz * x - q.Qx * z + q.Qw * y;
+            float cz = q.Qx * y - q.Qy * x + q.Qw * z;
+            return (x + 2 * (q.Qy * cz - q.Qz * cy),
+                y + 2 * (q.Qz * cx - q.Qx * cz),
+                z + 2 * (q.Qx * cy - q.Qy * cx));
         }
 
         // 座席らしい名前の分類。名前そのものは返さず分類名だけを返す。

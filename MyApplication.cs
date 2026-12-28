@@ -412,8 +412,8 @@ namespace SecondBot.Client {
             this.idletalkcommand.OnNaturalAction = (action, fromUUID, fromName, message, type) => {
                 switch (action) {
                     case "dance_solo": this.danceCommand(fromUUID, fromName, "", type); break;
-                    case "sit_pad": this.sitDancePad(); break;
-                    case "sit_chair": this.sitChair(); break;
+                    case "sit_pad": this.sitDancePad(fromUUID: fromUUID, type: type); break;
+                    case "sit_chair": this.sitChair(fromUUID: fromUUID, type: type); break;
                     case "stand": this.standCommand(fromUUID, fromName, "", type); break;
                     case "loiter": this.loiterCommand(fromUUID, fromName, "", type); break;
                     case "stop": this.stopCommand(fromUUID, fromName, "", type); break;
@@ -1098,8 +1098,8 @@ namespace SecondBot.Client {
                     }
                     this.standupcommand.setCurrentAnims(this.currentAnims);
                     this.standupcommand.Execute(fromUUID, fromName, "", type);
-                    this.mclient.Self.RequestSit(prepared.Target, Vector3.Zero);
-                    this.mclient.Self.Sit();
+                    this.RequestSitAndVerify(prepared.Target, fromUUID, type,
+                        "sitCommand");
                     this.HoldPosture("sitCommand");
                     return true;
                 case "patrolPauseCommand":
@@ -1192,11 +1192,8 @@ namespace SecondBot.Client {
             standupcommand.Execute(fromUUID, fromName, message, type);
 
             string target_uuid_string = arr1[arr1.Length-1];
-            Console.WriteLine("target:" + target_uuid_string);
-
             UUID target = new UUID(target_uuid_string);
-            this.mclient.Self.RequestSit(target, Vector3.Zero);
-            this.mclient.Self.Sit();
+            this.RequestSitAndVerify(target, fromUUID, type, "sitCommand");
             this.HoldPosture("sitCommand");
         }
         void touchCommand(UUID fromUUID, string fromName, string message ,int type) {
@@ -1230,14 +1227,19 @@ namespace SecondBot.Client {
             }
             string target_uuid_string = this.bed;
             UUID target = new UUID(target_uuid_string);
-            this.mclient.Self.RequestSit(target, Vector3.Zero);
-            this.mclient.Self.Sit();
+            this.RequestSitAndVerify(target, fromUUID, type, "rest");
             this.HoldPosture("rest");
         }
         void standCommand(UUID fromUUID, string fromName, string message ,int type) {
+            // ダンスパッド/座席から降りる。姿勢保持を解き、ダンス
+            // 状態も止めてから StandupCommand (アニメ停止+Self.Stand)
+            // を通す。自律行動がすぐ座り直さないよう dancing も落とす。
             this.ReleasePosture("stand");
+            this.stopDance();
+            this.dancing = false;
             standupcommand.setCurrentAnims(this.currentAnims);
             standupcommand.Execute(fromUUID, fromName, message, type);
+            Console.WriteLine("stand: executed reason=request");
         }
         void followCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.StartFollow(fromUUID, fromUUID, fromName, message, type);
@@ -1583,10 +1585,19 @@ namespace SecondBot.Client {
         // ダンスパッドに座ってみんなと踊る (一人で踊る danceCommand とは別)。
         // 近くのオブジェクトから名前でパッドを探して座る。見つからない場合は
         // 周囲のオブジェクト名をログに残す (実データで正式名称を確定するため)。
-        void sitDancePad(bool holdPosture = true) { this.sitNearbyObject(new[] { "Dance" }, "dance pad", holdPosture); }
+        void sitDancePad(bool holdPosture = true, UUID fromUUID = default,
+                int type = 0) {
+            this.sitNearbyObject(new[] { "Dance" }, "dance pad", holdPosture,
+                fromUUID, type);
+        }
         // 近くの椅子に座る (ダンスパッドとは別)。
-        void sitChair(bool holdPosture = true) { this.sitNearbyObject(new[] { "Chair", "Stool", "Bench", "Sofa" }, "chair", holdPosture); }
-        void sitNearbyObject(string[] keywords, string label, bool holdPosture = true) {
+        void sitChair(bool holdPosture = true, UUID fromUUID = default,
+                int type = 0) {
+            this.sitNearbyObject(new[] { "Chair", "Stool", "Bench", "Sofa" },
+                "chair", holdPosture, fromUUID, type);
+        }
+        void sitNearbyObject(string[] keywords, string label,
+                bool holdPosture = true, UUID fromUUID = default, int type = 0) {
             Vector3 location = this.mclient.Self.SimPosition;
             var prims = this.mclient.Network.CurrentSim.ObjectsPrimitives.Values.Where(
                 prim => prim.ParentID == 0 && prim.Position != Vector3.Zero
@@ -1597,19 +1608,90 @@ namespace SecondBot.Client {
             foreach (var prim in prims) {
                 string name = prim.Properties?.Name ?? "";
                 float dist = Vector3.Distance(prim.Position, location);
-                Console.WriteLine("nearby object: " + name + " dist=" + dist.ToString("0.0"));
                 if (Array.Exists(keywords, k => name.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) && dist < best) {
                     pad = prim; best = dist;
                 }
             }
             if (pad != null) {
-                Console.WriteLine("sit " + label + ": " + pad.Properties.Name + " dist=" + best.ToString("0.0"));
-                this.mclient.Self.RequestSit(pad.ID, Vector3.Zero);
-                this.mclient.Self.Sit();
+                // オブジェクト名は外部文字列なのでログに出さない。
+                Console.WriteLine("sit " + label + ": found distBand="
+                    + (best <= 2 ? "very-close" : best <= 5 ? "close"
+                        : best <= 10 ? "a-little-away" : "far"));
+                this.RequestSitAndVerify(pad.ID, fromUUID, type,
+                    label == "chair" ? "sit_chair" : "sit_pad");
                 if (holdPosture) this.HoldPosture(label == "chair" ? "sit_chair" : "sit_pad");
             } else {
                 Console.WriteLine("sit " + label + ": not found nearby");
+                if (fromUUID != UUID.Zero) {
+                    this.mclient.Say(fromUUID,
+                        "ごめん、近くに座れそうなものが見つからなかったよ。",
+                        0, type);
+                }
             }
+        }
+
+        // 座る要求を出し、実際にその対象へ座れたかを状態変化で確認する。
+        // 固定時間で成否を断定せず、着席状態 (SittingOn / 自分のアバターの
+        // 親プリム) が対象プリムと同一・親子・同一リンクセットの関係に
+        // なるまで観察する。実地事例 (2026-12-28) では実際に座れているのに
+        // LocalID 一致だけの判定で10秒後に失敗文が出たため、関係判定は
+        // SitVerify に切り出し、観察窓も30秒まで延ばした。観察窓を過ぎても
+        // 対象リンクセットに座れていない場合だけ失敗文を送る。対象が
+        // シム内に見つからず判定できない場合は失敗と断言しない。
+        // 診断ログには成否・関係種別・経過だけを出し、UUID・名前・
+        // 座標は出さない。
+        void RequestSitAndVerify(UUID target, UUID fromUUID, int type,
+                string label) {
+            var sim = this.mclient.Network.CurrentSim;
+            uint targetLocalId = sim?.ObjectsPrimitives.Values
+                .FirstOrDefault(prim => prim.ID == target)?.LocalID ?? 0;
+            this.mclient.Self.RequestSit(target, Vector3.Zero);
+            this.mclient.Self.Sit();
+            _ = Task.Run(async () => {
+                var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+                try {
+                    if (targetLocalId == 0) {
+                        Console.WriteLine("intent: sit-verify kind=" + label
+                            + " result=unknown reason=target-not-in-sim"
+                            + " relation=" + SitVerify.None);
+                        return;
+                    }
+                    string relation = SitVerify.None;
+                    while (stopwatch.Elapsed < TimeSpan.FromSeconds(30)) {
+                        var current = this.mclient.Network.CurrentSim;
+                        var selfAvatar = current?.ObjectsAvatars.Values
+                            .FirstOrDefault(a => a.ID == this.mclient.Self.AgentID);
+                        uint seatedLocalId = this.mclient.Self.SittingOn != 0
+                            ? this.mclient.Self.SittingOn
+                            : selfAvatar?.ParentID ?? 0;
+                        var parentByLocalId = current == null
+                            ? new Dictionary<uint, uint>()
+                            : current.ObjectsPrimitives.Values
+                                .GroupBy(prim => prim.LocalID)
+                                .ToDictionary(g => g.Key,
+                                    g => g.First().ParentID);
+                        relation = SitVerify.Relation(targetLocalId,
+                            seatedLocalId, parentByLocalId);
+                        if (SitVerify.IsSeatedOnTarget(relation)) {
+                            Console.WriteLine("intent: sit-verify kind=" + label
+                                + " result=seated relation=" + relation
+                                + " elapsedMs=" + stopwatch.ElapsedMilliseconds);
+                            return;
+                        }
+                        await Task.Delay(250);
+                    }
+                    Console.WriteLine("intent: sit-verify kind=" + label
+                        + " result=not-seated relation=" + relation
+                        + " elapsedMs=" + stopwatch.ElapsedMilliseconds);
+                    if (fromUUID != UUID.Zero) {
+                        this.mclient.Say(fromUUID,
+                            "ごめん、うまく座れなかったよ。", 0, type);
+                    }
+                } catch (Exception ex) {
+                    Console.WriteLine("intent: sit-verify kind=" + label
+                        + " result=unknown reason=error-" + ex.GetType().Name);
+                }
+            });
         }
         async void secondLifeCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.mclient.Say(fromUUID, await SecondLifeFeedCommand.feed(), 0, type);
@@ -2180,10 +2262,8 @@ namespace SecondBot.Client {
                         this.findRandomObject();
                         Primitive? targetPrim = this.getNextPrim();
                         if (targetPrim != null) {
-                            Console.WriteLine("Sit->" + targetPrim.Properties.Name);
-                            //this.mclient.Self.Touch(targetPrim.LocalID);
-                            this.mclient.Self.RequestSit(targetPrim.ID, Vector3.Zero);
-                            this.mclient.Self.Sit();
+                            this.RequestSitAndVerify(targetPrim.ID, UUID.Zero,
+                                0, "loiter-sit");
                         }
 
                     } else if (nextAction < 13 ) { // dance
@@ -2386,6 +2466,12 @@ namespace SecondBot.Client {
         // スナップショット+タイムアウト+キャッシュで、既存の
         // ブロック待ち共有キュー (PrimsWaiting) と競合しない
         // 専用ハンドラ方式 (診断実装 PR #165 と同じ)。
+        private List<PrimSurveyDiagnostics.PrimNode> PrimNodes(
+                List<Primitive> prims) =>
+            prims.Select(p => new PrimSurveyDiagnostics.PrimNode(
+                p.LocalID, p.ParentID, p.Position.X, p.Position.Y, p.Position.Z,
+                p.Rotation.X, p.Rotation.Y, p.Rotation.Z, p.Rotation.W)).ToList();
+
         private async Task<SitCandidateSelection.Snapshot> GetSitCandidatesAsync(
                 UUID fromUUID, string fromName, CancellationToken token) {
             var sim = this.mclient.Network.CurrentSim;
@@ -2398,8 +2484,7 @@ namespace SecondBot.Client {
                 avatars.Where(a => a.ParentID != 0).Select(a => a.ParentID));
             if (this.mclient.Self.SittingOn != 0)
                 occupied.Add(this.mclient.Self.SittingOn);
-            var nodes = prims.Select(p => new PrimSurveyDiagnostics.PrimNode(
-                p.LocalID, p.ParentID, p.Position.X, p.Position.Y, p.Position.Z)).ToList();
+            var nodes = this.PrimNodes(prims);
             var resolved = PrimSurveyDiagnostics.ResolveWorldPositions(nodes, avatarLocalIds)
                 .ToDictionary(r => r.LocalId);
             var byLocalId = prims.ToDictionary(p => p.LocalID);
@@ -2413,7 +2498,19 @@ namespace SecondBot.Client {
             }
             Vector3 botPosition = this.mclient.Self.SimPosition;
             Avatar? speaker = avatars.FirstOrDefault(a => a.ID == fromUUID);
-            Vector3? speakerPosition = speaker?.Position;
+            // 座っている話者は座席プリムの子で Position / Rotation が
+            // 親相対値になるため、親チェーンからワールド座標へ合成する。
+            // 解決できない場合は話者位置を使わない (方向を推測しない)。
+            var speakerWorld = speaker == null ? null
+                : PrimSurveyDiagnostics.ResolveAvatarWorldPosition(
+                    speaker.ParentID,
+                    speaker.Position.X, speaker.Position.Y, speaker.Position.Z,
+                    speaker.Rotation.X, speaker.Rotation.Y,
+                    speaker.Rotation.Z, speaker.Rotation.W,
+                    nodes, avatarLocalIds);
+            Vector3? speakerPosition = speakerWorld is { Resolved: true }
+                ? new Vector3(speakerWorld.X, speakerWorld.Y, speakerWorld.Z)
+                : null;
             // 名前取得はリンクセット多様性+話者/BOT近傍優先で上限
             // 件数まで (近い順だけだと装飾プリムで枠が埋まり実在の
             // 椅子の名前が取れない)。キャッシュ命中分は取得し直さない。
@@ -2496,9 +2593,14 @@ namespace SecondBot.Client {
             }
             return SitCandidateSelection.Build(inputs, occupied,
                 botPosition, speakerPosition,
-                speaker == null ? null : Forward(speaker.Rotation),
+                speakerWorld is { Resolved: true }
+                    ? Forward(new Quaternion(speakerWorld.Qx, speakerWorld.Qy,
+                        speakerWorld.Qz, speakerWorld.Qw))
+                    : null,
                 Forward(this.mclient.Self.SimRotation),
-                nearby.Count, nameReceived);
+                nearby.Count, nameReceived,
+                speakerWorld?.Seated ?? false,
+                speaker == null ? "missing" : speakerWorld!.Source);
         }
 
         // 座る対象の実行時再検証。対象が同じシムに存在し、距離上限
@@ -2513,8 +2615,7 @@ namespace SecondBot.Client {
             if (avatars.Any(a => a.ParentID == prim.LocalID
                     && a.ID != this.mclient.Self.AgentID)) return false;
             var avatarLocalIds = new HashSet<uint>(avatars.Select(a => a.LocalID));
-            var nodes = prims.Select(p => new PrimSurveyDiagnostics.PrimNode(
-                p.LocalID, p.ParentID, p.Position.X, p.Position.Y, p.Position.Z)).ToList();
+            var nodes = this.PrimNodes(prims);
             var resolved = PrimSurveyDiagnostics.ResolveWorldPositions(nodes, avatarLocalIds)
                 .FirstOrDefault(r => r.LocalId == prim.LocalID);
             if (resolved == null || !resolved.Resolved || resolved.Attached)
@@ -2565,8 +2666,7 @@ namespace SecondBot.Client {
             var prims = sim.ObjectsPrimitives.Values.ToList();
             var avatars = sim.ObjectsAvatars.Values.ToList();
             var avatarLocalIds = new HashSet<uint>(avatars.Select(a => a.LocalID));
-            var nodes = prims.Select(p => new PrimSurveyDiagnostics.PrimNode(
-                p.LocalID, p.ParentID, p.Position.X, p.Position.Y, p.Position.Z)).ToList();
+            var nodes = this.PrimNodes(prims);
             var resolved = PrimSurveyDiagnostics.ResolveWorldPositions(nodes, avatarLocalIds);
             Vector3 self = this.mclient.Self.SimPosition;
             double Distance(PrimSurveyDiagnostics.ResolvedPrim p) {

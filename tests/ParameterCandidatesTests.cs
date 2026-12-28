@@ -171,11 +171,18 @@ public class ParameterCandidatesTests {
         var (other, otherChosen, _) = store.Incoming("person-b", "2", 0, now);
         Assert.Null(other);
         Assert.Null(otherChosen);
-        // チャンネル違いは破棄される。
-        var (wrongChannel, _, reason) = store.Incoming("person-a", "2", 1, now);
+        // 公開発は同一人のIM回答も受ける (候補はIM送付のため)。
+        var (_, chosenByIm, _) = store.Incoming("person-a", "2", 1, now);
+        Assert.NotNull(chosenByIm);
+        Assert.Equal("Cats Club", chosenByIm!.Name);
+        // IM発への公開回答は破棄される。
+        store.Set("person-a", new ParameterClarifyPending(
+            "groupCommand", 1, true, "tag", false, 1,
+            now + ParameterClarification.Lifetime, candidates), now);
+        var (wrongChannel, _, reason) = store.Incoming("person-a", "2", 0, now);
         Assert.NotNull(wrongChannel);
         Assert.Equal("channel-changed", reason);
-        var (gone, _, _) = store.Incoming("person-a", "2", 0, now);
+        var (gone, _, _) = store.Incoming("person-a", "2", 1, now);
         Assert.Null(gone);
     }
 

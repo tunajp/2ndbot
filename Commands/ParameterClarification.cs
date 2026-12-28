@@ -56,7 +56,9 @@ namespace SecondBot.Client {
                     return (null, null, "none");
                 this.pending.Remove(person);
                 if (now >= item.ExpiresAt) return (item, null, "expired");
-                if (item.Channel != channel)
+                // 公開発の聞き返しは同一UUIDのIM回答も受ける
+                // (候補リストは元々IM送付。IM発への公開回答は受けない)。
+                if (!IntentConfirmation.ChannelAcceptable(item.Channel, channel))
                     return (item, null, "channel-changed");
                 if (ParameterCandidates.IsNegative(text))
                     return (item, null, "negative");
