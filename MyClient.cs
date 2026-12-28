@@ -15,8 +15,18 @@ namespace SecondBot.Client {
 
         public void Say(UUID fromUUID, string message, int channel, int type, bool filter = true) {
             if (filter && this.galMojiMode) message = this.GetGalMoji(message);
-            if (type == 0) Self.Chat(message, 0, ChatType.Normal);
-            else if (type == 1) Self.InstantMessage(fromUUID, message);
+            // 長い文は上限で切れて後半が届かない可能性があるため、
+            // 文の切れ目で分割して順番に送る (issue #180)。
+            // 分割したときは内容を出さず文字数と分割数だけ残し、
+            // 実環境で長さの前提を確認できるようにする。
+            var chunks = ChatMessageSplitter.Split(message);
+            if (chunks.Count > 1)
+                Console.WriteLine("chat split: type=" + type
+                    + " chars=" + message.Length + " chunks=" + chunks.Count);
+            foreach (string chunk in chunks) {
+                if (type == 0) Self.Chat(chunk, 0, ChatType.Normal);
+                else if (type == 1) Self.InstantMessage(fromUUID, chunk);
+            }
         }
         public string GetGalMoji(string message) {
             return this.enc.Encode(message, true);
