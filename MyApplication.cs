@@ -918,7 +918,9 @@ namespace SecondBot.Client {
                 if (string.IsNullOrWhiteSpace(this.home) || !IntentL2Arguments.ValidLocation(this.home)) return null;
                 request = request with { Argument = this.home };
             } else if (request.Kind is "groupCommand" or "attachCommand" or "detachCommand"
-                    || (request.Kind == "followCommand" && request.Argument.Length > 0)) {
+                    || (request.Kind == "followCommand" && request.Argument.Length > 0)
+                    || (request.Kind == "teleportCommand"
+                        && !IntentL2Arguments.ValidLocation(request.Argument))) {
                 // 名前パラメータは候補選択で解決する (issue #163 第2段階)。
                 // 完全一致1件・部分一致1件だけここで確定し、確認要約には
                 // 正式名を出す。曖昧・該当なしは null を返し、呼び出し側
@@ -964,6 +966,13 @@ namespace SecondBot.Client {
                         groups = cache.Values.Select(g => (g.Name, g.ID)).ToArray();
                     }
                     return ParameterCandidates.Match(query, groups);
+                }
+                case "teleportCommand": {
+                    // 既知場所 (patrol.json の Askable な場所だけ)。
+                    // 座標は候補に入れず、Id は内容ハッシュ。
+                    var places = this.patrol.KnownPlaces();
+                    return ParameterCandidates.MatchAliases(query,
+                        places.Select(p => (p.DisplayName, p.Names, p.Id)));
                 }
                 case "attachCommand":
                 case "detachCommand": {
@@ -1032,8 +1041,20 @@ namespace SecondBot.Client {
                     this.StartFollow(prepared.Target, fromUUID, fromName, "", type);
                     return true;
                 case "gotoHomeCommand":
-                case "teleportCommand":
-                    if (!IntentL2Arguments.ValidLocation(request.Argument)) return false;
+                case "teleportCommand": {
+                    string destination = request.Argument;
+                    if (request.Kind == "teleportCommand"
+                            && request.Argument == "candidate") {
+                        // 既知場所: 実行時に設定を引き直し、内容ハッシュが
+                        // 一致する場所だけへ行く (設定変更・すり替え防止)。
+                        var place = this.patrol.KnownPlaceById(prepared.Target);
+                        if (place == null) {
+                            Console.WriteLine("intent: param-candidates kind=teleportCommand result=denied reason=target-invalid-at-execute");
+                            return false;
+                        }
+                        destination = place.Destination;
+                    }
+                    if (!IntentL2Arguments.ValidLocation(destination)) return false;
                     if (request.Kind == "gotoHomeCommand" && this.home != request.Argument) return false;
                     this.patrol.SuspendForManualMove();
                     this.loiter = false;
@@ -1042,7 +1063,8 @@ namespace SecondBot.Client {
                     this.dancing = false;
                     this.standupcommand.setCurrentAnims(this.currentAnims);
                     this.standupcommand.Execute(fromUUID, fromName, "", type);
-                    return this.teleportcommand.TryTeleport(request.Argument, fromUUID, type);
+                    return this.teleportcommand.TryTeleport(destination, fromUUID, type);
+                }
                 case "groupCommand":
                     if (!this.NamedTargetStillValid(request.Kind, prepared.Target)) {
                         Console.WriteLine("intent: param-candidates kind=groupCommand result=denied reason=target-invalid-at-execute");

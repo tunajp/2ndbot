@@ -1,7 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using LibreMetaverse;
 
 namespace SecondBot.Client {
 
@@ -39,7 +44,21 @@ namespace SecondBot.Client {
         // loiter (うろうろ) / sit_pad (ダンスパッドに座る) / sit_chair (椅子に座る) /
         // stand (立つ) / idle (ぼーっとする) / build (サンドボックスで物を作る)
         public List<string> Actions { get; set; } = new List<string>();
+        // 会話で「○○へ行って」と頼める場所かどうか (issue #163 第3段階)。
+        // 既定 false: 巡回先が全部知られてしまうのを避け、運用者が
+        // 頼まれてよい場所だけ true にする。仲いい人以上・確認必須は
+        // 意図側 (teleportCommand L2) で守る。
+        public bool Askable { get; set; } = false;
+        // 会話で使う別名 (任意)。確認要約・候補一覧には最初の別名を
+        // 優先して出し、正式名を出したくない場所に使える。
+        public List<string> Aliases { get; set; } = new List<string>();
     }
+
+    // 会話で頼める既知場所。Destination は Sim/X/Y/Z 形式で、
+    // 相手・LLM・診断ログには出さない。Id は場所の内容ハッシュで、
+    // 設定が変われば一致しなくなり実行時に弾かれる (すり替え防止)。
+    public sealed record KnownPlace(UUID Id, string DisplayName,
+        IReadOnlyList<string> Names, string Destination);
 
     public class PatrolConfig {
         public bool Enabled { get; set; } = false;
@@ -75,6 +94,46 @@ namespace SecondBot.Client {
         }
 
         public bool Paused => this.paused;
+
+        // 会話で頼める場所 (Askable な巡回先)。巡回自体が無効でも
+        // 場所リストとしては使う。座標が不正な場所は除く。
+        public IReadOnlyList<KnownPlace> KnownPlaces() {
+            this.ReloadConfig();
+            var places = new List<KnownPlace>();
+            foreach (var place in this.config.Places) {
+                if (!place.Askable) continue;
+                string destination = place.Sim.Trim() + "/"
+                    + place.X.ToString(CultureInfo.InvariantCulture) + "/"
+                    + place.Y.ToString(CultureInfo.InvariantCulture) + "/"
+                    + place.Z.ToString(CultureInfo.InvariantCulture);
+                if (!IntentL2Arguments.ValidLocation(destination)) continue;
+                var aliases = (place.Aliases ?? new List<string>())
+                    .Select(a => (a ?? "").Trim())
+                    .Where(a => a.Length > 0).Take(8).ToList();
+                string display = aliases.Count > 0 ? aliases[0] : place.Name.Trim();
+                var names = new List<string> { place.Name.Trim(), place.Sim.Trim() };
+                names.AddRange(aliases);
+                places.Add(new KnownPlace(PlaceId(place, aliases), display,
+                    names, destination));
+            }
+            return places;
+        }
+
+        // 実行時再検証用: Id が現在の設定の場所と一致するか。
+        public KnownPlace? KnownPlaceById(UUID id) =>
+            this.KnownPlaces().FirstOrDefault(p => p.Id == id);
+
+        private static UUID PlaceId(PatrolPlace place, List<string> aliases) {
+            string material = string.Join("\n",
+                place.Name.Trim(), place.Sim.Trim(),
+                place.X.ToString(CultureInfo.InvariantCulture),
+                place.Y.ToString(CultureInfo.InvariantCulture),
+                place.Z.ToString(CultureInfo.InvariantCulture),
+                string.Join(",", aliases));
+            byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(material));
+            var id = new UUID(hash.Take(16).ToArray(), 0);
+            return id == UUID.Zero ? new UUID(1) : id;
+        }
 
         // 今いるはずの巡回場所 (自律行動の候補取得用)。いなければ null。
         public PatrolPlace CurrentPlace() {

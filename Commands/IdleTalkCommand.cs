@@ -1557,7 +1557,8 @@ namespace SecondBot.Client {
 
         private static bool IsNamedParameterKind(string kind) =>
             kind is "followCommand" or "groupCommand"
-                or "attachCommand" or "detachCommand";
+                or "attachCommand" or "detachCommand"
+                or "teleportCommand";
 
         // 名前パラメータが曖昧な場合の候補選択 (issue #163 第2段階)。
         // 判定AIが有効な環境では候補番号だけを選ばせ、無効・失敗・
@@ -1585,6 +1586,18 @@ namespace SecondBot.Client {
             }
             if (match == null || match.Status != ParameterCandidates.MatchStatus.Ambiguous)
                 return (null, false);
+            // 場所リストの列挙防止: 部分一致が多すぎる場合は候補名を
+            // 出さず、もっと詳しい指定を頼む (子分Geminiレビュー)。
+            if (request.Kind == "teleportCommand" && match.PartialCount > 4) {
+                Console.WriteLine(ParameterCandidates.Diagnostic(
+                    request.Kind, match, "denied", "too-many-partial"));
+                bool jaCap = this.ReplyLanguage(message) == "ja";
+                this.SendReply(fromUUID, jaCap
+                    ? "場所の候補が多すぎて迷っちゃう。もう少し詳しく教えてね。"
+                    : "Too many places match that. Could you be more specific?",
+                    type, false);
+                return (null, true);
+            }
             bool ja = this.ReplyLanguage(message) == "ja";
             // 候補生成・Decisionの連打対策 (座る候補と同じ10秒)。
             lock (this.sitCandidateGate) {

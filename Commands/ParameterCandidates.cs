@@ -131,6 +131,62 @@ namespace SecondBot.Client {
                 Wrap(ranked), 0, ranked.Count, scanned);
         }
 
+        // 1候補に複数の名前 (場所名・別名・シム名等) がある場合の照合。
+        // 表示名は候補一覧・確認要約に出す名前で、照合名とは分ける
+        // (別名で頼まれたら正式名でなく別名側を見せる等)。
+        internal static MatchResult MatchAliases(string? query,
+                IEnumerable<(string DisplayName, IReadOnlyList<string> Names, UUID Id)> source) {
+            string needle = NormalizeQuery(query, stripHonorific: false);
+            if (needle.Length == 0) return Empty();
+            var seen = new HashSet<UUID>();
+            var exact = new List<(string Name, UUID Id)>();
+            var partial = new List<(string Name, UUID Id, int Rank, int Length)>();
+            int scanned = 0;
+            foreach (var (displayRaw, names, id) in source) {
+                if (scanned >= MaxScan) break;
+                scanned++;
+                if (id == UUID.Zero || !seen.Add(id)) continue;
+                string display = SanitizeName(displayRaw);
+                if (display.Length == 0) continue;
+                var variants = (names ?? Array.Empty<string>())
+                    .Select(SanitizeName).Where(n => n.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (variants.Count == 0) continue;
+                if (variants.Any(n => string.Equals(n, needle,
+                        StringComparison.OrdinalIgnoreCase))) {
+                    exact.Add((display, id));
+                } else if (needle.Length >= MinPartialLength) {
+                    var hits = variants.Where(n => n.Contains(needle,
+                        StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (hits.Count > 0) {
+                        int rank = hits.Any(n => n.StartsWith(needle,
+                            StringComparison.OrdinalIgnoreCase)) ? 0 : 1;
+                        partial.Add((display, id, rank, hits.Min(n => n.Length)));
+                    }
+                }
+            }
+            if (exact.Count == 1)
+                return new MatchResult(MatchStatus.Exact,
+                    Wrap(exact), 1, partial.Count, scanned);
+            if (exact.Count > 1)
+                return new MatchResult(MatchStatus.Ambiguous,
+                    Wrap(exact), exact.Count, partial.Count, scanned);
+            if (needle.Length < MinPartialLength)
+                return new MatchResult(MatchStatus.TooShort,
+                    Array.Empty<Candidate>(), 0, 0, scanned);
+            var ranked = partial.OrderBy(p => p.Rank).ThenBy(p => p.Length)
+                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(p => (p.Name, p.Id)).ToList();
+            if (ranked.Count == 0)
+                return new MatchResult(MatchStatus.None,
+                    Array.Empty<Candidate>(), 0, 0, scanned);
+            if (ranked.Count == 1)
+                return new MatchResult(MatchStatus.PartialUnique,
+                    Wrap(ranked), 0, 1, scanned);
+            return new MatchResult(MatchStatus.Ambiguous,
+                Wrap(ranked), 0, ranked.Count, scanned);
+        }
+
         private static IReadOnlyList<Candidate> Wrap(
                 List<(string Name, UUID Id)> items) =>
             items.Take(MaxCandidates)
@@ -221,6 +277,7 @@ namespace SecondBot.Client {
             "followCommand" => "Person",
             "groupCommand" => "Group",
             "attachCommand" or "detachCommand" => "Item",
+            "teleportCommand" => "Place",
             _ => "Candidate"
         };
 
@@ -240,6 +297,10 @@ namespace SecondBot.Client {
             "detachCommand" => (
                 "解除: " + candidate.Name,
                 "detaching " + candidate.Name),
+            // 場所は表示名だけ。リージョン名・座標は出さない。
+            "teleportCommand" => (
+                "テレポート先: " + candidate.Name,
+                "teleporting to " + candidate.Name),
             _ => (candidate.Name, candidate.Name)
         };
 
