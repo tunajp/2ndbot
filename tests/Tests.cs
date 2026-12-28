@@ -266,6 +266,9 @@ public class UnitTests {
     public void ReplyRateLimit() => ReplyRateLimitTests.Run();
 
     [Fact]
+    public void ChatMessageSplitter() => ChatMessageSplitterTests.Run();
+
+    [Fact]
     [Trait("Category", "Integration")]
     public async Task VoiceTransportLoopback() => await VoiceTransportTests.RunAsync();
 }
