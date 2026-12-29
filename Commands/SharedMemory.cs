@@ -21,7 +21,13 @@ namespace SecondBot.Client {
     // - memory/shared.json: 共有メモ (運用者が外から直接編集してもよい)
     // - memory/messages.json: 伝言板
     // - memory/blacklists.json: 各人のブラックリスト
-    // どれも変更を検知して再起動なしで読み直す。壊れたJSONは無視して前の内容を保つ。
+    // どれも変更を検知して再起動なしで読み直す。壊れたJSONは
+    // CorruptJsonGuard で退避してから保存し、次の保存で全員分を
+    // 上書きして消さない (issue #193)。退避できない間は保存を止める。
+    // ブラックリストが起動時に壊れていて前内容が無い間は、運用者が
+    // 正常なファイルを戻すまで人同士の共有を止める (フェイルクローズ)。
+    // friends.json はBOTが書かないので対象外 (壊れていれば空扱いで
+    // 共有自体が止まる)。
 
     public class FriendEntry {
         public string Uuid { get; set; } = "";
@@ -88,14 +94,29 @@ namespace SecondBot.Client {
         private readonly string memoryDirectory;
         private readonly object lockObject = new object();
 
+        // ファイルごとの読み直し・保存の状態 (issue #193)。
+        private sealed class FileState {
+            public DateTime Mtime = DateTime.MinValue;
+            // 壊れたファイルの退避に失敗した間は保存を止める。
+            // ファイルが直されるか消えれば次の読み直しで解除する。
+            public bool SaveBlocked = false;
+            public DateTime BlockedMtime = DateTime.MinValue;
+            // 一度でも正常に読めた (または自分で保存した) か。
+            // 読めたことがあればメモリ上の前内容が正として使える。
+            public bool EverLoaded = false;
+            // ブラックリスト専用: 起動時に壊れていて前内容が無い間、
+            // 正常なファイルが戻るまで共有を止める。
+            public bool Unavailable = false;
+        }
+
         private List<FriendEntry> friends = DefaultFriends();
         private DateTime friendsMtime = DateTime.MinValue;
         private SharedNotesFile notes = new SharedNotesFile();
-        private DateTime notesMtime = DateTime.MinValue;
+        private readonly FileState notesState = new FileState();
         private BoardMessagesFile messages = new BoardMessagesFile();
-        private DateTime messagesMtime = DateTime.MinValue;
+        private readonly FileState messagesState = new FileState();
         private BlacklistsFile blacklists = new BlacklistsFile();
-        private DateTime blacklistsMtime = DateTime.MinValue;
+        private readonly FileState blacklistsState = new FileState();
 
         public SharedMemoryStore() : this(AppContext.BaseDirectory) {
         }
@@ -117,9 +138,15 @@ namespace SecondBot.Client {
 
         private void ReloadLocked() {
             this.ReloadFriendsLocked();
-            this.ReloadFileLocked(this.NotesPath, ref this.notesMtime, (SharedNotesFile f) => this.notes = f);
-            this.ReloadFileLocked(this.MessagesPath, ref this.messagesMtime, (BoardMessagesFile f) => this.messages = f);
-            this.ReloadFileLocked(this.BlacklistsPath, ref this.blacklistsMtime, (BlacklistsFile f) => this.blacklists = f);
+            this.ReloadFileLocked(this.NotesPath, this.notesState, "SharedNotes",
+                (SharedNotesFile f) => f.Notes != null && f.Notes.All(n => n != null),
+                (SharedNotesFile f) => this.notes = f, failClosed: false);
+            this.ReloadFileLocked(this.MessagesPath, this.messagesState, "BoardMessages",
+                (BoardMessagesFile f) => f.Messages != null && f.Messages.All(m => m != null),
+                (BoardMessagesFile f) => this.messages = f, failClosed: false);
+            this.ReloadFileLocked(this.BlacklistsPath, this.blacklistsState, "Blacklists",
+                (BlacklistsFile f) => f.Lists != null && f.Lists.Values.All(v => v != null),
+                (BlacklistsFile f) => this.blacklists = f, failClosed: true);
         }
 
         private void ReloadFriendsLocked() {
@@ -135,27 +162,50 @@ namespace SecondBot.Client {
                 }
             } catch (Exception e) {
                 // 壊れたファイルでは前のリストを保つ (全員締め出したり全員通したりしない)
-                Console.WriteLine("SharedMemory friends load error: " + e.Message);
+                Console.WriteLine("SharedMemory friends load error: " + e.GetType().Name);
             }
         }
 
-        private void ReloadFileLocked<T>(string path, ref DateTime mtime, Action<T> apply) where T : class, new() {
+        private void ReloadFileLocked<T>(string path, FileState state, string label,
+                Func<T, bool> isValid, Action<T> apply, bool failClosed) where T : class, new() {
+            if (!File.Exists(path)) {
+                // 壊れたファイルが消されたら保存停止を解除する。
+                // Unavailable は正常なファイルが戻るまで解除しない
+                // (消すだけでは遮断が戻らないため)。
+                state.SaveBlocked = false;
+                return;
+            }
+            DateTime current = File.GetLastWriteTimeUtc(path);
+            if (current == state.Mtime) return;
+            if (state.SaveBlocked && current == state.BlockedMtime) return;
             try {
-                if (!File.Exists(path)) return;
-                DateTime current = File.GetLastWriteTimeUtc(path);
-                if (current == mtime) return;
-                string json = File.ReadAllText(path);
-                var loaded = JsonSerializer.Deserialize<T>(json);
-                if (loaded != null) {
-                    apply(loaded);
-                    mtime = current;
-                }
+                var loaded = CorruptJsonGuard.LoadWithRetry<T>(path, isValid);
+                apply(loaded);
+                state.Mtime = current;
+                state.EverLoaded = true;
+                state.SaveBlocked = false;
+                state.Unavailable = false;
             } catch (Exception e) {
-                Console.WriteLine("SharedMemory load error (" + Path.GetFileName(path) + "): " + e.Message);
+                // 壊れたまま保存で上書きしないよう退避する。退避でき
+                // なければ、ファイルが直されるか消えるまで保存を止める。
+                // 稼働中に壊れた場合はメモリ上の前内容が正のまま残る。
+                if (CorruptJsonGuard.TryQuarantine(path, label, e.GetType().Name)) {
+                    state.Mtime = DateTime.MinValue;
+                    state.SaveBlocked = false;
+                } else {
+                    state.SaveBlocked = true;
+                    state.BlockedMtime = current;
+                }
+                if (failClosed && !state.EverLoaded && !state.Unavailable) {
+                    state.Unavailable = true;
+                    Console.WriteLine(label
+                        + " unavailable: sharing paused until a valid file is restored");
+                }
             }
         }
 
-        private void SaveLocked(string path, object data, ref DateTime mtime) {
+        private void SaveLocked(string path, object data, FileState state, string label) {
+            if (state.SaveBlocked) return;
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 string json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
@@ -165,9 +215,10 @@ namespace SecondBot.Client {
                     File.SetUnixFileMode(tmpPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
                 }
                 File.Move(tmpPath, path, true);
-                mtime = File.GetLastWriteTimeUtc(path);
+                state.Mtime = File.GetLastWriteTimeUtc(path);
+                state.EverLoaded = true;
             } catch (Exception e) {
-                Console.WriteLine("SharedMemory save error (" + Path.GetFileName(path) + "): " + e.Message);
+                Console.WriteLine(label + " save error: " + e.GetType().Name);
             }
         }
 
@@ -250,6 +301,9 @@ namespace SecondBot.Client {
         // from の情報が to に渡ってよいか。どちらかがリスト外、または
         // どちらかのブラックリストに相手が入っていれば渡らない。
         private bool CanShareLocked(string fromUuid, string toUuid) {
+            // ブラックリストが起動時に壊れていて前内容が無い間は、
+            // 遮断が効かないまま共有を再開しない (フェイルクローズ)。
+            if (this.blacklistsState.Unavailable) return false;
             if (!this.IsFriendLocked(new UUID(fromUuid))) return false;
             if (!this.IsFriendLocked(new UUID(toUuid))) return false;
             if (this.BlacklistContainsLocked(fromUuid, toUuid)) return false;
@@ -260,6 +314,8 @@ namespace SecondBot.Client {
         public BoardResult AddBlacklist(UUID owner, FriendEntry target) {
             lock (this.lockObject) {
                 this.ReloadLocked();
+                if (this.blacklistsState.Unavailable || this.blacklistsState.SaveBlocked)
+                    return BoardResult.Blocked;
                 if (!this.IsFriendLocked(owner)) return BoardResult.NotFriend;
                 if (target == null) return BoardResult.NotFound;
                 if (this.blacklists.Lists == null) this.blacklists.Lists = new Dictionary<string, List<string>>();
@@ -270,7 +326,7 @@ namespace SecondBot.Client {
                 }
                 if (!list.Any(u => string.Equals(u, target.Uuid, StringComparison.OrdinalIgnoreCase))) {
                     list.Add(target.Uuid);
-                    this.SaveLocked(this.BlacklistsPath, this.blacklists, ref this.blacklistsMtime);
+                    this.SaveLocked(this.BlacklistsPath, this.blacklists, this.blacklistsState, "Blacklists");
                 }
                 return BoardResult.Ok;
             }
@@ -279,12 +335,14 @@ namespace SecondBot.Client {
         public BoardResult RemoveBlacklist(UUID owner, FriendEntry target) {
             lock (this.lockObject) {
                 this.ReloadLocked();
+                if (this.blacklistsState.Unavailable || this.blacklistsState.SaveBlocked)
+                    return BoardResult.Blocked;
                 if (!this.IsFriendLocked(owner)) return BoardResult.NotFriend;
                 if (target == null) return BoardResult.NotFound;
                 if (this.blacklists.Lists != null
                     && this.blacklists.Lists.TryGetValue(owner.ToString(), out var list) && list != null) {
                     list.RemoveAll(u => string.Equals(u, target.Uuid, StringComparison.OrdinalIgnoreCase));
-                    this.SaveLocked(this.BlacklistsPath, this.blacklists, ref this.blacklistsMtime);
+                    this.SaveLocked(this.BlacklistsPath, this.blacklists, this.blacklistsState, "Blacklists");
                 }
                 return BoardResult.Ok;
             }
@@ -315,6 +373,7 @@ namespace SecondBot.Client {
             if (text.Length > MaxTextLength) return BoardResult.TooLong;
             lock (this.lockObject) {
                 this.ReloadLocked();
+                if (this.messagesState.SaveBlocked) return BoardResult.Blocked;
                 if (!this.IsFriendLocked(from)) return BoardResult.NotFriend;
                 if (to == null) return BoardResult.NotFound;
                 if (string.Equals(from.ToString(), to.Uuid, StringComparison.OrdinalIgnoreCase)) return BoardResult.Blocked;
@@ -334,7 +393,7 @@ namespace SecondBot.Client {
                     Time = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss"),
                     Language = language ?? "",
                 });
-                this.SaveLocked(this.MessagesPath, this.messages, ref this.messagesMtime);
+                this.SaveLocked(this.MessagesPath, this.messages, this.messagesState, "BoardMessages");
                 return BoardResult.Ok;
             }
         }
@@ -374,6 +433,7 @@ namespace SecondBot.Client {
         public void MarkDelivered(IEnumerable<string> ids) {
             lock (this.lockObject) {
                 this.ReloadLocked();
+                if (this.messagesState.SaveBlocked) return;
                 if (this.messages.Messages == null) return;
                 var idSet = new HashSet<string>(ids);
                 bool changed = false;
@@ -384,7 +444,7 @@ namespace SecondBot.Client {
                         changed = true;
                     }
                 }
-                if (changed) this.SaveLocked(this.MessagesPath, this.messages, ref this.messagesMtime);
+                if (changed) this.SaveLocked(this.MessagesPath, this.messages, this.messagesState, "BoardMessages");
             }
         }
 
@@ -396,6 +456,7 @@ namespace SecondBot.Client {
             if (text.Length > MaxTextLength) return BoardResult.TooLong;
             lock (this.lockObject) {
                 this.ReloadLocked();
+                if (this.notesState.SaveBlocked) return BoardResult.Blocked;
                 if (!this.IsFriendLocked(author)) return BoardResult.NotFriend;
                 if (this.notes.Notes == null) this.notes.Notes = new List<SharedNote>();
                 int mine = this.notes.Notes.Count(n => string.Equals(n.AuthorUuid, author.ToString(), StringComparison.OrdinalIgnoreCase));
@@ -407,7 +468,7 @@ namespace SecondBot.Client {
                     Text = IntentCatalog.NeutralizeTags(text),
                     Time = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss"),
                 });
-                this.SaveLocked(this.NotesPath, this.notes, ref this.notesMtime);
+                this.SaveLocked(this.NotesPath, this.notes, this.notesState, "SharedNotes");
                 return BoardResult.Ok;
             }
         }
@@ -416,10 +477,11 @@ namespace SecondBot.Client {
         public int DeleteOwnNotes(UUID author) {
             lock (this.lockObject) {
                 this.ReloadLocked();
+                if (this.notesState.SaveBlocked) return 0;
                 if (this.notes.Notes == null) return 0;
                 int removed = this.notes.Notes.RemoveAll(n =>
                     string.Equals(n.AuthorUuid, author.ToString(), StringComparison.OrdinalIgnoreCase));
-                if (removed > 0) this.SaveLocked(this.NotesPath, this.notes, ref this.notesMtime);
+                if (removed > 0) this.SaveLocked(this.NotesPath, this.notes, this.notesState, "SharedNotes");
                 return removed;
             }
         }

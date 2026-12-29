@@ -278,6 +278,12 @@ public class UnitTests {
     public void CorruptPersonalJson() => CorruptPersonalJsonTests.Run();
 
     [Fact]
+    public void CorruptSharedJson() => CorruptSharedJsonTests.Run();
+
+    [Fact]
+    public void CorruptStateJson() => CorruptStateJsonTests.Run();
+
+    [Fact]
     [Trait("Category", "Integration")]
     public async Task VoiceTransportLoopback() => await VoiceTransportTests.RunAsync();
 }
