@@ -5,7 +5,9 @@ using System.Text.Json;
 namespace SecondBot.Client {
     // ログイン・切断の回数と最終時刻を stats.json に記録する。
     // 朝夜の定期報告がジャーナルを掘らずに済むようにするための記録。
-    // 記録に失敗してもBOTは止めない。
+    // 記録に失敗してもBOTは止めない。壊れたJSONは CorruptJsonGuard で
+    // 退避してから保存し、回数を黙ってリセットしない。退避できない
+    // 間は保存を止める (issue #193 の続き)。
     static class ConnectionStats {
         static readonly object Gate = new object();
 
@@ -33,26 +35,35 @@ namespace SecondBot.Client {
         static void Update(Action<Stats> change) {
             lock (Gate) {
                 try {
-                    var stats = Load();
+                    var (stats, canSave) = Load();
+                    if (!canSave) return;
                     change(stats);
-                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
                     var tmp = FilePath + ".tmp";
                     File.WriteAllText(tmp, JsonSerializer.Serialize(stats, new JsonSerializerOptions { WriteIndented = true }));
                     File.Move(tmp, FilePath, true);
                 } catch (Exception ex) {
-                    Console.WriteLine("stats record failed: " + ex.Message);
+                    Console.WriteLine("stats record failed: " + ex.GetType().Name);
                 }
             }
         }
 
-        static Stats Load() {
+        // 壊れたファイルは退避してから新規に始める。退避に失敗したら
+        // canSave=false で保存を止め、元のファイルを上書きしない。
+        // 次回の記録で読み直すので、ファイルが直されるか消えれば再開する。
+        static (Stats, bool) Load() {
+            var fresh = new Stats { SinceUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") };
+            if (!File.Exists(FilePath)) return (fresh, true);
             try {
-                if (File.Exists(FilePath)) {
-                    var s = JsonSerializer.Deserialize<Stats>(File.ReadAllText(FilePath));
-                    if (s != null) return s;
-                }
-            } catch { }
-            return new Stats { SinceUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") };
+                var loaded = CorruptJsonGuard.LoadWithRetry<Stats>(FilePath,
+                    s => s.SinceUtc != null && s.LastLoginUtc != null
+                        && s.LastDisconnectUtc != null);
+                return (loaded, true);
+            } catch (Exception e) {
+                bool quarantined = CorruptJsonGuard.TryQuarantine(
+                    FilePath, "ConnectionStats", e.GetType().Name);
+                return (fresh, quarantined);
+            }
         }
     }
 }

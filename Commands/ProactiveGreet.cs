@@ -100,22 +100,34 @@ namespace SecondBot.Client {
 
     // 挨拶した相手の記録。再起動後も同じ人に繰り返さない。
     // memory/greet-history.json に UUID -> 最終挨拶時刻(UTC ISO)。
+    // 壊れたJSONは CorruptJsonGuard で退避してから保存し、履歴を
+    // 黙って消さない。退避できない間は保存を止める (issue #193 の続き)。
     class GreetHistory {
         readonly string path;
         Dictionary<string, DateTime> entries = new();
         public DateTime LastGreetAt = DateTime.MinValue;
         bool loaded;
+        // 壊れたファイルの退避に失敗した間は保存を止める。
+        // ファイルが直されるか消えれば次の読み直しで解除する。
+        bool saveBlocked;
+        DateTime blockedMtime = DateTime.MinValue;
 
         public GreetHistory(string path) { this.path = path; }
 
         void Load() {
-            if (this.loaded) return;
+            if (this.loaded && !this.saveBlocked) return;
+            if (!File.Exists(this.path)) {
+                // 壊れたファイルが消されたら保存停止を解除する
+                this.loaded = true;
+                this.saveBlocked = false;
+                return;
+            }
+            DateTime current = File.GetLastWriteTimeUtc(this.path);
+            if (this.saveBlocked && current == this.blockedMtime) return;
             this.loaded = true;
             try {
-                if (!File.Exists(this.path)) return;
-                var raw = JsonSerializer.Deserialize<Dictionary<string, string>>(
-                    File.ReadAllText(this.path));
-                if (raw == null) return;
+                var raw = CorruptJsonGuard.LoadWithRetry<Dictionary<string, string>>(
+                    this.path, file => file.Values.All(v => v != null));
                 foreach (var kv in raw) {
                     if (DateTime.TryParse(kv.Value, null,
                             System.Globalization.DateTimeStyles.RoundtripKind, out var at)) {
@@ -123,8 +135,17 @@ namespace SecondBot.Client {
                         if (at > this.LastGreetAt) this.LastGreetAt = at;
                     }
                 }
-            } catch (Exception ex) {
-                Console.WriteLine("greet: history load failed: " + ex.Message);
+                this.saveBlocked = false;
+            } catch (Exception e) {
+                // 壊れたまま保存で上書きしないよう退避する。退避でき
+                // なければ、ファイルが直されるか消えるまで保存を止める。
+                if (CorruptJsonGuard.TryQuarantine(
+                        this.path, "GreetHistory", e.GetType().Name)) {
+                    this.saveBlocked = false;
+                } else {
+                    this.saveBlocked = true;
+                    this.blockedMtime = current;
+                }
             }
         }
 
@@ -148,6 +169,12 @@ namespace SecondBot.Client {
                         .Take(this.entries.Count - 1000).Select(kv => kv.Key).ToList())
                     this.entries.Remove(key);
             }
+            // 退避できていない壊れたファイルは上書きしない。
+            // メモリ上の記録は残るので、稼働中の抑制は効き続ける。
+            if (this.saveBlocked) {
+                this.Load();
+                if (this.saveBlocked) return;
+            }
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(this.path)!);
                 string tmp = this.path + ".tmp";
@@ -158,7 +185,7 @@ namespace SecondBot.Client {
                     File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
                 File.Move(tmp, this.path, true);
             } catch (Exception ex) {
-                Console.WriteLine("greet: history save failed: " + ex.Message);
+                Console.WriteLine("greet: history save failed: " + ex.GetType().Name);
             }
         }
     }

@@ -23,7 +23,8 @@ namespace SecondBot.Client {
     //   (設定でも増やせないハードリミット)。enabled=false が緊急停止。
     //
     // ファイル: social.json (BOTフォルダ、無ければ既定。壊れたJSONは前の設定保持)
-    //           memory/social-state.json (最後に下書きした日、再起動後も1日1回)
+    //           memory/social-state.json (最後に下書きした日、再起動後も1日1回。
+    //           壊れたJSONは退避してから保存する)
 
     public class SocialSettings {
         public bool? Enabled { get; set; }
@@ -76,30 +77,59 @@ namespace SecondBot.Client {
     public class SocialStateStore {
         private readonly string path;
         private readonly object lockObject = new object();
+        // 壊れたファイルの退避に失敗した間は保存を止める (issue #193 の続き)。
+        // ファイルが直されるか消えれば次の読み直しで解除する。
+        private bool saveBlocked = false;
+        private DateTime blockedMtime = DateTime.MinValue;
 
         public SocialStateStore(string memoryDirectory) {
             this.path = Path.Combine(memoryDirectory, "social-state.json");
         }
 
+        // 状態ファイルを読んで最後に下書きした日を返す。壊れていたら
+        // CorruptJsonGuard で退避して空文字を返し、退避できない間は
+        // 保存停止にする。呼び出し側で lockObject を保持していること。
+        private string LoadLocked() {
+            if (!File.Exists(this.path)) {
+                // 壊れたファイルが消されたら保存停止を解除する
+                this.saveBlocked = false;
+                return "";
+            }
+            DateTime current = File.GetLastWriteTimeUtc(this.path);
+            if (this.saveBlocked && current == this.blockedMtime) return "";
+            try {
+                var loaded = CorruptJsonGuard.LoadWithRetry<SocialState>(
+                    this.path, state => state.LastDraftDateJst != null);
+                this.saveBlocked = false;
+                return loaded.LastDraftDateJst;
+            } catch (Exception e) {
+                // 壊れたまま保存で上書きしないよう退避する。退避でき
+                // なければ、ファイルが直されるか消えるまで保存を止める。
+                if (CorruptJsonGuard.TryQuarantine(
+                        this.path, "SocialState", e.GetType().Name)) {
+                    this.saveBlocked = false;
+                } else {
+                    this.saveBlocked = true;
+                    this.blockedMtime = current;
+                }
+                return "";
+            }
+        }
+
         public string LastDraftDateJst {
             get {
                 lock (this.lockObject) {
-                    try {
-                        if (File.Exists(this.path)) {
-                            var loaded = JsonSerializer.Deserialize<SocialState>(
-                                File.ReadAllText(this.path));
-                            return loaded?.LastDraftDateJst ?? "";
-                        }
-                    } catch (Exception e) {
-                        Console.WriteLine("social state load error: " + e.Message);
-                    }
-                    return "";
+                    return this.LoadLocked();
                 }
             }
         }
 
         public void MarkDraftDateJst(string dateJst) {
             lock (this.lockObject) {
+                // 壊れたファイルを退避せずに上書きしない。読み取りを
+                // 経由していなくても、保存前に退避・保存停止を確認する。
+                this.LoadLocked();
+                if (this.saveBlocked) return;
                 try {
                     Directory.CreateDirectory(Path.GetDirectoryName(this.path)!);
                     string json = JsonSerializer.Serialize(
@@ -113,7 +143,7 @@ namespace SecondBot.Client {
                     }
                     File.Move(tmpPath, this.path, true);
                 } catch (Exception e) {
-                    Console.WriteLine("social state save error: " + e.Message);
+                    Console.WriteLine("social state save error: " + e.GetType().Name);
                 }
             }
         }
