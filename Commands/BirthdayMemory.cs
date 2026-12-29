@@ -44,6 +44,10 @@ namespace SecondBot.Client {
         private readonly object lockObject = new object();
         private BirthdaysFile data = new BirthdaysFile();
         private DateTime mtime = DateTime.MinValue;
+        // 壊れたファイルの退避に失敗した間は保存を止める (issue #191)。
+        // ファイルが直されるか消えれば次の読み直しで解除する。
+        private bool saveBlocked = false;
+        private DateTime blockedMtime = DateTime.MinValue;
 
         public BirthdayMemoryStore(string memoryDirectory) {
             this.path = Path.Combine(memoryDirectory, "birthdays.json");
@@ -56,21 +60,39 @@ namespace SecondBot.Client {
         }
 
         private void ReloadLocked() {
+            if (!File.Exists(this.path)) {
+                // 壊れたファイルが消されたら保存停止を解除する
+                this.saveBlocked = false;
+                return;
+            }
+            DateTime current = File.GetLastWriteTimeUtc(this.path);
+            if (current == this.mtime) return;
+            if (this.saveBlocked && current == this.blockedMtime) return;
             try {
-                if (!File.Exists(this.path)) return;
-                DateTime current = File.GetLastWriteTimeUtc(this.path);
-                if (current == this.mtime) return;
-                var loaded = JsonSerializer.Deserialize<BirthdaysFile>(File.ReadAllText(this.path));
-                if (loaded != null && loaded.Birthdays != null) {
-                    this.data = loaded;
-                    this.mtime = current;
-                }
+                var loaded = CorruptJsonGuard.LoadWithRetry<BirthdaysFile>(
+                    this.path, file => file.Birthdays != null);
+                this.data = loaded;
+                this.mtime = current;
+                this.saveBlocked = false;
             } catch (Exception e) {
-                Console.WriteLine("BirthdayMemory load error: " + e.Message);
+                // 壊れたまま保存で上書きしないよう退避する。退避でき
+                // なければ、ファイルが直されるか消えるまで保存を止める。
+                if (CorruptJsonGuard.TryQuarantine(
+                        this.path, "BirthdayMemory", e.GetType().Name)) {
+                    this.mtime = DateTime.MinValue;
+                    this.saveBlocked = false;
+                } else {
+                    this.saveBlocked = true;
+                    this.blockedMtime = current;
+                }
             }
         }
 
         private void SaveLocked() {
+            if (this.saveBlocked) {
+                this.ReloadLocked();
+                if (this.saveBlocked) return;
+            }
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(this.path)!);
                 string json = JsonSerializer.Serialize(this.data, new JsonSerializerOptions { WriteIndented = true });
@@ -82,7 +104,7 @@ namespace SecondBot.Client {
                 File.Move(tmpPath, this.path, true);
                 this.mtime = File.GetLastWriteTimeUtc(this.path);
             } catch (Exception e) {
-                Console.WriteLine("BirthdayMemory save error: " + e.Message);
+                Console.WriteLine("BirthdayMemory save error: " + e.GetType().Name);
             }
         }
 
