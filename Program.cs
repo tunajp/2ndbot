@@ -23,7 +23,7 @@ namespace SecondBot.Client {
                 Console.WriteLine(".settings.xml がありません。./2ndbot --setup で作れます。");
                 return;
             }
-            Console.WriteLine("2ndBot Start");
+            Console.WriteLine("2ndBot Start (version " + AppVersion.Version + ")");
 
             Console.CancelKeyPress += Console_CancelKeyPress;
 
