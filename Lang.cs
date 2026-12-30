@@ -110,7 +110,8 @@ namespace SecondBot.Client {
                         if (Regex.IsMatch(code, @"^[a-z]{2,10}(-[a-z]{2,10})?$")) found.Add(code);
                     }
                 } catch (Exception ex) {
-                    Console.WriteLine("lang: failed to list " + dir + ": " + ex.Message);
+                    Console.WriteLine("lang: failed to list lang dir: "
+                        + ex.GetType().Name);
                 }
             }
             foreach (string code in found) {
@@ -169,7 +170,8 @@ namespace SecondBot.Client {
                 MergeText(File.ReadAllText(path), strings, arrays, numbers);
             } catch (Exception ex) {
                 // 壊れた言語ファイルで起動を止めない。日本語フォールバックで続行。
-                Console.WriteLine("lang: failed to read " + path + ": " + ex.Message);
+                Console.WriteLine("lang: failed to read "
+                    + Path.GetFileName(path) + ": " + ex.GetType().Name);
             }
         }
 
@@ -300,6 +302,9 @@ namespace SecondBot.Client {
 
         // 抽出パターン (言語ファイルの正規表現) の照合。壊れたパターンや
         // 時間のかかるパターンで会話を止めないよう、失敗は不一致として扱う。
+        private static readonly HashSet<string> badPatterns = new();
+        private static readonly object badPatternsGate = new();
+
         internal static Match? MatchPattern(string text, string pattern,
                 RegexOptions options = RegexOptions.IgnoreCase) {
             try {
@@ -307,7 +312,13 @@ namespace SecondBot.Client {
                     options, TimeSpan.FromMilliseconds(250));
                 return match.Success ? match : null;
             } catch (Exception ex) {
-                Console.WriteLine("lang: bad extract pattern: " + ex.Message);
+                // 壊れたパターンで発言のたびにログを連打しない。
+                // パターン文字列自体も出さない (issue #195)。
+                lock (badPatternsGate) {
+                    if (badPatterns.Add(pattern))
+                        Console.WriteLine("lang: bad extract pattern: "
+                            + ex.GetType().Name);
+                }
                 return null;
             }
         }

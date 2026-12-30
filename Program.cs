@@ -29,15 +29,27 @@ namespace SecondBot.Client {
 
             try {
                 string text = ReadSettingsText();
-                lastSettingsHash = Hash(text);
                 List<BotConfig> configs = BotSettings.Parse(text);
                 Console.WriteLine("Bots:" + configs.Count);
                 lock (settingsLock) {
-                    foreach (BotConfig config in configs) StartBot(config);
+                    foreach (BotConfig config in configs) {
+                        try {
+                            StartBot(config);
+                        } catch (Exception e) {
+                            // 1体の起動失敗で全員落とさない (issue #195)
+                            Console.WriteLine("settings: failed to start "
+                                + config.DisplayName + ": " + e.GetType().Name);
+                        }
+                    }
                 }
+                if (running.Count == 0) {
+                    Console.WriteLine("settings: no bot could be started");
+                    Environment.Exit(1);
+                }
+                lastSettingsHash = Hash(text);
             } catch (Exception e) {
-                Console.WriteLine(e.Message);
-                Environment.Exit(0);
+                Console.WriteLine("settings: " + e.GetType().Name + ": " + e.Message);
+                Environment.Exit(1);
             }
 
             WatchSettings();
@@ -99,11 +111,21 @@ namespace SecondBot.Client {
             reloadTimer.Elapsed += (_, _) => ReloadSettings();
             FileSystemEventHandler onChanged = (_, _) => {
                 reloadTimer.Stop();
+                reloadTimer.Interval = 2000;
                 reloadTimer.Start();
             };
             watcher.Changed += onChanged;
             watcher.Created += onChanged;
+            watcher.Deleted += onChanged;
             watcher.Renamed += (_, _) => onChanged(null, null!);
+            watcher.Error += (_, e) => {
+                // 監視が止まったら作り直して読み直す (issue #195)
+                Console.WriteLine("settings: watcher error: "
+                    + e.GetException().GetType().Name + ", restarting watcher");
+                try { watcher.Dispose(); } catch { }
+                WatchSettings();
+                onChanged(null, null!);
+            };
             watcher.EnableRaisingEvents = true;
             Console.WriteLine("settings: watching " + Constants.SETTING_XML_FILENAME
                 + " (botの追加・削除・更新は再起動なしで反映されます)");
@@ -115,7 +137,8 @@ namespace SecondBot.Client {
                 try {
                     text = ReadSettingsText();
                 } catch (Exception ex) {
-                    Console.WriteLine("settings: 読み取れないため現状維持します: " + ex.Message);
+                    Console.WriteLine("settings: 読み取れないため現状維持します: "
+                        + ex.GetType().Name);
                     return;
                 }
                 string hash = Hash(text);
@@ -125,25 +148,49 @@ namespace SecondBot.Client {
                     configs = BotSettings.Parse(text);
                 } catch (Exception ex) {
                     // 編集途中の壊れたXMLで全員落とさない。
-                    Console.WriteLine("settings: 内容が不正なため現状維持します: " + ex.Message);
+                    Console.WriteLine("settings: 内容が不正なため現状維持します: "
+                        + ex.GetType().Name + ": " + ex.Message);
                     return;
                 }
-                lastSettingsHash = hash;
                 var oldConfigs = running.Values.Select(v => v.Config).ToList();
                 SettingsDiff diff = BotSettings.Diff(oldConfigs, configs);
+                bool applied = true;
                 foreach (BotConfig removed in diff.Removed) StopBot(removed);
                 foreach (BotConfig changed in diff.Changed) {
                     // どの項目が変わったかはログに出さない。
                     Console.WriteLine("settings: " + changed.DisplayName + " の設定が変わったため再起動します");
                     StopBot(changed);
-                    StartBot(changed);
+                    try {
+                        StartBot(changed);
+                    } catch (Exception ex) {
+                        applied = false;
+                        Console.WriteLine("settings: failed to restart "
+                            + changed.DisplayName + ": " + ex.GetType().Name);
+                    }
                 }
                 foreach (BotConfig added in diff.Added) {
                     Console.WriteLine("settings: " + added.DisplayName + " を追加します");
-                    StartBot(added);
+                    try {
+                        StartBot(added);
+                    } catch (Exception ex) {
+                        applied = false;
+                        Console.WriteLine("settings: failed to start "
+                            + added.DisplayName + ": " + ex.GetType().Name);
+                    }
                 }
                 if (diff.Removed.Count + diff.Changed.Count + diff.Added.Count == 0) {
                     Console.WriteLine("settings: 変更はありませんでした");
+                }
+                if (applied) {
+                    lastSettingsHash = hash;
+                } else {
+                    // 適用できなかった分は60秒後に再試行する。
+                    // ハッシュを更新しないので同じ内容でも拾い直せる。
+                    reloadTimer?.Stop();
+                    if (reloadTimer != null) {
+                        reloadTimer.Interval = 60000;
+                        reloadTimer.Start();
+                    }
                 }
             }
         }

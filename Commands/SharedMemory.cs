@@ -110,7 +110,7 @@ namespace SecondBot.Client {
         }
 
         private List<FriendEntry> friends = DefaultFriends();
-        private DateTime friendsMtime = DateTime.MinValue;
+        private readonly ConfigReloadGate friendsReloadGate = new ConfigReloadGate();
         private SharedNotesFile notes = new SharedNotesFile();
         private readonly FileState notesState = new FileState();
         private BoardMessagesFile messages = new BoardMessagesFile();
@@ -139,35 +139,52 @@ namespace SecondBot.Client {
         private void ReloadLocked() {
             this.ReloadFriendsLocked();
             this.ReloadFileLocked(this.NotesPath, this.notesState, "SharedNotes",
-                (SharedNotesFile f) => f.Notes != null && f.Notes.All(n => n != null),
-                (SharedNotesFile f) => this.notes = f, failClosed: false);
+                (SharedNotesFile f) => f.Notes != null && f.Notes.All(n => n != null
+                    && n.Id != null && n.AuthorUuid != null && n.AuthorName != null
+                    && n.Text != null && n.Time != null),
+                (SharedNotesFile f) => this.notes = f, failClosed: false, "Notes");
             this.ReloadFileLocked(this.MessagesPath, this.messagesState, "BoardMessages",
-                (BoardMessagesFile f) => f.Messages != null && f.Messages.All(m => m != null),
-                (BoardMessagesFile f) => this.messages = f, failClosed: false);
+                (BoardMessagesFile f) => f.Messages != null && f.Messages.All(m => m != null
+                    && m.Id != null && m.FromUuid != null && m.FromName != null
+                    && m.ToUuid != null && m.ToName != null && m.Text != null
+                    && m.Time != null && m.Language != null && m.DeliveredTime != null),
+                (BoardMessagesFile f) => this.messages = f, failClosed: false, "Messages");
             this.ReloadFileLocked(this.BlacklistsPath, this.blacklistsState, "Blacklists",
-                (BlacklistsFile f) => f.Lists != null && f.Lists.Values.All(v => v != null),
-                (BlacklistsFile f) => this.blacklists = f, failClosed: true);
+                (BlacklistsFile f) => f.Lists != null
+                    && f.Lists.Values.All(v => v != null && v.All(u => u != null)),
+                (BlacklistsFile f) => this.blacklists = f, failClosed: true, "Lists");
         }
 
         private void ReloadFriendsLocked() {
+            DateTime mtime = DateTime.MinValue;
             try {
-                if (!File.Exists(this.FriendsPath)) return;
-                DateTime mtime = File.GetLastWriteTimeUtc(this.FriendsPath);
-                if (mtime == this.friendsMtime) return;
-                string json = File.ReadAllText(this.FriendsPath);
-                var loaded = JsonSerializer.Deserialize<List<FriendEntry>>(json);
-                if (loaded != null) {
-                    this.friends = loaded.Where(f => f != null && f.Uuid != null && f.Uuid.Length > 0).ToList();
-                    this.friendsMtime = mtime;
+                if (!File.Exists(this.FriendsPath)) {
+                    // 消されたら仲いい人を空へ戻す (権限剥奪を反映、issue #195)
+                    this.friends = DefaultFriends();
+                    this.friendsReloadGate.Reset();
+                    return;
                 }
+                mtime = File.GetLastWriteTimeUtc(this.FriendsPath);
+                if (!this.friendsReloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) return;
+                string json = File.ReadAllText(this.FriendsPath);
+                var loaded = JsonSerializer.Deserialize<List<FriendEntry>>(json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (loaded == null)
+                    throw new InvalidDataException("friends.json is null");
+                this.friends = loaded.Where(f => f != null
+                    && UUID.TryParse(f.Uuid, out var fid) && fid != UUID.Zero).ToList();
+                this.friendsReloadGate.Succeeded(mtime);
             } catch (Exception e) {
-                // 壊れたファイルでは前のリストを保つ (全員締め出したり全員通したりしない)
-                Console.WriteLine("SharedMemory friends load error: " + e.GetType().Name);
+                // 壊れたファイルでは前のリストを保つ (全員締め出したり全員通したりしない)。
+                // 同じ壊れ方では例外ログを連打しない (issue #195)。
+                if (this.friendsReloadGate.Failed(mtime, DateTime.UtcNow))
+                    Console.WriteLine("SharedMemory friends load error: " + e.GetType().Name);
             }
         }
 
         private void ReloadFileLocked<T>(string path, FileState state, string label,
-                Func<T, bool> isValid, Action<T> apply, bool failClosed) where T : class, new() {
+                Func<T, bool> isValid, Action<T> apply, bool failClosed,
+                string requiredProperty) where T : class, new() {
             if (!File.Exists(path)) {
                 // 壊れたファイルが消されたら保存停止を解除する。
                 // Unavailable は正常なファイルが戻るまで解除しない
@@ -179,7 +196,7 @@ namespace SecondBot.Client {
             if (current == state.Mtime) return;
             if (state.SaveBlocked && current == state.BlockedMtime) return;
             try {
-                var loaded = CorruptJsonGuard.LoadWithRetry<T>(path, isValid);
+                var loaded = CorruptJsonGuard.LoadWithRetry<T>(path, isValid, requiredProperty);
                 apply(loaded);
                 state.Mtime = current;
                 state.EverLoaded = true;
@@ -304,8 +321,10 @@ namespace SecondBot.Client {
             // ブラックリストが起動時に壊れていて前内容が無い間は、
             // 遮断が効かないまま共有を再開しない (フェイルクローズ)。
             if (this.blacklistsState.Unavailable) return false;
-            if (!this.IsFriendLocked(new UUID(fromUuid))) return false;
-            if (!this.IsFriendLocked(new UUID(toUuid))) return false;
+            if (!UUID.TryParse(fromUuid, out var fromId)
+                    || !UUID.TryParse(toUuid, out var toId)) return false;
+            if (!this.IsFriendLocked(fromId)) return false;
+            if (!this.IsFriendLocked(toId)) return false;
             if (this.BlacklistContainsLocked(fromUuid, toUuid)) return false;
             if (this.BlacklistContainsLocked(toUuid, fromUuid)) return false;
             return true;

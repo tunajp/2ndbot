@@ -78,7 +78,7 @@ namespace SecondBot.Client {
                     Save(nowUtc, workingSet, gcHeap, warning);
                     return warning;
                 } catch (Exception ex) {
-                    Console.WriteLine("memory watch failed: " + ex.Message);
+                    Console.WriteLine("memory watch failed: " + ex.GetType().Name);
                     return null;
                 }
             }
@@ -126,7 +126,7 @@ namespace SecondBot.Client {
                     new JsonSerializerOptions { WriteIndented = true }));
                 File.Move(tmp, filePath, true);
             } catch (Exception ex) {
-                Console.WriteLine("memory record failed: " + ex.Message);
+                Console.WriteLine("memory record failed: " + ex.GetType().Name);
             }
         }
 

@@ -78,7 +78,7 @@ namespace SecondBot.Client {
 
         private readonly string configPath;
         private PatrolConfig config = new PatrolConfig();
-        private DateTime configMtime = DateTime.MinValue;
+        private readonly ConfigReloadGate reloadGate = new ConfigReloadGate();
         private bool warnedMissingConfig = false;
         private bool paused = false;
         private DateTime suspendUntil = DateTime.MinValue; // 手動テレポ後の抑制
@@ -151,8 +151,13 @@ namespace SecondBot.Client {
         }
 
         private void ReloadConfig() {
+            DateTime mtime = DateTime.MinValue;
             try {
                 if (!File.Exists(this.configPath)) {
+                    // 消されたら巡回無効へ戻す (issue #195)
+                    this.config = new PatrolConfig();
+                    this.currentPlaceName = "";
+                    this.reloadGate.Reset();
                     // patrol.json が無いと巡回は無効になる。無言で止まると
                     // デプロイで引き継ぎ忘れても気づけない (2026-12-23の事故) ため、
                     // 無い状態に入ったときに1回だけ警告する。
@@ -163,22 +168,37 @@ namespace SecondBot.Client {
                     return;
                 }
                 this.warnedMissingConfig = false;
-                DateTime mtime = File.GetLastWriteTimeUtc(this.configPath);
-                if (mtime == this.configMtime) return;
+                mtime = File.GetLastWriteTimeUtc(this.configPath);
+                if (!this.reloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) return;
                 string json = File.ReadAllText(this.configPath);
                 var loaded = JsonSerializer.Deserialize<PatrolConfig>(json,
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (loaded == null) return;
+                if (loaded == null)
+                    throw new InvalidDataException("patrol.json is null");
                 loaded.Places = (loaded.Places ?? new List<PatrolPlace>()).FindAll(IsValidPlace);
+                loaded.DefaultPlace ??= "";
+                loaded.JitterMinutes = Math.Clamp(loaded.JitterMinutes, 0, 60);
+                foreach (var place in loaded.Places) {
+                    place.From ??= ""; place.To ??= "";
+                    place.Days = (place.Days ?? new List<string>())
+                        .Where(d => d != null).ToList();
+                    place.Description ??= ""; place.Kind ??= "";
+                    place.Actions = (place.Actions ?? new List<string>())
+                        .Where(a => a != null).ToList();
+                    place.Aliases = (place.Aliases ?? new List<string>())
+                        .Where(a => a != null).ToList();
+                }
                 this.config = loaded;
-                this.configMtime = mtime;
+                this.reloadGate.Succeeded(mtime);
                 this.currentPlaceName = "";
                 this.failCount = 0;
                 Console.WriteLine("patrol: config loaded, enabled=" + loaded.Enabled
                     + ", places=" + loaded.Places.Count);
             } catch (Exception ex) {
-                // 壊れたJSONや書き込み途中の読み込みでは前の設定を保持する
-                Console.WriteLine("patrol: failed to load patrol.json, keeping previous config: " + ex.Message);
+                // 壊れたJSONや書き込み途中の読み込みでは前の設定を保持する。
+                // 同じ壊れ方では例外ログを連打しない (issue #195)。
+                if (this.reloadGate.Failed(mtime, DateTime.UtcNow))
+                    Console.WriteLine("patrol: failed to load patrol.json, keeping previous config: " + ex.GetType().Name);
             }
         }
 

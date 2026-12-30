@@ -274,7 +274,8 @@ namespace SecondBot.Client {
             var config = new RandomSpeechConfig();
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return config;
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("random-speech.json root is not an object");
 
             if (root.TryGetProperty("sources", out var sources)) {
                 if (sources.ValueKind == JsonValueKind.Array) {
@@ -309,8 +310,10 @@ namespace SecondBot.Client {
                 if (entry.ValueKind == JsonValueKind.String) {
                     url = entry.GetString();
                 } else if (entry.ValueKind == JsonValueKind.Object) {
-                    if (entry.TryGetProperty("name", out var n)) name = n.GetString();
-                    if (entry.TryGetProperty("url", out var u)) url = u.GetString();
+                    if (entry.TryGetProperty("name", out var n)
+                            && n.ValueKind == JsonValueKind.String) name = n.GetString();
+                    if (entry.TryGetProperty("url", out var u)
+                            && u.ValueKind == JsonValueKind.String) url = u.GetString();
                     if (entry.TryGetProperty("weight", out var w)
                             && w.ValueKind == JsonValueKind.Number
                             && w.TryGetInt32(out int parsed)) {
@@ -319,7 +322,7 @@ namespace SecondBot.Client {
                 }
                 if (string.IsNullOrWhiteSpace(url)) continue;
                 if (!RandomSpeechFeed.IsAllowedUrl(url)) {
-                    Console.WriteLine("random speech: source url rejected: " + url);
+                    Console.WriteLine("random speech: source url rejected");
                     continue;
                 }
                 list.Add(new RandomSpeechSource {
@@ -364,26 +367,31 @@ namespace SecondBot.Client {
     // 無ければ既定、壊れていたら前の設定を保持する。
     class RandomSpeechConfigStore {
         private readonly string path;
-        private DateTime loadedAt = DateTime.MinValue;
+        private readonly ConfigReloadGate reloadGate = new ConfigReloadGate();
         private RandomSpeechConfig current = new RandomSpeechConfig();
 
         public RandomSpeechConfigStore(string path) { this.path = path; }
 
         public RandomSpeechConfig Current {
             get {
+                DateTime mtime = DateTime.MinValue;
                 try {
-                    if (File.Exists(this.path)) {
-                        var mtime = File.GetLastWriteTimeUtc(this.path);
-                        if (mtime > this.loadedAt) {
+                    if (!File.Exists(this.path)) {
+                        this.current = new RandomSpeechConfig();
+                        this.reloadGate.Reset();
+                    } else {
+                        mtime = File.GetLastWriteTimeUtc(this.path);
+                        if (this.reloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) {
                             this.current = RandomSpeechConfig.FromJson(
                                 File.ReadAllText(this.path));
-                            this.loadedAt = mtime;
+                            this.reloadGate.Succeeded(mtime);
                             Console.WriteLine("random speech: config loaded from "
                                 + Path.GetFileName(this.path));
                         }
                     }
                 } catch (Exception e) {
-                    Console.WriteLine("random-speech.json: " + e.Message);
+                    if (this.reloadGate.Failed(mtime, DateTime.UtcNow))
+                        Console.WriteLine("random-speech.json: " + e.GetType().Name);
                 }
                 return this.current;
             }

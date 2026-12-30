@@ -13,7 +13,7 @@ namespace SecondBot.Client {
     // 中身 (発言が入っていないか) は設定する人が確認すること。
     public class Gestures {
         private readonly string path;
-        private DateTime loadedAt = DateTime.MinValue;
+        private readonly ConfigReloadGate reloadGate = new ConfigReloadGate();
         private List<(string Keyword, UUID Gesture)> reactions = new();
         private List<UUID> random = new();
         private UUID? praiseGesture;
@@ -21,32 +21,54 @@ namespace SecondBot.Client {
         public Gestures(string path) { this.path = path; }
 
         private void ReloadIfChanged() {
+            DateTime mtime = DateTime.MinValue;
             try {
-                if (!File.Exists(this.path)) return;
-                var mtime = File.GetLastWriteTimeUtc(this.path);
-                if (mtime <= this.loadedAt) return;
+                if (!File.Exists(this.path)) {
+                    this.reactions = new();
+                    this.random = new();
+                    this.praiseGesture = null;
+                    this.reloadGate.Reset();
+                    return;
+                }
+                mtime = File.GetLastWriteTimeUtc(this.path);
+                if (!this.reloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) return;
                 using var doc = JsonDocument.Parse(File.ReadAllText(this.path));
                 var root = doc.RootElement;
                 var newReactions = new List<(string, UUID)>();
-                if (root.TryGetProperty("Reactions", out var rs)) {
+                // 不正な1件で全体を拒否せず、その件だけ捨てる (issue #195)
+                if (root.TryGetProperty("Reactions", out var rs)
+                        && rs.ValueKind == JsonValueKind.Array) {
                     foreach (var r in rs.EnumerateArray()) {
-                        string kw = r.GetProperty("Keyword").GetString() ?? "";
-                        string g = r.GetProperty("Gesture").GetString() ?? "";
-                        if (kw.Length > 0 && UUID.TryParse(g, out var uuid)) newReactions.Add((kw, uuid));
+                        if (r.ValueKind != JsonValueKind.Object) continue;
+                        string kw = r.TryGetProperty("Keyword", out var kwEl)
+                            && kwEl.ValueKind == JsonValueKind.String
+                            ? kwEl.GetString() ?? "" : "";
+                        string g = r.TryGetProperty("Gesture", out var gEl)
+                            && gEl.ValueKind == JsonValueKind.String
+                            ? gEl.GetString() ?? "" : "";
+                        if (kw.Length > 0 && UUID.TryParse(g, out var uuid)
+                                && uuid != UUID.Zero)
+                            newReactions.Add((kw, uuid));
                     }
                 }
                 var newRandom = new List<UUID>();
-                if (root.TryGetProperty("Random", out var rnd)) {
+                if (root.TryGetProperty("Random", out var rnd)
+                        && rnd.ValueKind == JsonValueKind.Array) {
                     foreach (var r in rnd.EnumerateArray()) {
-                        if (UUID.TryParse(r.GetString() ?? "", out var uuid)) newRandom.Add(uuid);
+                        if (r.ValueKind == JsonValueKind.String
+                                && UUID.TryParse(r.GetString() ?? "", out var uuid)
+                                && uuid != UUID.Zero)
+                            newRandom.Add(uuid);
                     }
                 }
+                var newPraise = ParsePraiseGesture(root);
                 this.reactions = newReactions;
                 this.random = newRandom;
-                this.praiseGesture = ParsePraiseGesture(root);
-                this.loadedAt = mtime;
+                this.praiseGesture = newPraise;
+                this.reloadGate.Succeeded(mtime);
             } catch (Exception e) {
-                Console.WriteLine("gestures.json: " + e.Message);
+                if (this.reloadGate.Failed(mtime, DateTime.UtcNow))
+                    Console.WriteLine("gestures.json: " + e.GetType().Name);
             }
         }
 

@@ -76,7 +76,7 @@ namespace SecondBot.Client {
                 fileData = File.ReadAllText(notecardPath).Replace("{name}", this.displayName);
             } catch (Exception ex) {
                     Console.WriteLine("notecard: failed stage=read language=" + delivered
-                        + " error=" + ex.GetType().Name + ": " + ex.Message);
+                        + " error=" + ex.GetType().Name);
                     this.mclient.Say(fromUUID,
                         ManualReplyText(this.lang, delivered, false, this.displayName), 0, type);
                     return;

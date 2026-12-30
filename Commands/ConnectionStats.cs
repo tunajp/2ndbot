@@ -57,7 +57,9 @@ namespace SecondBot.Client {
             try {
                 var loaded = CorruptJsonGuard.LoadWithRetry<Stats>(FilePath,
                     s => s.SinceUtc != null && s.LastLoginUtc != null
-                        && s.LastDisconnectUtc != null);
+                        && s.LastDisconnectUtc != null
+                        && s.LoginCount >= 0 && s.DisconnectCount >= 0,
+                    "SinceUtc");
                 return (loaded, true);
             } catch (Exception e) {
                 bool quarantined = CorruptJsonGuard.TryQuarantine(

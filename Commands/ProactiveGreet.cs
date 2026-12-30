@@ -26,7 +26,8 @@ namespace SecondBot.Client {
         internal static GreetConfig FromJson(string json) {
             var config = new GreetConfig();
             using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return config;
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("greet.json root is not an object");
             foreach (var prop in doc.RootElement.EnumerateObject()) {
                 if (prop.Name.StartsWith("_")) continue;
                 switch (prop.Name) {
@@ -65,24 +66,23 @@ namespace SecondBot.Client {
     class GreetConfigStore {
         readonly string path;
         GreetConfig current = new GreetConfig();
-        DateTime mtime = DateTime.MinValue;
-        bool loaded;
+        readonly ConfigReloadGate reloadGate = new ConfigReloadGate();
 
         public GreetConfigStore(string path) { this.path = path; }
 
         public GreetConfig Current {
             get {
+                DateTime currentMtime = DateTime.MinValue;
                 try {
                     if (!File.Exists(this.path)) {
                         this.current = new GreetConfig();
-                        this.loaded = false;
+                        this.reloadGate.Reset();
                         return this.current;
                     }
-                    DateTime currentMtime = File.GetLastWriteTimeUtc(this.path);
-                    if (!this.loaded || currentMtime != this.mtime) {
-                        this.mtime = currentMtime;
-                        this.loaded = true;
+                    currentMtime = File.GetLastWriteTimeUtc(this.path);
+                    if (this.reloadGate.ShouldAttempt(currentMtime, DateTime.UtcNow)) {
                         this.current = GreetConfig.FromJson(File.ReadAllText(this.path));
+                        this.reloadGate.Succeeded(currentMtime);
                         Console.WriteLine("greet: config loaded mode=" + this.current.Mode
                             + " target=" + (this.current.Anyone ? "anyone" : "known")
                             + " distance=" + this.current.DistanceMeters + "m"
@@ -90,8 +90,11 @@ namespace SecondBot.Client {
                     }
                 } catch (Exception ex) {
                     // 壊れた設定では即オフ (前の設定で動き続けない)。
+                    // 再試行はゲートの間隔で、書き込み途中の一時失敗でも
+                    // ファイルが変わらなくても復旧できる (issue #195)。
                     this.current = new GreetConfig();
-                    Console.WriteLine("greet: config load failed, disabled: " + ex.Message);
+                    if (this.reloadGate.Failed(currentMtime, DateTime.UtcNow))
+                        Console.WriteLine("greet: config load failed, disabled: " + ex.GetType().Name);
                 }
                 return this.current;
             }
