@@ -9,7 +9,7 @@
     <!-- アプリの版の正は Git タグ (vX.Y.Z)。ここの <Version> は直近リリースの版で、
          リリースワークフローがタグへ合わせて自動コミットする (手で上げない)。
          Git 履歴が無い場所 (Source code zip 等) でビルドしたときの表示はこの値になる。 -->
-    <Version>2.1.8</Version>
+    <Version>2.1.9</Version>
     <!-- InformationalVersion は下の GenerateVersionInfo ターゲットが
          git describe の結果で生成するので、SDK の自動生成は止める -->
     <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
