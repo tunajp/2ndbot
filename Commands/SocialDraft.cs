@@ -42,6 +42,8 @@ namespace SecondBot.Client {
         private readonly string path;
         private SocialSettings current = new SocialSettings();
         private readonly ConfigReloadGate reloadGate = new ConfigReloadGate();
+        private bool everLoaded = false;
+        private bool warnedMissing = false;
 
         public SocialSettingsStore(string path) {
             this.path = path;
@@ -50,24 +52,38 @@ namespace SecondBot.Client {
         public SocialSettings Current {
             get {
                 DateTime currentMtime = DateTime.MinValue;
+                long size = -1;
                 try {
-                    if (!File.Exists(this.path)) {
-                        this.current = new SocialSettings();
+                    var stat = ConfigReloadGate.Stat(this.path);
+                    if (stat == null) {
+                        // 読めた後に消えたら前設定を保持する。削除・権限喪失で
+                        // 緊急停止 (enabled=false) が解除されない (issue #200)。
+                        if (!this.everLoaded)
+                            this.current = new SocialSettings();
                         this.reloadGate.Reset();
+                        if (this.everLoaded && !this.warnedMissing) {
+                            this.warnedMissing = true;
+                            Console.WriteLine("social settings: WARNING social.json disappeared, keeping previous settings until restart");
+                        }
                     } else {
-                        currentMtime = File.GetLastWriteTimeUtc(this.path);
-                        if (this.reloadGate.ShouldAttempt(currentMtime, DateTime.UtcNow)) {
+                        this.warnedMissing = false;
+                        (currentMtime, size) = stat.Value;
+                        if (this.reloadGate.ShouldAttempt(currentMtime, size, DateTime.UtcNow)) {
                             var loaded = JsonSerializer.Deserialize<SocialSettings>(
                                 File.ReadAllText(this.path),
                                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                             if (loaded == null)
                                 throw new InvalidDataException("social settings is null");
+                            // enabled:null で緊急停止を解除しない。前の値を引き継ぐ。
+                            if (loaded.Enabled == null)
+                                loaded.Enabled = this.current.Enabled;
                             this.current = loaded;
-                            this.reloadGate.Succeeded(currentMtime);
+                            this.everLoaded = true;
+                            this.reloadGate.Succeeded(currentMtime, size);
                         }
                     }
                 } catch (Exception e) {
-                    if (this.reloadGate.Failed(currentMtime, DateTime.UtcNow))
+                    if (this.reloadGate.Failed(currentMtime, size, DateTime.UtcNow))
                         Console.WriteLine("social settings load error: " + e.GetType().Name);
                 }
                 return this.current;
@@ -86,26 +102,59 @@ namespace SecondBot.Client {
         // ファイルが直されるか消えれば次の読み直しで解除する。
         private bool saveBlocked = false;
         private DateTime blockedMtime = DateTime.MinValue;
+        private string? blockedHash = null;
+        // 保存停止中に下書きした日。修復後の読み直しで消えて同じ日に
+        // 二重に書かないよう保持する (issue #200)。
+        private string pendingDateJst = "";
 
         public SocialStateStore(string memoryDirectory) {
             this.path = Path.Combine(memoryDirectory, "social-state.json");
         }
+
+        // 日付形式 (yyyy-MM-dd、空は未実施) の検証。
+        internal static bool IsValidDateJst(string? value) =>
+            value != null && (value.Length == 0
+                || DateTime.TryParseExact(value, "yyyy-MM-dd",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out _));
 
         // 状態ファイルを読んで最後に下書きした日を返す。壊れていたら
         // CorruptJsonGuard で退避して空文字を返し、退避できない間は
         // 保存停止にする。呼び出し側で lockObject を保持していること。
         private string LoadLocked() {
             if (!File.Exists(this.path)) {
-                // 壊れたファイルが消されたら保存停止を解除する
+                // 壊れたファイルが消されたら保存停止を解除し、pending を保存する
+                bool wasBlocked = this.saveBlocked;
                 this.saveBlocked = false;
-                return "";
+                this.blockedHash = null;
+                if (wasBlocked && this.pendingDateJst.Length > 0
+                        && this.SaveLocked(this.pendingDateJst))
+                    this.pendingDateJst = "";
+                return this.pendingDateJst;
             }
             DateTime current = File.GetLastWriteTimeUtc(this.path);
-            if (this.saveBlocked && current == this.blockedMtime) return "";
+            // 保存停止中はmtime一致でも中身が変わっていれば読み直す。
+            if (this.saveBlocked && current == this.blockedMtime
+                    && CorruptJsonGuard.FileHash(this.path) == this.blockedHash)
+                return this.pendingDateJst;
             try {
                 var loaded = CorruptJsonGuard.LoadWithRetry<SocialState>(
-                    this.path, state => state.LastDraftDateJst != null, "LastDraftDateJst");
+                    this.path, state => IsValidDateJst(state.LastDraftDateJst),
+                    "LastDraftDateJst");
                 this.saveBlocked = false;
+                this.blockedHash = null;
+                if (this.pendingDateJst.Length > 0) {
+                    if (string.CompareOrdinal(this.pendingDateJst,
+                            loaded.LastDraftDateJst) > 0) {
+                        // 保存停止中の下書き日の方が新しい。合流して保存し、
+                        // 保存成功後にだけ pending を消す (issue #200)。
+                        string pending = this.pendingDateJst;
+                        if (this.SaveLocked(pending))
+                            this.pendingDateJst = "";
+                        return pending;
+                    }
+                    this.pendingDateJst = "";
+                }
                 return loaded.LastDraftDateJst;
             } catch (Exception e) {
                 // 壊れたまま保存で上書きしないよう退避する。退避でき
@@ -113,11 +162,19 @@ namespace SecondBot.Client {
                 if (CorruptJsonGuard.TryQuarantine(
                         this.path, "SocialState", e.GetType().Name)) {
                     this.saveBlocked = false;
+                    this.blockedHash = null;
+                    if (this.pendingDateJst.Length > 0) {
+                        string pending = this.pendingDateJst;
+                        if (this.SaveLocked(pending))
+                            this.pendingDateJst = "";
+                        return pending;
+                    }
                 } else {
                     this.saveBlocked = true;
                     this.blockedMtime = current;
+                    this.blockedHash = CorruptJsonGuard.FileHash(this.path);
                 }
-                return "";
+                return this.pendingDateJst;
             }
         }
 
@@ -134,22 +191,40 @@ namespace SecondBot.Client {
                 // 壊れたファイルを退避せずに上書きしない。読み取りを
                 // 経由していなくても、保存前に退避・保存停止を確認する。
                 this.LoadLocked();
-                if (this.saveBlocked) return;
-                try {
-                    Directory.CreateDirectory(Path.GetDirectoryName(this.path)!);
-                    string json = JsonSerializer.Serialize(
-                        new SocialState { LastDraftDateJst = dateJst },
-                        new JsonSerializerOptions { WriteIndented = true });
-                    string tmpPath = this.path + ".tmp";
-                    File.WriteAllText(tmpPath, json);
-                    if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
-                        File.SetUnixFileMode(tmpPath,
-                            UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                    }
-                    File.Move(tmpPath, this.path, true);
-                } catch (Exception e) {
-                    Console.WriteLine("social state save error: " + e.GetType().Name);
+                if (this.saveBlocked) {
+                    // 保存停止中でも下書きした日は覚えておく (issue #200)
+                    if (string.CompareOrdinal(dateJst, this.pendingDateJst) > 0)
+                        this.pendingDateJst = dateJst;
+                    return;
                 }
+                if (string.CompareOrdinal(this.pendingDateJst, dateJst) > 0)
+                    dateJst = this.pendingDateJst;
+                // 保存成功後にだけ pending を消す。失敗したら残す。
+                if (this.SaveLocked(dateJst))
+                    this.pendingDateJst = "";
+                else if (string.CompareOrdinal(dateJst, this.pendingDateJst) > 0)
+                    this.pendingDateJst = dateJst;
+            }
+        }
+
+        // 呼び出し側で lockObject を保持していること。保存できたら true。
+        private bool SaveLocked(string dateJst) {
+            try {
+                Directory.CreateDirectory(Path.GetDirectoryName(this.path)!);
+                string json = JsonSerializer.Serialize(
+                    new SocialState { LastDraftDateJst = dateJst },
+                    new JsonSerializerOptions { WriteIndented = true });
+                string tmpPath = this.path + ".tmp";
+                File.WriteAllText(tmpPath, json);
+                if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
+                    File.SetUnixFileMode(tmpPath,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                }
+                File.Move(tmpPath, this.path, true);
+                return true;
+            } catch (Exception e) {
+                Console.WriteLine("social state save error: " + e.GetType().Name);
+                return false;
             }
         }
     }

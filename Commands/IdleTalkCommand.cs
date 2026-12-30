@@ -195,7 +195,8 @@ namespace SecondBot.Client {
         // 切り替える。言語別のファイルが無ければもう一方で代替する
         // (ノートカード配布と同じ振り分け)。ファイルが更新されたら
         // 読み直すので、再起動なしで追随する。
-        private readonly Dictionary<string, (string Path, DateTime Mtime, string Text)>
+        private readonly Dictionary<string,
+            (string Path, DateTime Mtime, long Length, string Text)>
             commandGuideCache = new();
         private readonly Dictionary<string, ConfigReloadGate>
             commandGuideGates = new();
@@ -203,42 +204,55 @@ namespace SecondBot.Client {
             string text = "";
             ConfigReloadGate? guideGate = null;
             DateTime guideMtime = DateTime.MinValue;
+            long guideLength = -1;
             try {
-                var (path, delivered, fromBotFolder) = NotecardLanguage.ResolvePath(
-                    language, this.botData.DirectoryPath,
-                    new[] { Path.Combine(AppContext.BaseDirectory, "samples"),
-                        Path.Combine(Directory.GetCurrentDirectory(), "samples"),
-                        AppContext.BaseDirectory, Directory.GetCurrentDirectory() });
-                if (path != null) {
-                    DateTime mtime = guideMtime = File.GetLastWriteTimeUtc(path);
-                    if (!this.commandGuideGates.TryGetValue(delivered, out guideGate)) {
-                        guideGate = new ConfigReloadGate();
-                        this.commandGuideGates[delivered] = guideGate;
-                    }
-                    bool cacheHit = this.commandGuideCache.TryGetValue(delivered, out var cached)
-                        && cached.Path == path && cached.Mtime == mtime;
-                    if (!cacheHit && guideGate.ShouldAttempt(mtime, DateTime.UtcNow)) {
-                        text = File.ReadAllText(path).Replace("{name}", this.displayName);
-                        this.commandGuideCache[delivered] = (path, mtime, text);
-                        guideGate.Succeeded(mtime);
-                        // 診断ログ: どの言語の説明書を根拠にしているか確定できる形。
-                        Console.WriteLine("manual: manual=" + delivered
-                            + " source=" + (fromBotFolder ? "bot" : "bundled")
-                            + (delivered != language ? " fallbackFrom=" + language : ""));
-                    } else if (cached.Text != null) {
-                        // 読めない間・再試行待ちの間は前の説明書を使う
-                        text = cached.Text;
-                    }
+                // AIガイドは同言語のみ。空・読めない候補は同梱版へ落とす。
+                var (path, delivered, fromBotFolder) =
+                    NotecardLanguage.ResolveSameLanguage(
+                        language, this.botData.DirectoryPath,
+                        new[] { Path.Combine(AppContext.BaseDirectory, "samples"),
+                            Path.Combine(Directory.GetCurrentDirectory(), "samples"),
+                            AppContext.BaseDirectory, Directory.GetCurrentDirectory() });
+                if (path == null) {
+                    // 欠落したらキャッシュも破棄する (古い説明書を使い続けない)。
+                    this.commandGuideCache.Remove(language);
+                    return "";
+                }
+                var info = new FileInfo(path);
+                DateTime mtime = guideMtime = info.LastWriteTimeUtc;
+                long length = guideLength = info.Length;
+                if (!this.commandGuideGates.TryGetValue(delivered, out guideGate)) {
+                    guideGate = new ConfigReloadGate();
+                    this.commandGuideGates[delivered] = guideGate;
+                }
+                // キャッシュキーはパス+mtime+長さ。
+                bool cacheHit = this.commandGuideCache.TryGetValue(delivered, out var cached)
+                    && cached.Path == path && cached.Mtime == mtime
+                    && cached.Length == length;
+                if (cacheHit) {
+                    text = cached.Text;
+                } else if (guideGate.ShouldAttempt(mtime, length, DateTime.UtcNow)) {
+                    string loaded = File.ReadAllText(path)
+                        .Replace("{name}", this.displayName);
+                    if (loaded.Trim().Length == 0)
+                        throw new InvalidDataException("notecard is empty");
+                    text = loaded;
+                    this.commandGuideCache[delivered] = (path, mtime, length, text);
+                    guideGate.Succeeded(mtime, length);
+                    Console.WriteLine("manual: manual=" + delivered
+                        + " source=" + (fromBotFolder ? "bot" : "bundled"));
+                } else if (cached.Text != null) {
+                    // 読めない間・再試行待ちの間は前の説明書を使う (同言語のみ)
+                    text = cached.Text;
                 }
             } catch (Exception ex) {
                 if (guideGate == null
-                        || guideGate.Failed(guideMtime, DateTime.UtcNow))
+                        || guideGate.Failed(guideMtime, guideLength, DateTime.UtcNow))
                     Console.WriteLine("failed to read notecard: "
                         + ex.GetType().Name);
-                // 前に読めた説明書があればそれを使う
-                foreach (var entry in this.commandGuideCache.Values) {
-                    if (!string.IsNullOrEmpty(entry.Text)) { text = entry.Text; break; }
-                }
+                // 前に読めた同言語の説明書があればそれを使う
+                if (this.commandGuideCache.TryGetValue(language, out var cached))
+                    text = cached.Text;
             }
             if (text.Length == 0) return "";
             return BuildCommandGuideInstruction(text);

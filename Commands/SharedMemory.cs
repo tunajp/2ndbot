@@ -101,6 +101,9 @@ namespace SecondBot.Client {
             // ファイルが直されるか消えれば次の読み直しで解除する。
             public bool SaveBlocked = false;
             public DateTime BlockedMtime = DateTime.MinValue;
+            public string? BlockedHash = null;
+            // 退避・外部削除で意図的に無い状態か (繰り返し処理しないため)。
+            public bool ExpectMissing = false;
             // 一度でも正常に読めた (または自分で保存した) か。
             // 読めたことがあればメモリ上の前内容が正として使える。
             public bool EverLoaded = false;
@@ -142,30 +145,35 @@ namespace SecondBot.Client {
                 (SharedNotesFile f) => f.Notes != null && f.Notes.All(n => n != null
                     && n.Id != null && n.AuthorUuid != null && n.AuthorName != null
                     && n.Text != null && n.Time != null),
-                (SharedNotesFile f) => this.notes = f, failClosed: false, "Notes");
+                (SharedNotesFile f) => this.notes = f, failClosed: false, "Notes",
+                () => this.notes = new SharedNotesFile());
             this.ReloadFileLocked(this.MessagesPath, this.messagesState, "BoardMessages",
                 (BoardMessagesFile f) => f.Messages != null && f.Messages.All(m => m != null
                     && m.Id != null && m.FromUuid != null && m.FromName != null
                     && m.ToUuid != null && m.ToName != null && m.Text != null
                     && m.Time != null && m.Language != null && m.DeliveredTime != null),
-                (BoardMessagesFile f) => this.messages = f, failClosed: false, "Messages");
+                (BoardMessagesFile f) => this.messages = f, failClosed: false, "Messages",
+                () => this.messages = new BoardMessagesFile());
             this.ReloadFileLocked(this.BlacklistsPath, this.blacklistsState, "Blacklists",
                 (BlacklistsFile f) => f.Lists != null
                     && f.Lists.Values.All(v => v != null && v.All(u => u != null)),
-                (BlacklistsFile f) => this.blacklists = f, failClosed: true, "Lists");
+                (BlacklistsFile f) => this.blacklists = NormalizeBlacklists(f),
+                failClosed: true, "Lists", clearOnDelete: null);
         }
 
         private void ReloadFriendsLocked() {
             DateTime mtime = DateTime.MinValue;
+            long size = -1;
             try {
-                if (!File.Exists(this.FriendsPath)) {
+                var stat = ConfigReloadGate.Stat(this.FriendsPath);
+                if (stat == null) {
                     // 消されたら仲いい人を空へ戻す (権限剥奪を反映、issue #195)
                     this.friends = DefaultFriends();
                     this.friendsReloadGate.Reset();
                     return;
                 }
-                mtime = File.GetLastWriteTimeUtc(this.FriendsPath);
-                if (!this.friendsReloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) return;
+                (mtime, size) = stat.Value;
+                if (!this.friendsReloadGate.ShouldAttempt(mtime, size, DateTime.UtcNow)) return;
                 string json = File.ReadAllText(this.FriendsPath);
                 var loaded = JsonSerializer.Deserialize<List<FriendEntry>>(json,
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
@@ -173,45 +181,85 @@ namespace SecondBot.Client {
                     throw new InvalidDataException("friends.json is null");
                 this.friends = loaded.Where(f => f != null
                     && UUID.TryParse(f.Uuid, out var fid) && fid != UUID.Zero).ToList();
-                this.friendsReloadGate.Succeeded(mtime);
+                this.friendsReloadGate.Succeeded(mtime, size);
+                Console.WriteLine("friends: config loaded count="
+                    + this.friends.Count);
             } catch (Exception e) {
                 // 壊れたファイルでは前のリストを保つ (全員締め出したり全員通したりしない)。
                 // 同じ壊れ方では例外ログを連打しない (issue #195)。
-                if (this.friendsReloadGate.Failed(mtime, DateTime.UtcNow))
+                if (this.friendsReloadGate.Failed(mtime, size, DateTime.UtcNow))
                     Console.WriteLine("SharedMemory friends load error: " + e.GetType().Name);
             }
         }
 
+        // ブラックリストのキー・値UUIDを小文字へ正規化し、重複キーは
+        // 和集合にする (issue #200)。
+        private static BlacklistsFile NormalizeBlacklists(BlacklistsFile file) {
+            file.Lists = CorruptJsonGuard.NormalizeKeys(file.Lists,
+                (a, b) => a.Concat(b).ToList());
+            foreach (string key in file.Lists.Keys.ToList()) {
+                file.Lists[key] = file.Lists[key]
+                    .Select(u => u.ToLowerInvariant())
+                    .Distinct().ToList();
+            }
+            return file;
+        }
+
         private void ReloadFileLocked<T>(string path, FileState state, string label,
                 Func<T, bool> isValid, Action<T> apply, bool failClosed,
-                string requiredProperty) where T : class, new() {
+                string requiredProperty, Action? clearOnDelete)
+                where T : class, new() {
             if (!File.Exists(path)) {
-                // 壊れたファイルが消されたら保存停止を解除する。
-                // Unavailable は正常なファイルが戻るまで解除しない
-                // (消すだけでは遮断が戻らないため)。
+                bool wasBlocked = state.SaveBlocked;
                 state.SaveBlocked = false;
+                state.BlockedHash = null;
+                if (failClosed && !state.EverLoaded
+                        && CorruptJsonGuard.HasQuarantineFiles(path)) {
+                    // 退避ファイルが残っているのに本体が無い。遮断が
+                    // 効かないまま共有を再開しない (フェイルクローズ)。
+                    if (!state.Unavailable) {
+                        state.Unavailable = true;
+                        Console.WriteLine(label
+                            + " unavailable: quarantined file remains but"
+                            + " the file is missing; sharing paused until"
+                            + " a valid file is restored");
+                    }
+                }
+                if (!wasBlocked && !state.ExpectMissing
+                        && state.EverLoaded && clearOnDelete != null) {
+                    // 通常時の外部削除はメモリも空へ戻す (共有メモ・伝言)。
+                    // ブラックリストは遮断維持のため前内容を保持する。
+                    clearOnDelete();
+                    state.Mtime = DateTime.MinValue;
+                }
+                state.ExpectMissing = true;
                 return;
             }
+            state.ExpectMissing = false;
             DateTime current = File.GetLastWriteTimeUtc(path);
-            if (current == state.Mtime) return;
-            if (state.SaveBlocked && current == state.BlockedMtime) return;
+            if (!state.SaveBlocked && current == state.Mtime) return;
+            // 保存停止中はmtime一致でも中身が変わっていれば読み直す。
+            if (state.SaveBlocked && current == state.BlockedMtime
+                    && CorruptJsonGuard.FileHash(path) == state.BlockedHash)
+                return;
             try {
                 var loaded = CorruptJsonGuard.LoadWithRetry<T>(path, isValid, requiredProperty);
                 apply(loaded);
                 state.Mtime = current;
                 state.EverLoaded = true;
                 state.SaveBlocked = false;
+                state.BlockedHash = null;
                 state.Unavailable = false;
             } catch (Exception e) {
-                // 壊れたまま保存で上書きしないよう退避する。退避でき
-                // なければ、ファイルが直されるか消えるまで保存を止める。
-                // 稼働中に壊れた場合はメモリ上の前内容が正のまま残る。
                 if (CorruptJsonGuard.TryQuarantine(path, label, e.GetType().Name)) {
                     state.Mtime = DateTime.MinValue;
                     state.SaveBlocked = false;
+                    state.BlockedHash = null;
+                    state.ExpectMissing = true;
                 } else {
                     state.SaveBlocked = true;
                     state.BlockedMtime = current;
+                    state.BlockedHash = CorruptJsonGuard.FileHash(path);
                 }
                 if (failClosed && !state.EverLoaded && !state.Unavailable) {
                     state.Unavailable = true;
@@ -234,6 +282,7 @@ namespace SecondBot.Client {
                 File.Move(tmpPath, path, true);
                 state.Mtime = File.GetLastWriteTimeUtc(path);
                 state.EverLoaded = true;
+                state.ExpectMissing = false;
             } catch (Exception e) {
                 Console.WriteLine(label + " save error: " + e.GetType().Name);
             }
@@ -344,7 +393,7 @@ namespace SecondBot.Client {
                     this.blacklists.Lists[key] = list;
                 }
                 if (!list.Any(u => string.Equals(u, target.Uuid, StringComparison.OrdinalIgnoreCase))) {
-                    list.Add(target.Uuid);
+                    list.Add(target.Uuid.ToLowerInvariant());
                     this.SaveLocked(this.BlacklistsPath, this.blacklists, this.blacklistsState, "Blacklists");
                 }
                 return BoardResult.Ok;

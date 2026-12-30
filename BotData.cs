@@ -97,7 +97,10 @@ namespace SecondBot.Client {
         }
         private void WriteDataVersion(int version) {
             try {
-                File.WriteAllText(this.DataVersionPath, version.ToString());
+                // tmpへ書いてMoveする原子的書き込み (途中終了で壊れない)。
+                string tmp = this.DataVersionPath + ".tmp";
+                File.WriteAllText(tmp, version.ToString());
+                File.Move(tmp, this.DataVersionPath, true);
             } catch (Exception ex) {
                 Console.WriteLine("bot data: failed to write data version for "
                     + this.BotName + ": " + ex.GetType().Name);
@@ -107,40 +110,138 @@ namespace SecondBot.Client {
 
         // 版0→1: 旧配置のデータをコピーする。旧ログ log/<BOT名>/ があるBOTだけが対象で、
         // 別BOTが他人のデータを引き継がない。元は削除しない。
+        // コピーはこのBOTに必要な範囲だけに絞る (issue #200)。
+        // memory/ と log/ の丸ごとコピーは、他BOTのログや一時ファイル・
+        // 退避ファイルまで引き継いでしまうためしない。
         private void MigrateLegacy(string baseDir) {
-            string legacyLog = Path.Combine(baseDir, "log", this.BotName);
-            if (!Directory.Exists(legacyLog)) return;
-            if (string.Equals(Path.GetFullPath(this.DirectoryPath),
-                    Path.GetFullPath(baseDir), StringComparison.OrdinalIgnoreCase)) return;
-            int copied = 0;
-            foreach (string name in new[] { "friends.json", "patrol.json", "notecard.txt" }) {
-                string src = Path.Combine(baseDir, name);
-                string dst = Path.Combine(this.DirectoryPath, name);
-                if (File.Exists(src) && !File.Exists(dst)) { File.Copy(src, dst); copied++; }
-            }
-            copied += CopyDirectory(Path.Combine(baseDir, "memory"), this.MemoryDirectory);
-            copied += CopyDirectory(Path.Combine(baseDir, "log"), this.LogDirectory);
-            // 旧来の挙動を変えないよう、プロンプトとダンスは旧文面で生成する
-            if (!File.Exists(this.DancesPath)) {
-                string sample = Path.Combine(baseDir, "samples", "dances_sample.json");
-                if (File.Exists(sample)) File.Copy(sample, this.DancesPath);
-            }
+            int copied = MigrateLegacyFiles(baseDir, this.BotName, this.DirectoryPath);
+            if (copied < 0) return;
             File.WriteAllText(Path.Combine(this.DirectoryPath, ".migrated-legacy"), DateTime.UtcNow.ToString("o") + " copied=" + copied);
             this.MigratedLegacy = true;
             Console.WriteLine("bot data: migrated legacy data for " + this.BotName
                 + " (copied " + copied + " files, originals kept)");
         }
 
-        private static int CopyDirectory(string src, string dst) {
-            if (!Directory.Exists(src)) return 0;
+        // 旧配置からこのBOTの分だけをコピーし、件数を返す。
+        // 対象でなければ -1。テストからも呼べるよう静的に切り出す。
+        internal static int MigrateLegacyFiles(string baseDir, string botName,
+                string directoryPath) {
+            string legacyLog = Path.Combine(baseDir, "log", botName);
+            if (!Directory.Exists(legacyLog)) return -1;
+            if (string.Equals(Path.GetFullPath(directoryPath),
+                    Path.GetFullPath(baseDir), StringComparison.OrdinalIgnoreCase)) return -1;
+            string logDirectory = Path.Combine(directoryPath, "log");
+            string memoryDirectory = Path.Combine(directoryPath, "memory");
+            Directory.CreateDirectory(logDirectory);
+            Directory.CreateDirectory(memoryDirectory);
+            int copied = 0;
+            foreach (string name in new[] { "friends.json", "patrol.json", "notecard.txt" }) {
+                string src = Path.Combine(baseDir, name);
+                string dst = Path.Combine(directoryPath, name);
+                if (File.Exists(src) && !File.Exists(dst)
+                        && CopyFileAtomic(src, dst)) copied++;
+            }
+            copied += CopyLegacyMemory(Path.Combine(baseDir, "memory"), memoryDirectory);
+            // 自BOTの会話・IMログだけ。diary と stats.json は旧配置では
+            // 共有されていたが、このBOTのものとして引き継ぐ。
+            // disk.json / memory.json は毎回上書きする出力なので不要。
+            copied += CopyLegacyLog(legacyLog, Path.Combine(logDirectory, botName));
+            copied += CopyLegacyDiary(Path.Combine(baseDir, "log", "diary"),
+                Path.Combine(logDirectory, "diary"));
+            string legacyStats = Path.Combine(baseDir, "log", "stats.json");
+            string statsDst = Path.Combine(logDirectory, "stats.json");
+            if (File.Exists(legacyStats) && !File.Exists(statsDst)
+                    && CopyFileAtomic(legacyStats, statsDst)) {
+                copied++;
+            }
+            // 旧来の挙動を変えないよう、プロンプトとダンスは旧文面で生成する
+            string dancesPath = Path.Combine(directoryPath, "dances.json");
+            if (!File.Exists(dancesPath)) {
+                string sample = Path.Combine(baseDir, "samples", "dances_sample.json");
+                if (File.Exists(sample)) CopyFileAtomic(sample, dancesPath);
+            }
+            return copied;
+        }
+
+        // 旧 memory/ から引き継ぐのは、既知の状態ファイルと
+        // UUID名の会話記憶だけ。一時ファイル (.tmp) や壊れたファイルの
+        // 退避 (.corrupt-*)、未知のファイルはコピーしない (issue #200)。
+        private static readonly HashSet<string> LegacyMemoryFiles = new HashSet<string> {
+            "names.json", "birthdays.json", "timezones.json",
+            "shared.json", "messages.json", "blacklists.json",
+            "greet-history.json", "social-state.json",
+        };
+
+        private static int CopyLegacyMemory(string src, string dst) {
+            if (!Directory.Exists(src) || IsSymlinkDirectory(src)) return 0;
             int copied = 0;
             Directory.CreateDirectory(dst);
             foreach (string file in Directory.GetFiles(src)) {
-                string target = Path.Combine(dst, Path.GetFileName(file));
-                if (!File.Exists(target)) { File.Copy(file, target); copied++; }
+                string name = Path.GetFileName(file);
+                bool known = LegacyMemoryFiles.Contains(name)
+                    || (name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                        && Guid.TryParse(Path.GetFileNameWithoutExtension(name), out _));
+                if (!known) continue;
+                string target = Path.Combine(dst, name);
+                if (!File.Exists(target) && CopyFileAtomic(file, target)) copied++;
             }
-            foreach (string dir in Directory.GetDirectories(src)) {
-                copied += CopyDirectory(dir, Path.Combine(dst, Path.GetFileName(dir)));
+            return copied;
+        }
+
+        // tmpへコピーして長さを照合してからMoveする。途中終了で
+        // 半端なファイルが宛先に残らない。シンボリックリンクは辿らない。
+        internal static bool CopyFileAtomic(string src, string dst) {
+            var srcInfo = new FileInfo(src);
+            if (!srcInfo.Exists || srcInfo.LinkTarget != null) return false;
+            string tmp = dst + ".tmp-migrate";
+            if (File.Exists(tmp)) File.Delete(tmp);
+            File.Copy(src, tmp);
+            if (new FileInfo(tmp).Length != srcInfo.Length) {
+                try { File.Delete(tmp); } catch { }
+                throw new IOException("migration copy length mismatch");
+            }
+            File.Move(tmp, dst);
+            if (new FileInfo(dst).Length != srcInfo.Length)
+                throw new IOException("migration copy length mismatch");
+            return true;
+        }
+
+        private static bool IsSymlinkDirectory(string path) =>
+            new DirectoryInfo(path).LinkTarget != null;
+
+        // 旧ログは既知範囲だけ引き継ぐ: log.txt / chat.txt (ローテーション
+        // 含む) と IMログ (*.txt)。一時ファイル・退避・未知拡張子・
+        // サブフォルダ・シンボリックリンクはコピーしない (issue #200)。
+        private static int CopyLegacyLog(string src, string dst) {
+            if (!Directory.Exists(src) || IsSymlinkDirectory(src)) return 0;
+            int copied = 0;
+            Directory.CreateDirectory(dst);
+            foreach (string file in Directory.GetFiles(src)) {
+                string name = Path.GetFileName(file);
+                bool known = name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
+                    || name.EndsWith(".txt.1", StringComparison.OrdinalIgnoreCase)
+                    || name.EndsWith(".txt.2", StringComparison.OrdinalIgnoreCase)
+                    || name.EndsWith(".txt.3", StringComparison.OrdinalIgnoreCase);
+                if (!known || name.Contains(".corrupt-")) continue;
+                string target = Path.Combine(dst, name);
+                if (!File.Exists(target) && CopyFileAtomic(file, target))
+                    copied++;
+            }
+            return copied;
+        }
+
+        // 日誌は日付名のMarkdownだけ。
+        private static int CopyLegacyDiary(string src, string dst) {
+            if (!Directory.Exists(src) || IsSymlinkDirectory(src)) return 0;
+            int copied = 0;
+            Directory.CreateDirectory(dst);
+            foreach (string file in Directory.GetFiles(src)) {
+                string name = Path.GetFileName(file);
+                if (!System.Text.RegularExpressions.Regex.IsMatch(name,
+                        @"^\d{4}-\d{2}-\d{2}\.md$")) continue;
+                string target = Path.Combine(dst, name);
+                if (!File.Exists(target) && CopyFileAtomic(file, target))
+                    copied++;
             }
             return copied;
         }
@@ -185,20 +286,22 @@ namespace SecondBot.Client {
 
         private string? LoadPromptText() {
             DateTime mtime = DateTime.MinValue;
+            long size = -1;
             try {
-                if (!File.Exists(this.PromptPath)) {
+                var stat = ConfigReloadGate.Stat(this.PromptPath);
+                if (stat == null) {
                     this.cachedPrompt = null;
                     this.promptReloadGate.Reset();
                     return null;
                 }
-                mtime = File.GetLastWriteTimeUtc(this.PromptPath);
-                if (this.promptReloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) {
+                (mtime, size) = stat.Value;
+                if (this.promptReloadGate.ShouldAttempt(mtime, size, DateTime.UtcNow)) {
                     string text = File.ReadAllText(this.PromptPath).Trim();
                     this.cachedPrompt = text.Length > 0 ? text : null;
-                    this.promptReloadGate.Succeeded(mtime);
+                    this.promptReloadGate.Succeeded(mtime, size);
                 }
             } catch (Exception ex) {
-                if (this.promptReloadGate.Failed(mtime, DateTime.UtcNow))
+                if (this.promptReloadGate.Failed(mtime, size, DateTime.UtcNow))
                     Console.WriteLine("prompt load failed: " + ex.GetType().Name);
             }
             return this.cachedPrompt;
@@ -215,14 +318,16 @@ namespace SecondBot.Client {
 
         private List<(string Role, string Text)>? LoadExamplesRaw() {
             DateTime mtime = DateTime.MinValue;
+            long size = -1;
             try {
-                if (!File.Exists(this.ExamplesPath)) {
+                var stat = ConfigReloadGate.Stat(this.ExamplesPath);
+                if (stat == null) {
                     this.cachedExamples = null;
                     this.examplesReloadGate.Reset();
                     return null;
                 }
-                mtime = File.GetLastWriteTimeUtc(this.ExamplesPath);
-                if (this.examplesReloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) {
+                (mtime, size) = stat.Value;
+                if (this.examplesReloadGate.ShouldAttempt(mtime, size, DateTime.UtcNow)) {
                     var parsed = new List<(string, string)>();
                     foreach (string line in File.ReadAllLines(this.ExamplesPath)) {
                         int idx = line.IndexOf(':');
@@ -233,10 +338,10 @@ namespace SecondBot.Client {
                             parsed.Add((role, text));
                     }
                     this.cachedExamples = parsed.Count > 0 ? parsed : null;
-                    this.examplesReloadGate.Succeeded(mtime);
+                    this.examplesReloadGate.Succeeded(mtime, size);
                 }
             } catch (Exception ex) {
-                if (this.examplesReloadGate.Failed(mtime, DateTime.UtcNow))
+                if (this.examplesReloadGate.Failed(mtime, size, DateTime.UtcNow))
                     Console.WriteLine("examples load failed: " + ex.GetType().Name);
             }
             return this.cachedExamples;
@@ -267,6 +372,7 @@ namespace SecondBot.Client {
             return result;
         }
 
+        internal const int MaxDanceMilliseconds = 10 * 60 * 1000;
         private readonly ConfigReloadGate dancesReloadGate = new ConfigReloadGate();
         private Dictionary<string, List<string>> dances = new Dictionary<string, List<string>>();
 
@@ -285,9 +391,11 @@ namespace SecondBot.Client {
                 foreach (var item in prop.Value.EnumerateArray())
                     values.Add(item.ValueKind == JsonValueKind.String
                         ? item.GetString() ?? "" : item.ToString());
-                // 要素不足・時間非数値の項目は再生時に例外になるため捨てる
+                // 要素不足・時間非数値の項目は再生時に例外になるため捨てる。
+                // 時間には上限を付け、異常値で何時間も踊り続けない (issue #200)。
                 if (values.Count >= 3
-                        && int.TryParse(values[2], out int danceMs) && danceMs >= 0)
+                        && int.TryParse(values[2], out int danceMs)
+                        && danceMs >= 0 && danceMs <= MaxDanceMilliseconds)
                     result[prop.Name] = values;
             }
             return result;
@@ -295,19 +403,23 @@ namespace SecondBot.Client {
 
         public Dictionary<string, List<string>> LoadDances() {
             DateTime mtime = DateTime.MinValue;
+            long size = -1;
             try {
-                if (!File.Exists(this.DancesPath)) {
+                var stat = ConfigReloadGate.Stat(this.DancesPath);
+                if (stat == null) {
                     this.dances = new Dictionary<string, List<string>>();
                     this.dancesReloadGate.Reset();
                 } else {
-                    mtime = File.GetLastWriteTimeUtc(this.DancesPath);
-                    if (this.dancesReloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) {
+                    (mtime, size) = stat.Value;
+                    if (this.dancesReloadGate.ShouldAttempt(mtime, size, DateTime.UtcNow)) {
                         this.dances = ParseDances(File.ReadAllText(this.DancesPath));
-                        this.dancesReloadGate.Succeeded(mtime);
+                        this.dancesReloadGate.Succeeded(mtime, size);
+                        Console.WriteLine("dances: config loaded count="
+                            + this.dances.Count);
                     }
                 }
             } catch (Exception ex) {
-                if (this.dancesReloadGate.Failed(mtime, DateTime.UtcNow))
+                if (this.dancesReloadGate.Failed(mtime, size, DateTime.UtcNow))
                     Console.WriteLine("dances load failed: " + ex.GetType().Name);
             }
             return this.dances;

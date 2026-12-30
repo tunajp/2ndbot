@@ -48,7 +48,7 @@ namespace SecondBot.Client {
                 }
                 lastSettingsHash = Hash(text);
             } catch (Exception e) {
-                Console.WriteLine("settings: " + e.GetType().Name + ": " + e.Message);
+                Console.WriteLine("settings: " + e.GetType().Name);
                 Environment.Exit(1);
             }
 
@@ -93,42 +93,80 @@ namespace SecondBot.Client {
             try {
                 entry.App.StopForSettingsChange();
             } catch (Exception ex) {
-                Console.WriteLine(ex.Message);
+                Console.WriteLine("settings: stop failed: " + ex.GetType().Name);
             }
         }
 
         // .settings.xml の変更を監視し、再起動なしでBOTの追加・削除・
         // 更新を反映する。編集途中の壊れた内容では現状維持する。
-        private static void WatchSettings() {
-            string fullPath = Path.GetFullPath(Constants.SETTING_XML_FILENAME);
-            string dir = Path.GetDirectoryName(fullPath) ?? ".";
-            var watcher = settingsWatcher =
-                new FileSystemWatcher(dir, Path.GetFileName(fullPath));
-            watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size
-                | NotifyFilters.FileName | NotifyFilters.CreationTime;
-            // 変更が落ち着いてから読む (デバウンス2秒)。
-            reloadTimer = new System.Timers.Timer(2000) { AutoReset = false };
-            reloadTimer.Elapsed += (_, _) => ReloadSettings();
-            FileSystemEventHandler onChanged = (_, _) => {
-                reloadTimer.Stop();
-                reloadTimer.Interval = 2000;
+        // 再読み込みを遅延実行する。タイマーは1つだけ持ち、作り直す
+        // ときは旧タイマーを破棄する (issue #200)。
+        private static void ScheduleReload(int delayMilliseconds) {
+            lock (settingsLock) {
+                reloadTimer?.Stop();
+                reloadTimer?.Dispose();
+                reloadTimer = new System.Timers.Timer(delayMilliseconds)
+                    { AutoReset = false };
+                reloadTimer.Elapsed += (_, _) => ReloadSettings();
                 reloadTimer.Start();
-            };
-            watcher.Changed += onChanged;
-            watcher.Created += onChanged;
-            watcher.Deleted += onChanged;
-            watcher.Renamed += (_, _) => onChanged(null, null!);
-            watcher.Error += (_, e) => {
-                // 監視が止まったら作り直して読み直す (issue #195)
-                Console.WriteLine("settings: watcher error: "
-                    + e.GetException().GetType().Name + ", restarting watcher");
-                try { watcher.Dispose(); } catch { }
-                WatchSettings();
-                onChanged(null, null!);
-            };
-            watcher.EnableRaisingEvents = true;
-            Console.WriteLine("settings: watching " + Constants.SETTING_XML_FILENAME
-                + " (botの追加・削除・更新は再起動なしで反映されます)");
+            }
+        }
+
+        private static void WatchSettings() {
+            try {
+                string fullPath = Path.GetFullPath(Constants.SETTING_XML_FILENAME);
+                string dir = Path.GetDirectoryName(fullPath) ?? ".";
+                var watcher = new FileSystemWatcher(dir, Path.GetFileName(fullPath));
+                watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size
+                    | NotifyFilters.FileName | NotifyFilters.CreationTime;
+                FileSystemEventHandler onChanged = (_, _) =>
+                    ScheduleReload(2000);
+                watcher.Changed += onChanged;
+                watcher.Created += onChanged;
+                watcher.Deleted += onChanged;
+                watcher.Renamed += (_, _) => onChanged(null, null!);
+                watcher.Error += (_, e) => {
+                    // 監視が止まったら作り直して読み直す。Errorハンドラ
+                    // 自体の例外で監視が死んだままにならないよう全体を守る。
+                    try {
+                        Console.WriteLine("settings: watcher error: "
+                            + e.GetException().GetType().Name
+                            + ", restarting watcher");
+                        try { watcher.Dispose(); } catch { }
+                        if (ReferenceEquals(settingsWatcher, watcher))
+                            settingsWatcher = null;
+                        WatchSettings();
+                    } catch (Exception ex) {
+                        Console.WriteLine("settings: watcher restart failed: "
+                            + ex.GetType().Name + ", retrying in 60s");
+                        ScheduleWatcherRetry();
+                    }
+                };
+                settingsWatcher?.Dispose();
+                settingsWatcher = watcher;
+                watcher.EnableRaisingEvents = true;
+                Console.WriteLine("settings: watching " + Constants.SETTING_XML_FILENAME
+                    + " (botの追加・削除・更新は再起動なしで反映されます)");
+                // 監視開始直後に1回読み直す (起動〜監視開始の間の変更や、
+                // Error再起動直後の変更を取りこぼさないため)。
+                ScheduleReload(2000);
+            } catch (Exception ex) {
+                Console.WriteLine("settings: watcher start failed: "
+                    + ex.GetType().Name + ", retrying in 60s");
+                ScheduleWatcherRetry();
+            }
+        }
+
+        private static System.Timers.Timer? watcherRetryTimer;
+        private static void ScheduleWatcherRetry() {
+            lock (settingsLock) {
+                watcherRetryTimer?.Stop();
+                watcherRetryTimer?.Dispose();
+                watcherRetryTimer = new System.Timers.Timer(60000)
+                    { AutoReset = false };
+                watcherRetryTimer.Elapsed += (_, _) => WatchSettings();
+                watcherRetryTimer.Start();
+            }
         }
 
         private static void ReloadSettings() {
@@ -138,7 +176,9 @@ namespace SecondBot.Client {
                     text = ReadSettingsText();
                 } catch (Exception ex) {
                     Console.WriteLine("settings: 読み取れないため現状維持します: "
-                        + ex.GetType().Name);
+                        + ex.GetType().Name + " (60秒後に再試行)");
+                    // lock保持中なのでタイマーだけ仕掛けて抜ける
+                    Task.Run(() => ScheduleReload(60000));
                     return;
                 }
                 string hash = Hash(text);
@@ -149,7 +189,7 @@ namespace SecondBot.Client {
                 } catch (Exception ex) {
                     // 編集途中の壊れたXMLで全員落とさない。
                     Console.WriteLine("settings: 内容が不正なため現状維持します: "
-                        + ex.GetType().Name + ": " + ex.Message);
+                        + ex.GetType().Name);
                     return;
                 }
                 var oldConfigs = running.Values.Select(v => v.Config).ToList();
@@ -186,11 +226,7 @@ namespace SecondBot.Client {
                 } else {
                     // 適用できなかった分は60秒後に再試行する。
                     // ハッシュを更新しないので同じ内容でも拾い直せる。
-                    reloadTimer?.Stop();
-                    if (reloadTimer != null) {
-                        reloadTimer.Interval = 60000;
-                        reloadTimer.Start();
-                    }
+                    Task.Run(() => ScheduleReload(60000));
                 }
             }
         }
@@ -219,7 +255,7 @@ namespace SecondBot.Client {
                 try {
                     app.exitApp();
                 } catch (Exception ex) {
-                    Console.WriteLine(ex.Message);
+                    Console.WriteLine("exit failed: " + ex.GetType().Name);
                 }
             }
             e.Cancel = true;

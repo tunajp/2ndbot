@@ -5,7 +5,7 @@ public static class ReplyRateLimitTests {
     public static void Run() {
         var t0 = new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc); // JST 09:00
 
-        // 設定の既定値と部分指定・0で無効・負値は0扱い
+        // 設定の既定値と部分指定・0で無効・負値は既定値へ倒す (issue #200)
         var defaults = new SecuritySettings();
         Assert.Equal(10, defaults.ReplyIntervalSecondsValue);
         Assert.Equal(400, defaults.DailyApiLimitValue);
@@ -13,8 +13,10 @@ public static class ReplyRateLimitTests {
             "{\"replyIntervalSeconds\":30,\"dailyApiLimit\":0}");
         Assert.Equal(30, custom.ReplyIntervalSecondsValue);
         Assert.Equal(0, custom.DailyApiLimitValue);
-        Assert.Equal(0, SecuritySettings.FromJson(
+        Assert.Equal(10, SecuritySettings.FromJson(
             "{\"replyIntervalSeconds\":-5}").ReplyIntervalSecondsValue);
+        Assert.Equal(400, SecuritySettings.FromJson(
+            "{\"dailyApiLimit\":-1}").DailyApiLimitValue);
 
         // 間隔: 初回は即時、10秒以内の次は残り時間だけ待つ、別人には影響しない
         var limiter = new ReplyRateLimiter();

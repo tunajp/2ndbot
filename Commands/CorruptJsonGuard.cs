@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace SecondBot.Client {
@@ -54,6 +55,88 @@ namespace SecondBot.Client {
                 }
             }
             throw lastError!;
+        }
+
+        // 保存停止に入った時点の辞書の複製 (issue #200)。停止中の変更を
+        // 修復後の読み直しで消さないよう、差分判定の基準に使う。
+        internal static Dictionary<string, T> CloneDictionary<T>(
+                Dictionary<string, T> source) {
+            string json = JsonSerializer.Serialize(source);
+            return JsonSerializer.Deserialize<Dictionary<string, T>>(json)
+                ?? new Dictionary<string, T>();
+        }
+
+        // 保存停止中の変更 (snapshot との差分) だけを修復後ファイルの
+        // 内容へ適用する (issue #200)。削除は snapshot にあったキーが
+        // current に無いことで判定するので、外部編集で追加された
+        // キーを誤って消さない。同一キーが両方で変わっていた場合は
+        // メモリ側 (停止中の変更) を優先する。適用した件数を返す。
+        internal static int MergePendingChanges<T>(
+                Dictionary<string, T> snapshot,
+                Dictionary<string, T> current,
+                Dictionary<string, T> loaded,
+                Func<T, T, T>? resolveConflict = null) {
+            int applied = 0;
+            foreach (var kv in current) {
+                bool changed = !snapshot.TryGetValue(kv.Key, out var before)
+                    || JsonSerializer.Serialize(before)
+                        != JsonSerializer.Serialize(kv.Value);
+                if (changed) {
+                    loaded[kv.Key] = resolveConflict != null
+                            && loaded.TryGetValue(kv.Key, out var existing)
+                        ? resolveConflict(kv.Value, existing)
+                        : kv.Value;
+                    applied++;
+                }
+            }
+            foreach (string key in snapshot.Keys) {
+                if (!current.ContainsKey(key) && loaded.Remove(key)) applied++;
+            }
+            return applied;
+        }
+
+        // 辞書キー (UUID) を小文字へ正規化する (issue #200)。大文字キーで
+        // 書かれた外部編集が別人の記録として残ったり、照合に当たらなく
+        // なったりしないようにする。重複したら merge で1つにする。
+        internal static Dictionary<string, T> NormalizeKeys<T>(
+                Dictionary<string, T> source,
+                Func<T, T, T>? merge = null) {
+            var result = new Dictionary<string, T>();
+            foreach (var kv in source) {
+                string key = kv.Key.ToLowerInvariant();
+                if (result.TryGetValue(key, out var existing) && merge != null)
+                    result[key] = merge(existing, kv.Value);
+                else if (!result.ContainsKey(key))
+                    result[key] = kv.Value;
+                else
+                    result[key] = kv.Value;
+            }
+            return result;
+        }
+
+        // 保存停止中のファイルが「同じmtime・同じ内容のまま」か判定する
+        // ための内容ハッシュ。mtime一致でも中身が直っていれば読み直せる
+        // ようにする (issue #200)。読めなければ null。
+        internal static string? FileHash(string path) {
+            try {
+                using var stream = File.OpenRead(path);
+                return Convert.ToHexString(SHA256.HashData(stream));
+            } catch {
+                return null;
+            }
+        }
+
+        // 退避ファイル (.corrupt-*) が残っているか。
+        internal static bool HasQuarantineFiles(string path) {
+            try {
+                string? directory = Path.GetDirectoryName(path);
+                if (string.IsNullOrEmpty(directory)
+                        || !Directory.Exists(directory)) return false;
+                return Directory.GetFiles(directory,
+                    Path.GetFileName(path) + ".corrupt-*").Length > 0;
+            } catch {
+                return false;
+            }
         }
 
         // 壊れたファイルを日時付きの名前へ移動する。成功したら true。

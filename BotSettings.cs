@@ -67,16 +67,24 @@ namespace SecondBot.Client {
             // 正は <settings> (SetupWizard と同梱サンプル)。
             // 既存の設定ファイルには <bots> ルートのものがあるため、
             // どちらも正当なルートとして受け付ける。
-            if (xml.Name.LocalName != "settings" && xml.Name.LocalName != "bots")
+            if (!xml.Name.LocalName.Equals("settings", StringComparison.OrdinalIgnoreCase)
+                    && !xml.Name.LocalName.Equals("bots", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Root element must be <settings> or <bots> in .settings.xml");
             var result = new List<BotConfig>();
             var seen = new HashSet<string>();
-            foreach (XElement bot in xml.Elements("bot")) {
-                string? firstname = bot.Element("firstname")?.Value.Trim();
-                string? lastname = bot.Element("lastname")?.Value.Trim();
-                string? password = bot.Element("password")?.Value;
-                string? owner = bot.Element("owner")?.Value.Trim();
-                var nicknames = bot.Elements("nickname")
+            // 名前空間付き <bot> も拾う (LocalName で見る)。大文字 <BOT> や
+            // 空要素で0件になった場合は下で不正として弾く (全BOT停止防止)。
+            XElement? Child(XElement parent, string name) =>
+                parent.Elements().FirstOrDefault(
+                    e => e.Name.LocalName == name);
+            foreach (XElement bot in xml.Elements()
+                    .Where(e => e.Name.LocalName == "bot")) {
+                string? firstname = Child(bot, "firstname")?.Value.Trim();
+                string? lastname = Child(bot, "lastname")?.Value.Trim();
+                string? password = Child(bot, "password")?.Value;
+                string? owner = Child(bot, "owner")?.Value.Trim();
+                var nicknames = bot.Elements()
+                    .Where(e => e.Name.LocalName == "nickname")
                     .Select(n => n.Value.Trim().ToLowerInvariant())
                     .Where(n => n.Length > 0)
                     .ToList();
@@ -86,11 +94,11 @@ namespace SecondBot.Client {
                     throw new InvalidDataException(
                         "Required fields are not set (firstname,lastname,password,nickname,owner in .settings.xml)");
                 }
-                string intentMode = (bot.Element("intent_mode")?.Value ?? "").Trim().ToLowerInvariant();
+                string intentMode = (Child(bot, "intent_mode")?.Value ?? "").Trim().ToLowerInvariant();
                 if (intentMode.Length == 0) intentMode = "tag";
                 if (intentMode is not ("tag" or "auto" or "decision"))
                     throw new InvalidDataException("intent_mode must be tag, auto, or decision.");
-                string? ownerUuidText = bot.Element("owner_uuid")?.Value.Trim();
+                string? ownerUuidText = Child(bot, "owner_uuid")?.Value.Trim();
                 UUID? ownerUuid = null;
                 if (!string.IsNullOrEmpty(ownerUuidText)) {
                     if (UUID.TryParse(ownerUuidText, out UUID parsedOwner) && parsedOwner != UUID.Zero)
@@ -101,7 +109,7 @@ namespace SecondBot.Client {
                             + "; falling back to owner name");
                 }
                 string? Optional(string name) {
-                    string? v = bot.Element(name)?.Value.Trim();
+                    string? v = Child(bot, name)?.Value.Trim();
                     return string.IsNullOrEmpty(v) ? null : v;
                 }
                 var config = new BotConfig(
@@ -119,7 +127,7 @@ namespace SecondBot.Client {
                     owner,
                     Optional("data_dir"),
                     Optional("first_person"),
-                    Lang.Normalize(bot.Element("language")?.Value),
+                    Lang.Normalize(Child(bot, "language")?.Value),
                     intentMode, ownerUuid);
                 if (!seen.Add(config.Key)) {
                     throw new InvalidDataException(
@@ -127,6 +135,11 @@ namespace SecondBot.Client {
                 }
                 result.Add(config);
             }
+            // <bot> が0件 (大文字・空要素・名前空間の付け間違い等) は
+            // 「全BOT削除」ではなく不正として現状維持させる (issue #200)。
+            if (result.Count == 0)
+                throw new InvalidDataException(
+                    "No <bot> element in .settings.xml");
             return result;
         }
 

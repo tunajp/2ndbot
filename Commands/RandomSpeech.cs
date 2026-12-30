@@ -375,22 +375,24 @@ namespace SecondBot.Client {
         public RandomSpeechConfig Current {
             get {
                 DateTime mtime = DateTime.MinValue;
+                long size = -1;
                 try {
-                    if (!File.Exists(this.path)) {
+                    var stat = ConfigReloadGate.Stat(this.path);
+                    if (stat == null) {
                         this.current = new RandomSpeechConfig();
                         this.reloadGate.Reset();
                     } else {
-                        mtime = File.GetLastWriteTimeUtc(this.path);
-                        if (this.reloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) {
+                        (mtime, size) = stat.Value;
+                        if (this.reloadGate.ShouldAttempt(mtime, size, DateTime.UtcNow)) {
                             this.current = RandomSpeechConfig.FromJson(
                                 File.ReadAllText(this.path));
-                            this.reloadGate.Succeeded(mtime);
+                            this.reloadGate.Succeeded(mtime, size);
                             Console.WriteLine("random speech: config loaded from "
                                 + Path.GetFileName(this.path));
                         }
                     }
                 } catch (Exception e) {
-                    if (this.reloadGate.Failed(mtime, DateTime.UtcNow))
+                    if (this.reloadGate.Failed(mtime, size, DateTime.UtcNow))
                         Console.WriteLine("random-speech.json: " + e.GetType().Name);
                 }
                 return this.current;
@@ -544,7 +546,9 @@ namespace SecondBot.Client {
             string current = url;
             for (int redirect = 0; redirect <= MaxRedirects; redirect++) {
                 if (!IsAllowedUrl(current)) {
-                    Console.WriteLine("random speech: url rejected: " + current);
+                    Console.WriteLine("random speech: url rejected: "
+                        + (Uri.TryCreate(current, UriKind.Absolute, out var rejected)
+                            ? rejected.Host : "invalid"));
                     return null;
                 }
                 var uri = new Uri(current);
@@ -578,7 +582,9 @@ namespace SecondBot.Client {
                 }
                 return System.Text.Encoding.UTF8.GetString(memory.ToArray());
             }
-            Console.WriteLine("random speech: too many redirects: " + url);
+            Console.WriteLine("random speech: too many redirects: "
+                + (Uri.TryCreate(url, UriKind.Absolute, out var redirectUri)
+                    ? redirectUri.Host : "invalid"));
             return null;
         }
 

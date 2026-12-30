@@ -48,9 +48,56 @@ namespace SecondBot.Client {
         // ファイルが直されるか消えれば次の読み直しで解除する。
         private bool saveBlocked = false;
         private DateTime blockedMtime = DateTime.MinValue;
+        private string? blockedHash = null;
+        // ファイルが存在したことがあるか (外部削除の検知用) と、
+        // 退避・削除で意図的に無い状態か (外部削除と区別する)。
+        private bool fileSeen = false;
+        private bool expectMissing = false;
+        // 停止解除で即保存したファイルのハッシュ。これと同じ間は
+        // 自分の保存なので合流完了にせず snapshot を保持する。
+        private string? pendingMergeSavedHash = null;
+        // 保存停止に入った時点の内容。停止中の変更を修復後の
+        // 読み直しで消さないよう差分合流の基準にする (issue #200)。
+        private Dictionary<string, BirthdayEntry>? blockedSnapshot = null;
 
         public BirthdayMemoryStore(string memoryDirectory) {
             this.path = Path.Combine(memoryDirectory, "birthdays.json");
+        }
+
+        // 大文字キー重複の合流。Source=im (秘匿) を優先し、レズデイ等の
+        // 欠けた項目はもう一方から補う (issue #200)。
+        internal static BirthdayEntry MergeEntries(
+                BirthdayEntry a, BirthdayEntry b) {
+            var primary = a.Source == "im" ? a : b.Source == "im" ? b : b;
+            var other = ReferenceEquals(primary, a) ? b : a;
+            return new BirthdayEntry {
+                DisplayName = (primary.DisplayName ?? "").Length > 0
+                    ? primary.DisplayName : other.DisplayName,
+                Month = primary.Month != 0 ? primary.Month : other.Month,
+                Day = primary.Month != 0 ? primary.Day : other.Day,
+                Source = a.Source == "im" || b.Source == "im"
+                    ? "im" : primary.Source,
+                LastCelebratedYear = Math.Max(
+                    a.LastCelebratedYear, b.LastCelebratedYear),
+                RezMonth = primary.RezMonth != 0 ? primary.RezMonth : other.RezMonth,
+                RezDay = primary.RezMonth != 0 ? primary.RezDay : other.RezDay,
+                RezLastCelebratedYear = Math.Max(
+                    a.RezLastCelebratedYear, b.RezLastCelebratedYear),
+                Updated = primary.Updated,
+            };
+        }
+
+        // 保存停止中の変更と修復後ファイルの合流。どちらかが Source=im
+        // なら im を維持し、公開側へ上書きされて秘匿が漏れないようにする。
+        internal static BirthdayEntry ResolveMerge(
+                BirthdayEntry memory, BirthdayEntry loaded) {
+            if (loaded.Source == "im" && memory.Source != "im"
+                    && memory.Month != 0) {
+                var copy = MergeEntries(memory, memory);
+                copy.Source = "im";
+                return copy;
+            }
+            return memory;
         }
 
         internal static bool IsValidMonthDay(int month, int day) {
@@ -61,19 +108,60 @@ namespace SecondBot.Client {
 
         private void ReloadLocked() {
             if (!File.Exists(this.path)) {
-                // 壊れたファイルが消されたら保存停止を解除する
-                this.saveBlocked = false;
+                if (this.saveBlocked) {
+                    // 壊れたファイルが消されたら保存停止を解除し、メモリ
+                    // 内容を即保存する。snapshot は合流完了 (次に外部
+                    // ファイルを読み込む) まで保持し、その後の復元で
+                    // 停止中の変更が消えないようにする (issue #200)。
+                    this.saveBlocked = false;
+                    this.blockedHash = null;
+                    this.expectMissing = true;
+                    this.SaveLocked();
+                } else if (this.fileSeen && !this.expectMissing) {
+                    // 通常時の外部削除はメモリも空へ戻す (issue #200)。
+                    this.data = new BirthdaysFile();
+                    this.mtime = DateTime.MinValue;
+                    this.fileSeen = false;
+                    this.expectMissing = true;
+                    this.blockedSnapshot = null;
+                    this.pendingMergeSavedHash = null;
+                }
                 return;
             }
+            this.expectMissing = false;
+            this.fileSeen = true;
             DateTime current = File.GetLastWriteTimeUtc(this.path);
-            if (current == this.mtime) return;
-            if (this.saveBlocked && current == this.blockedMtime) return;
+            if (!this.saveBlocked && current == this.mtime) {
+                if (this.blockedSnapshot == null) return;
+                if (CorruptJsonGuard.FileHash(this.path)
+                        == this.pendingMergeSavedHash) return;
+            }
+            // 保存停止中はmtime一致でも中身が変わっていれば読み直す。
+            // 同じ内容なら再試行しない (退避の連打・ログ連打防止)。
+            if (this.saveBlocked && current == this.blockedMtime
+                    && CorruptJsonGuard.FileHash(this.path) == this.blockedHash)
+                return;
             try {
                 var loaded = CorruptJsonGuard.LoadWithRetry<BirthdaysFile>(
                     this.path, file => file.Birthdays != null, "Birthdays");
+                loaded.Birthdays = CorruptJsonGuard.NormalizeKeys(loaded.Birthdays, MergeEntries);
+                int merged = 0;
+                if (this.blockedSnapshot != null) {
+                    merged = CorruptJsonGuard.MergePendingChanges(
+                        this.blockedSnapshot, this.data.Birthdays,
+                        loaded.Birthdays, ResolveMerge);
+                    this.blockedSnapshot = null;
+                    this.pendingMergeSavedHash = null;
+                }
                 this.data = loaded;
                 this.mtime = current;
                 this.saveBlocked = false;
+                this.blockedHash = null;
+                if (merged > 0) {
+                    Console.WriteLine("BirthdayMemory merged " + merged
+                        + " change(s) made while saving was blocked");
+                    this.SaveLocked();
+                }
             } catch (Exception e) {
                 // 壊れたまま保存で上書きしないよう退避する。退避でき
                 // なければ、ファイルが直されるか消えるまで保存を止める。
@@ -81,9 +169,17 @@ namespace SecondBot.Client {
                         this.path, "BirthdayMemory", e.GetType().Name)) {
                     this.mtime = DateTime.MinValue;
                     this.saveBlocked = false;
+                    this.blockedHash = null;
+                    this.expectMissing = true;
+                    // メモリ内容を即保存し、snapshot は復元合流まで保持する。
+                    this.SaveLocked();
                 } else {
+                    if (!this.saveBlocked)
+                        this.blockedSnapshot = CorruptJsonGuard.CloneDictionary(
+                            this.data.Birthdays);
                     this.saveBlocked = true;
                     this.blockedMtime = current;
+                    this.blockedHash = CorruptJsonGuard.FileHash(this.path);
                 }
             }
         }
@@ -103,6 +199,11 @@ namespace SecondBot.Client {
                 }
                 File.Move(tmpPath, this.path, true);
                 this.mtime = File.GetLastWriteTimeUtc(this.path);
+                this.fileSeen = true;
+                this.expectMissing = false;
+                if (this.blockedSnapshot != null)
+                    this.pendingMergeSavedHash =
+                        CorruptJsonGuard.FileHash(this.path);
             } catch (Exception e) {
                 Console.WriteLine("BirthdayMemory save error: " + e.GetType().Name);
             }

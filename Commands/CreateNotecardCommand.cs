@@ -48,6 +48,27 @@ namespace SecondBot.Client {
         public async void Execute(UUID fromUUID, string fromName, string message, int type,
                 string? requestedLanguage)
         {
+            // async void の例外漏れでプロセスを落とさないよう全体を守る。
+            try {
+                await this.ExecuteAsync(fromUUID, fromName, message, type,
+                    requestedLanguage);
+            } catch (Exception ex) {
+                Console.WriteLine("notecard: failed stage=unexpected error="
+                    + ex.GetType().Name);
+                try {
+                    this.mclient.Say(fromUUID,
+                        ManualReplyText(this.lang,
+                            NotecardLanguage.Detect(message, this.displayName),
+                            false, this.displayName), 0, type);
+                } catch {
+                    // 返答自体が失敗しても例外は外へ出さない
+                }
+            }
+        }
+
+        private async Task ExecuteAsync(UUID fromUUID, string fromName,
+                string message, int type, string? requestedLanguage)
+        {
             string? requested = requestedLanguage ?? (this.lang == null ? null
                 : NotecardLanguage.Requested(message,
                     this.lang.Keywords("manualJaCommand"),
@@ -116,7 +137,7 @@ namespace SecondBot.Client {
                     }
                 }
             } catch (Exception ex) {
-                notecard_message = ex.Message;
+                notecard_message = ex.GetType().Name;
             }
 
             if (finalUploadSuccess) {

@@ -52,17 +52,19 @@ namespace SecondBot.Client {
         // ボット同士の即レス往復でAPI枠を食い潰さないための歯止め。
         public int? ReplyIntervalSeconds { get; set; }
 
+        // 負値は「無効化 (0)」ではなく既定値へ倒す (issue #200)。
+        // 書き間違いで歯止めが外れないようにする。0は明示的な無効。
         public int ReplyIntervalSecondsValue =>
-            Math.Max(0, this.ReplyIntervalSeconds
-                ?? ReplyRateLimiter.DefaultIntervalSeconds);
+            this.ReplyIntervalSeconds is int v && v >= 0
+                ? v : ReplyRateLimiter.DefaultIntervalSeconds;
 
         // 1日あたりの会話返信API呼び出し上限。既定400回、0で無効。
         // JST日付でリセットされる。
         public int? DailyApiLimit { get; set; }
 
         public int DailyApiLimitValue =>
-            Math.Max(0, this.DailyApiLimit
-                ?? ReplyRateLimiter.DefaultDailyApiLimit);
+            this.DailyApiLimit is int v && v >= 0
+                ? v : ReplyRateLimiter.DefaultDailyApiLimit;
 
         // 会話意図の同一相手クールダウン (秒)。既定60、0で無効。
         // 姿勢系 (座る・立つ) は座り直し等の訂正依頼が続くため
@@ -213,38 +215,45 @@ namespace SecondBot.Client {
         private readonly ConfigReloadGate reloadGate = new ConfigReloadGate();
         private SecuritySettings current = new SecuritySettings();
         private bool warnedMissingConfig = false;
+        // 一度でも読めたか。読めた後に消えたら前設定を保持する (issue #200)。
+        private bool everLoaded = false;
 
         public SecuritySettingsStore(string path) { this.path = path; }
 
         public SecuritySettings Current {
             get {
                 DateTime mtime = DateTime.MinValue;
+                long size = -1;
                 try {
-                    if (!File.Exists(this.path)) {
-                        // 消されたら安全な既定値へ戻す。前の設定を
-                        // 再起動まで残さない (issue #195)
-                        this.current = new SecuritySettings();
+                    var stat = ConfigReloadGate.Stat(this.path);
+                    if (stat == null) {
+                        // 読めた後に消えたら前設定を保持する (issue #200)。
+                        // 削除・権限喪失で絞っていた権限が緩まないようにし、
+                        // 削除の反映は再起動時にする。
+                        if (!this.everLoaded)
+                            this.current = new SecuritySettings();
                         this.reloadGate.Reset();
-                        // 無ければ安全な既定値で動くが、運用者が置いた設定が
-                        // デプロイで消えた場合も同じ見た目になるため1回だけ警告する。
                         if (!this.warnedMissingConfig) {
                             this.warnedMissingConfig = true;
-                            Console.WriteLine("security: WARNING security.json not found, using safe defaults");
+                            Console.WriteLine(this.everLoaded
+                                ? "security: WARNING security.json disappeared, keeping previous settings until restart"
+                                : "security: WARNING security.json not found, using safe defaults");
                         }
                     } else {
                         this.warnedMissingConfig = false;
-                        mtime = File.GetLastWriteTimeUtc(this.path);
-                        if (this.reloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) {
+                        (mtime, size) = stat.Value;
+                        if (this.reloadGate.ShouldAttempt(mtime, size, DateTime.UtcNow)) {
                             this.current = SecuritySettings.FromJson(
                                 File.ReadAllText(this.path));
-                            this.reloadGate.Succeeded(mtime);
+                            this.everLoaded = true;
+                            this.reloadGate.Succeeded(mtime, size);
                             Console.WriteLine("security: config loaded from "
                                 + Path.GetFileName(this.path));
                         }
                     }
                 } catch (Exception e) {
                     // 壊れたまま呼ばれるたびに例外ログを連打しない (issue #195)
-                    if (this.reloadGate.Failed(mtime, DateTime.UtcNow))
+                    if (this.reloadGate.Failed(mtime, size, DateTime.UtcNow))
                         Console.WriteLine("security.json: " + e.GetType().Name);
                 }
                 return this.current;

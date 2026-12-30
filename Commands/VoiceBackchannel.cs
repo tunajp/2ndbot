@@ -19,6 +19,7 @@ namespace _2ndbot.Commands {
         private readonly TimeProvider clock;
         private readonly SemaphoreSlim busy = new SemaphoreSlim(1, 1);
         private long? lastPlayedAt;
+        private long? lastFailedAt;
         private string? lastName;
 
         public VoiceBackchannel(string botDirectory, string baseDirectory,
@@ -34,11 +35,34 @@ namespace _2ndbot.Commands {
 
         public string BotVoiceDirectory { get; }
 
+        // WAVとして最低限読める形か (RIFF/WAVEヘッダと長さ)。
+        internal static bool IsPlausibleWav(string path) {
+            try {
+                var info = new FileInfo(path);
+                if (!info.Exists || info.Length < 44) return false;
+                using var stream = File.OpenRead(path);
+                byte[] header = new byte[12];
+                if (stream.Read(header, 0, 12) < 12) return false;
+                return header[0] == 'R' && header[1] == 'I'
+                    && header[2] == 'F' && header[3] == 'F'
+                    && header[8] == 'W' && header[9] == 'A'
+                    && header[10] == 'V' && header[11] == 'E';
+            } catch {
+                return false;
+            }
+        }
+
         private string? FindFile(string name) {
             string custom = Path.Combine(BotVoiceDirectory, name + ".wav");
-            if (File.Exists(custom)) return custom;
+            // 壊れたカスタムwavは同梱版へフォールバックする (issue #200)。
+            if (IsPlausibleWav(custom)) return custom;
             string fallback = Path.Combine(defaultDirectory, name + ".wav");
-            return File.Exists(fallback) ? fallback : null;
+            return IsPlausibleWav(fallback) ? fallback : null;
+        }
+
+        private string? BundledFile(string name) {
+            string fallback = Path.Combine(defaultDirectory, name + ".wav");
+            return IsPlausibleWav(fallback) ? fallback : null;
         }
 
         public async Task HandleAsync(string text, CancellationToken cancellationToken) {
@@ -54,6 +78,9 @@ namespace _2ndbot.Commands {
             try {
                 if (!connected() || (lastPlayedAt.HasValue &&
                     clock.GetElapsedTime(lastPlayedAt.Value) < TimeSpan.FromSeconds(10)) ||
+                    // 失敗時もクールダウンし、分類APIと再生を連打しない。
+                    (lastFailedAt.HasValue &&
+                    clock.GetElapsedTime(lastFailedAt.Value) < TimeSpan.FromSeconds(10)) ||
                     !Names.Any(name => FindFile(name) != null)) return;
 
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -67,15 +94,30 @@ namespace _2ndbot.Commands {
                 if (name == lastName) return;
                 string? path = FindFile(name);
                 if (path == null) return;
-                await play(name, path, () => {
+                bool started = false;
+                void Started() {
+                    started = true;
                     lastPlayedAt = clock.GetTimestamp();
                     lastName = name;
                     Console.WriteLine("voice: backchannel: " + name);
-                }, cancellationToken);
+                }
+                try {
+                    await play(name, path, Started, cancellationToken);
+                } catch (Exception) when (!started
+                        && !cancellationToken.IsCancellationRequested) {
+                    // カスタムwavの再生失敗は同梱版で1回だけ試し直す。
+                    string? bundled = BundledFile(name);
+                    if (bundled == null || bundled == path) throw;
+                    Console.WriteLine("voice: backchannel custom wav failed,"
+                        + " falling back to bundled: " + name);
+                    await play(name, bundled, Started, cancellationToken);
+                }
             } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
             } catch (OperationCanceledException) {
+                lastFailedAt = clock.GetTimestamp();
                 Console.WriteLine("voice: backchannel classification timed out");
             } catch (Exception ex) {
+                lastFailedAt = clock.GetTimestamp();
                 Console.WriteLine("voice: backchannel failed: " + ex.GetType().Name);
             } finally {
                 busy.Release();

@@ -302,6 +302,12 @@ public class UnitTests {
     public void ConfigReloadGate() => ConfigReloadGateTests.Run();
 
     [Fact]
+    public void ConfigLeftovers() => ConfigLeftoversTests.Run();
+
+    [Fact]
+    public void ConfigLeftovers2() => ConfigLeftovers2Tests.Run();
+
+    [Fact]
     [Trait("Category", "Integration")]
     public async Task VoiceTransportLoopback() => await VoiceTransportTests.RunAsync();
 }

@@ -44,6 +44,57 @@ namespace SecondBot.Client {
             return result;
         }
 
+        // firstname/lastname はフォルダ名になるため、パス区切り・..・
+        // 制御文字・ファイル名に使えない文字を拒否する (issue #200)。
+        internal static bool IsValidBotNamePart(string? value) {
+            string name = (value ?? "").Trim();
+            if (name.Length == 0 || name == "." || name == "..") return false;
+            if (name.Contains("..")) return false;
+            foreach (char c in name) {
+                if (c == '/' || c == '\\' || char.IsControl(c)) return false;
+                if (Path.GetInvalidFileNameChars().Contains(c)) return false;
+            }
+            return true;
+        }
+
+        // 設定を置き換える前の事前チェック。サンプルの有無と宛先の状態を
+        // 見て、問題の一覧を返す (空なら問題なし)。
+        internal static List<string> Precheck(string language, string baseDir,
+                string botDir, string settingsPath) {
+            var problems = new List<string>();
+            foreach (var pair in SampleFiles(language)) {
+                string src = Path.Combine(baseDir, pair.Key);
+                if (!File.Exists(src))
+                    src = Path.Combine(baseDir, pair.Key.Replace(".en.", "."));
+                if (!File.Exists(src))
+                    problems.Add("sample missing: " + pair.Key);
+                string dest = Path.Combine(botDir, pair.Value);
+                if (Directory.Exists(dest))
+                    problems.Add("destination is a directory: " + pair.Value);
+            }
+            if (File.Exists(botDir))
+                problems.Add("bot directory path is a file");
+            if (Directory.Exists(settingsPath))
+                problems.Add("settings path is a directory");
+            if (Directory.Exists(settingsPath + ".tmp"))
+                problems.Add("settings tmp path is a directory");
+            if (Directory.Exists(settingsPath + ".bak"))
+                problems.Add("settings backup path is a directory");
+            return problems;
+        }
+
+        private static void TryRestrictPermissions(string path) {
+            if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+            try {
+                File.SetUnixFileMode(path,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            } catch (Exception ex) {
+                // 権限を絞れなかったことを無言にしない (秘密ファイルのため)。
+                Console.WriteLine("setup: WARNING could not restrict permissions: "
+                    + ex.GetType().Name);
+            }
+        }
+
         public static void Run() {
             Console.WriteLine("2ndbot setup / セットアップ");
             string language = NormalizeLanguage(Ask("Language / 言語 (ja=日本語, en=English)", "ja"));
@@ -83,6 +134,11 @@ namespace SecondBot.Client {
                 Console.WriteLine("setup: owner_uuid is not a valid UUID, nothing was written.");
                 return;
             }
+            if (!IsValidBotNamePart(firstname) || !IsValidBotNamePart(lastname)) {
+                Console.WriteLine("setup: firstname/lastname contains characters"
+                    + " that cannot be used in a folder name, nothing was written.");
+                return;
+            }
             var bot = new XElement("bot",
                 new XElement("firstname", firstname),
                 new XElement("lastname", lastname),
@@ -94,38 +150,57 @@ namespace SecondBot.Client {
             if (geminiKey.Length > 0) bot.Add(new XElement("gemini_apikey", geminiKey));
             if (ownerUuid.Length > 0) bot.Add(new XElement("owner_uuid", ownerUuid));
             var doc = new XDocument(new XElement("settings", bot));
-            string path = Constants.SETTING_XML_FILENAME;
-            if (File.Exists(path)) {
-                string backup = path + ".bak";
-                File.Copy(path, backup, true);
-                if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
-                    try {
-                        File.SetUnixFileMode(backup,
-                            UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                    } catch { }
+            // 宛先はすべて実行ファイル位置 (BaseDirectory) 基準に統一する。
+            string baseDir = AppContext.BaseDirectory;
+            string path = Path.Combine(baseDir, Constants.SETTING_XML_FILENAME);
+            string botDir = Path.Combine(baseDir, "bots",
+                firstname.Trim() + "_" + lastname.Trim());
+            var done = new List<string>();
+            // 事前チェックを設定置換前に行い、失敗したら何も置き換えない。
+            var problems = Precheck(language, baseDir, botDir, path);
+            if (problems.Count > 0) {
+                Console.WriteLine("setup: precheck failed, nothing was replaced.");
+                foreach (string problem in problems)
+                    Console.WriteLine("setup:   - " + problem);
+                Console.WriteLine("setup: done: (none)");
+                Console.WriteLine("setup: not done: settings file, sample files");
+                return;
+            }
+            done.Add("precheck");
+            try {
+                if (File.Exists(path)) {
+                    string backup = path + ".bak";
+                    File.Copy(path, backup, true);
+                    TryRestrictPermissions(backup);
+                    Console.WriteLine(lang.Format("setup.backup", backup));
+                    done.Add("backup");
                 }
-                Console.WriteLine(lang.Format("setup.backup", backup));
-            }
-            // 一時ファイルへ書いて権限を絞ってから置き換える。
-            // 途中終了で秘密ファイルが壊れたり緩い権限で残ったりしない。
-            string tmpPath = path + ".tmp";
-            doc.Save(tmpPath);
-            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
-                try {
-                    File.SetUnixFileMode(tmpPath,
-                        UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                } catch { }
-            }
-            File.Move(tmpPath, path, true);
-            Console.WriteLine();
-            string botDir = Path.Combine("bots", firstname + "_" + lastname);
-            Directory.CreateDirectory(botDir);
-            foreach (var pair in SampleFiles(language)) {
-                string dest = Path.Combine(botDir, pair.Value);
-                // 言語版サンプルが無い場合は日本語版 (サフィックスなし) にフォールバックする。
-                string src = pair.Key;
-                if (!File.Exists(src)) src = src.Replace(".en.", ".");
-                if (File.Exists(src) && !File.Exists(dest)) File.Copy(src, dest);
+                // 一時ファイルへ書いて権限を絞ってから置き換える。
+                // 既存tmpは消してから書く (古い秘密が残らないように)。
+                string tmpPath = path + ".tmp";
+                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+                doc.Save(tmpPath);
+                TryRestrictPermissions(tmpPath);
+                File.Move(tmpPath, path, true);
+                done.Add("settings file");
+                Console.WriteLine();
+                Directory.CreateDirectory(botDir);
+                foreach (var pair in SampleFiles(language)) {
+                    string dest = Path.Combine(botDir, pair.Value);
+                    string src = Path.Combine(baseDir, pair.Key);
+                    if (!File.Exists(src))
+                        src = Path.Combine(baseDir, pair.Key.Replace(".en.", "."));
+                    if (File.Exists(src) && !File.Exists(dest))
+                        File.Copy(src, dest);
+                }
+                done.Add("sample files");
+            } catch (Exception ex) {
+                Console.WriteLine("setup: failed: " + ex.GetType().Name);
+                Console.WriteLine("setup: done: " + string.Join(", ", done));
+                Console.WriteLine("setup: not done: "
+                    + (done.Contains("settings file")
+                        ? "sample files" : "settings file, sample files"));
+                return;
             }
             Console.WriteLine(T("done"));
             Console.WriteLine(lang.Format("setup.bot_dir", botDir));
