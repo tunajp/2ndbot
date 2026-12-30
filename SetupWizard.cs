@@ -98,20 +98,24 @@ namespace SecondBot.Client {
             if (File.Exists(path)) {
                 string backup = path + ".bak";
                 File.Copy(path, backup, true);
-                try {
-                    File.SetUnixFileMode(backup,
-                        UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                } catch { }
+                if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
+                    try {
+                        File.SetUnixFileMode(backup,
+                            UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                    } catch { }
+                }
                 Console.WriteLine(lang.Format("setup.backup", backup));
             }
             // 一時ファイルへ書いて権限を絞ってから置き換える。
             // 途中終了で秘密ファイルが壊れたり緩い権限で残ったりしない。
             string tmpPath = path + ".tmp";
             doc.Save(tmpPath);
-            try {
-                File.SetUnixFileMode(tmpPath,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            } catch { }
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
+                try {
+                    File.SetUnixFileMode(tmpPath,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                } catch { }
+            }
             File.Move(tmpPath, path, true);
             Console.WriteLine();
             string botDir = Path.Combine("bots", firstname + "_" + lastname);
