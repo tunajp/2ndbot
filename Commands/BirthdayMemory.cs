@@ -70,7 +70,7 @@ namespace SecondBot.Client {
             if (this.saveBlocked && current == this.blockedMtime) return;
             try {
                 var loaded = CorruptJsonGuard.LoadWithRetry<BirthdaysFile>(
-                    this.path, file => file.Birthdays != null);
+                    this.path, file => file.Birthdays != null, "Birthdays");
                 this.data = loaded;
                 this.mtime = current;
                 this.saveBlocked = false;
@@ -193,7 +193,7 @@ namespace SecondBot.Client {
                 if (entry == null) return false;
                 if (!IsValidMonthDay(entry.Month, entry.Day)) return false;
                 if (entry.Month != localNow.Month || entry.Day != localNow.Day) return false;
-                if (entry.Source == "im" && !isIm) return false;
+                if (entry.Source != "public" && !isIm) return false;
                 if (entry.LastCelebratedYear == localNow.Year) return false;
                 entry.LastCelebratedYear = localNow.Year;
                 this.SaveLocked();

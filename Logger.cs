@@ -9,6 +9,7 @@ namespace SecondBot.Client {
         const long MAX_LOG_BYTES = 5 * 1024 * 1024;
         const int KEEP_GENERATIONS = 3;
         readonly object logLock = new object();
+        string? lastLogError;
         string userDirectory;
         public Logger(string username, string? logDirectory = null) {
             if (username.Contains("..")) {
@@ -46,7 +47,12 @@ namespace SecondBot.Client {
                         writer.WriteLine(line);
                     }
                 } catch (Exception e) {
-                    Console.WriteLine(e.ToString());
+                    // 権限・ディスク満杯で1行ごとにスタックトレースを
+                    // 連打しない (issue #195)
+                    if (this.lastLogError != e.GetType().Name) {
+                        this.lastLogError = e.GetType().Name;
+                        Console.WriteLine("log write failed: " + e.GetType().Name);
+                    }
                 }
             }
         }

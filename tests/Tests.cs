@@ -284,6 +284,9 @@ public class UnitTests {
     public void CorruptStateJson() => CorruptStateJsonTests.Run();
 
     [Fact]
+    public void ConfigReloadGate() => ConfigReloadGateTests.Run();
+
+    [Fact]
     [Trait("Category", "Integration")]
     public async Task VoiceTransportLoopback() => await VoiceTransportTests.RunAsync();
 }

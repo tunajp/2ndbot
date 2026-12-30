@@ -20,14 +20,30 @@ namespace SecondBot.Client {
 
         // 読んで検証まで通れば値を返す。空・null・検証NG・JSON破損は
         // 壊れたファイルとして例外を投げる (呼び出し側が退避する)。
-        internal static T LoadWithRetry<T>(string path, Func<T, bool> isValid)
+        internal static T LoadWithRetry<T>(string path, Func<T, bool> isValid,
+                string? requiredProperty = null)
                 where T : class {
             Exception? lastError = null;
             for (int attempt = 0; attempt < LoadAttempts; attempt++) {
                 if (attempt > 0) Thread.Sleep(RetryDelayMilliseconds);
                 try {
                     string json = File.ReadAllText(path);
-                    var loaded = JsonSerializer.Deserialize<T>(json);
+                    // キー名の大小文字違いや {} を「空の正常ファイル」と
+                    // 誤認して次回保存で上書き消去しない (issue #195)。
+                    // 大小文字は無視して読み、必須キーが無いものは壊れた扱い。
+                    if (requiredProperty != null) {
+                        using var doc = JsonDocument.Parse(json);
+                        bool found = doc.RootElement.ValueKind == JsonValueKind.Object
+                            && doc.RootElement.EnumerateObject().Any(p =>
+                                p.Name.Equals(requiredProperty,
+                                    StringComparison.OrdinalIgnoreCase));
+                        if (!found)
+                            throw new InvalidDataException(
+                                "json file is missing required property");
+                    }
+                    var loaded = JsonSerializer.Deserialize<T>(json,
+                        new JsonSerializerOptions {
+                            PropertyNameCaseInsensitive = true });
                     if (loaded == null || !isValid(loaded))
                         throw new InvalidDataException("json file is empty or invalid");
                     return loaded;
@@ -57,20 +73,26 @@ namespace SecondBot.Client {
                         // 権限をそろえられなくても退避自体は成立させる
                     }
                 }
-                string pattern = Path.GetFileName(path) + ".corrupt-*";
-                string? directory = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(directory)) {
-                    var generations = Directory.GetFiles(directory, pattern)
-                        .OrderByDescending(file => file, StringComparer.Ordinal)
-                        .ToList();
-                    foreach (string old in generations.Skip(MaxGenerations)) {
-                        try {
-                            File.Delete(old);
-                        } catch (Exception e) {
-                            Console.WriteLine(label
-                                + " corrupt cleanup error: " + e.GetType().Name);
+                // 世代掃除の失敗で退避自体を失敗扱いにしない
+                try {
+                    string pattern = Path.GetFileName(path) + ".corrupt-*";
+                    string? directory = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(directory)) {
+                        var generations = Directory.GetFiles(directory, pattern)
+                            .OrderByDescending(file => file, StringComparer.Ordinal)
+                            .ToList();
+                        foreach (string old in generations.Skip(MaxGenerations)) {
+                            try {
+                                File.Delete(old);
+                            } catch (Exception e) {
+                                Console.WriteLine(label
+                                    + " corrupt cleanup error: " + e.GetType().Name);
+                            }
                         }
                     }
+                } catch (Exception e) {
+                    Console.WriteLine(label
+                        + " corrupt cleanup error: " + e.GetType().Name);
                 }
                 Console.WriteLine(label
                     + " load error: quarantined corrupt file reason=" + reasonType);

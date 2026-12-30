@@ -41,7 +41,7 @@ namespace SecondBot.Client {
     public class SocialSettingsStore {
         private readonly string path;
         private SocialSettings current = new SocialSettings();
-        private DateTime mtime = DateTime.MinValue;
+        private readonly ConfigReloadGate reloadGate = new ConfigReloadGate();
 
         public SocialSettingsStore(string path) {
             this.path = path;
@@ -49,21 +49,26 @@ namespace SecondBot.Client {
 
         public SocialSettings Current {
             get {
+                DateTime currentMtime = DateTime.MinValue;
                 try {
-                    if (File.Exists(this.path)) {
-                        DateTime currentMtime = File.GetLastWriteTimeUtc(this.path);
-                        if (currentMtime != this.mtime) {
+                    if (!File.Exists(this.path)) {
+                        this.current = new SocialSettings();
+                        this.reloadGate.Reset();
+                    } else {
+                        currentMtime = File.GetLastWriteTimeUtc(this.path);
+                        if (this.reloadGate.ShouldAttempt(currentMtime, DateTime.UtcNow)) {
                             var loaded = JsonSerializer.Deserialize<SocialSettings>(
                                 File.ReadAllText(this.path),
                                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                            if (loaded != null) {
-                                this.current = loaded;
-                                this.mtime = currentMtime;
-                            }
+                            if (loaded == null)
+                                throw new InvalidDataException("social settings is null");
+                            this.current = loaded;
+                            this.reloadGate.Succeeded(currentMtime);
                         }
                     }
                 } catch (Exception e) {
-                    Console.WriteLine("social settings load error: " + e.Message);
+                    if (this.reloadGate.Failed(currentMtime, DateTime.UtcNow))
+                        Console.WriteLine("social settings load error: " + e.GetType().Name);
                 }
                 return this.current;
             }
@@ -99,7 +104,7 @@ namespace SecondBot.Client {
             if (this.saveBlocked && current == this.blockedMtime) return "";
             try {
                 var loaded = CorruptJsonGuard.LoadWithRetry<SocialState>(
-                    this.path, state => state.LastDraftDateJst != null);
+                    this.path, state => state.LastDraftDateJst != null, "LastDraftDateJst");
                 this.saveBlocked = false;
                 return loaded.LastDraftDateJst;
             } catch (Exception e) {
@@ -187,7 +192,8 @@ namespace SecondBot.Client {
         // nowJst は日本時間。lastDraftDateJst は "yyyy-MM-dd" (無ければ空)。
         internal static Decision Decide(SocialSettings settings, DateTime nowJst,
                 string lastDraftDateJst, SocialMaterials materials) {
-            if (!settings.EnabledValue || settings.ModeValue == "off")
+            if (!settings.EnabledValue
+                    || settings.ModeValue is not ("draft" or "post"))
                 return Decision.Disabled;
             if (nowJst.Hour < settings.HourJstValue) return Decision.TooEarly;
             if (DateTime.TryParse(lastDraftDateJst, out var last)) {

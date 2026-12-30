@@ -64,24 +64,27 @@ namespace SecondBot.Client {
         // 現状維持する (編集途中のファイルで全員落とさないため)。
         public static List<BotConfig> Parse(string xmlText) {
             XElement xml = XElement.Parse(xmlText);
+            if (xml.Name.LocalName != "settings")
+                throw new InvalidDataException("Root element must be <settings> in .settings.xml");
             var result = new List<BotConfig>();
             var seen = new HashSet<string>();
             foreach (XElement bot in xml.Elements("bot")) {
-                string? firstname = bot.Element("firstname")?.Value;
-                string? lastname = bot.Element("lastname")?.Value;
+                string? firstname = bot.Element("firstname")?.Value.Trim();
+                string? lastname = bot.Element("lastname")?.Value.Trim();
                 string? password = bot.Element("password")?.Value;
-                string? owner = bot.Element("owner")?.Value;
+                string? owner = bot.Element("owner")?.Value.Trim();
                 var nicknames = bot.Elements("nickname")
                     .Select(n => n.Value.Trim().ToLowerInvariant())
                     .Where(n => n.Length > 0)
                     .ToList();
-                if (string.IsNullOrEmpty(firstname) || string.IsNullOrEmpty(lastname)
-                    || string.IsNullOrEmpty(password) || string.IsNullOrEmpty(owner)
+                if (string.IsNullOrWhiteSpace(firstname) || string.IsNullOrWhiteSpace(lastname)
+                    || string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(owner)
                     || nicknames.Count == 0) {
                     throw new InvalidDataException(
                         "Required fields are not set (firstname,lastname,password,nickname,owner in .settings.xml)");
                 }
-                string intentMode = (bot.Element("intent_mode")?.Value ?? "tag").Trim().ToLowerInvariant();
+                string intentMode = (bot.Element("intent_mode")?.Value ?? "").Trim().ToLowerInvariant();
+                if (intentMode.Length == 0) intentMode = "tag";
                 if (intentMode is not ("tag" or "auto" or "decision"))
                     throw new InvalidDataException("intent_mode must be tag, auto, or decision.");
                 string? ownerUuidText = bot.Element("owner_uuid")?.Value.Trim();
@@ -90,23 +93,29 @@ namespace SecondBot.Client {
                     if (UUID.TryParse(ownerUuidText, out UUID parsedOwner) && parsedOwner != UUID.Zero)
                         ownerUuid = parsedOwner;
                     else
-                        Console.WriteLine("security: invalid owner_uuid; falling back to owner name");
+                        Console.WriteLine("security: invalid owner_uuid for "
+                            + firstname + " " + lastname
+                            + "; falling back to owner name");
+                }
+                string? Optional(string name) {
+                    string? v = bot.Element(name)?.Value.Trim();
+                    return string.IsNullOrEmpty(v) ? null : v;
                 }
                 var config = new BotConfig(
                     firstname, lastname, password,
-                    bot.Element("start")?.Value ?? "last",
+                    Optional("start") ?? "last",
                     string.Join(",", nicknames),
-                    bot.Element("home")?.Value,
-                    bot.Element("bed")?.Value,
-                    bot.Element("openai_apikey")?.Value,
-                    bot.Element("gemini_apikey")?.Value,
-                    bot.Element("gemini_model")?.Value,
-                    bot.Element("openai_model")?.Value,
-                    bot.Element("script")?.Value,
-                    bot.Element("active_group")?.Value,
+                    Optional("home"),
+                    Optional("bed"),
+                    Optional("openai_apikey"),
+                    Optional("gemini_apikey"),
+                    Optional("gemini_model"),
+                    Optional("openai_model"),
+                    Optional("script"),
+                    Optional("active_group"),
                     owner,
-                    bot.Element("data_dir")?.Value,
-                    bot.Element("first_person")?.Value,
+                    Optional("data_dir"),
+                    Optional("first_person"),
                     Lang.Normalize(bot.Element("language")?.Value),
                     intentMode, ownerUuid);
                 if (!seen.Add(config.Key)) {

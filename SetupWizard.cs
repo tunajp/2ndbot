@@ -70,6 +70,19 @@ namespace SecondBot.Client {
             Console.WriteLine(T("gemini_key_hint"));
             string geminiKey = Ask(T("gemini_key"), "");
 
+            // 必須項目が空のまま書くと起動時に弾かれる設定になるため、
+            // 書く前に止める (issue #195)。
+            if (firstname.Trim().Length == 0 || lastname.Trim().Length == 0
+                    || password.Length == 0 || nicknames.Count == 0
+                    || owner.Trim().Length == 0) {
+                Console.WriteLine("setup: required fields are empty, nothing was written.");
+                return;
+            }
+            if (ownerUuid.Trim().Length > 0
+                    && !LibreMetaverse.UUID.TryParse(ownerUuid.Trim(), out _)) {
+                Console.WriteLine("setup: owner_uuid is not a valid UUID, nothing was written.");
+                return;
+            }
             var bot = new XElement("bot",
                 new XElement("firstname", firstname),
                 new XElement("lastname", lastname),
@@ -85,12 +98,25 @@ namespace SecondBot.Client {
             if (File.Exists(path)) {
                 string backup = path + ".bak";
                 File.Copy(path, backup, true);
+                if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
+                    try {
+                        File.SetUnixFileMode(backup,
+                            UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                    } catch { }
+                }
                 Console.WriteLine(lang.Format("setup.backup", backup));
             }
-            doc.Save(path);
-            try {
-                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            } catch { }
+            // 一時ファイルへ書いて権限を絞ってから置き換える。
+            // 途中終了で秘密ファイルが壊れたり緩い権限で残ったりしない。
+            string tmpPath = path + ".tmp";
+            doc.Save(tmpPath);
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
+                try {
+                    File.SetUnixFileMode(tmpPath,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                } catch { }
+            }
+            File.Move(tmpPath, path, true);
             Console.WriteLine();
             string botDir = Path.Combine("bots", firstname + "_" + lastname);
             Directory.CreateDirectory(botDir);

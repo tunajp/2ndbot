@@ -76,7 +76,7 @@ namespace SecondBot.Client {
             if (this.saveBlocked && current == this.blockedMtime) return;
             try {
                 var loaded = CorruptJsonGuard.LoadWithRetry<TimezonesFile>(
-                    this.path, file => file.Timezones != null);
+                    this.path, file => file.Timezones != null, "Timezones");
                 this.data = loaded;
                 this.mtime = current;
                 this.saveBlocked = false;

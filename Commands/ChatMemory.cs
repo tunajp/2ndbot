@@ -69,15 +69,14 @@ namespace SecondBot.Client {
             string path = this.FilePath(uuid);
             if (File.Exists(path)) {
                 try {
-                    string json = File.ReadAllText(path);
-                    var loaded = JsonSerializer.Deserialize<ChatMemoryData>(json);
-                    // 空ファイルや null は正常な保存では起きないため、
-                    // 異常終了の痕跡として壊れたファイルと同じ扱いにする。
-                    if (loaded == null)
-                        throw new InvalidDataException("memory file is empty or null");
+                    // 外部編集の保存途中を壊れたと誤判定しないよう
+                    // 短い間隔で数回試す (issue #195)
+                    var loaded = CorruptJsonGuard.LoadWithRetry<ChatMemoryData>(
+                        path, data => true);
                     data = loaded;
                     data.Uuid = uuid.ToString();
-                    if (data.Turns == null) data.Turns = new List<ChatMemoryTurn>();
+                    data.Turns = (data.Turns ?? new List<ChatMemoryTurn>())
+                        .Where(turn => turn != null).ToList();
                     if (data.Summary == null) data.Summary = "";
                     if (data.PendingLongTimeNoSee != null) {
                         data.PendingLongTimeNoSee.Kind ??= "";
@@ -139,9 +138,12 @@ namespace SecondBot.Client {
                 string path = this.FilePath(new UUID(data.Uuid));
                 string tmpPath = path + ".tmp";
                 File.WriteAllText(tmpPath, json);
+                if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                    File.SetUnixFileMode(tmpPath,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite);
                 File.Move(tmpPath, path, true);
             } catch (Exception e) {
-                Console.WriteLine("ChatMemory save error: " + e.Message);
+                Console.WriteLine("ChatMemory save error: " + e.GetType().Name);
             }
         }
 
@@ -322,7 +324,7 @@ namespace SecondBot.Client {
                 data.Turns.RemoveRange(0, removeCount);
                 data.Summary = IntentCatalog.NeutralizeTags(newSummary.Trim());
                 this.SaveLocked(data);
-                Console.WriteLine("ChatMemory compacted: " + uuid + " summary=" + data.Summary.Length + "chars turns=" + data.Turns.Count);
+                Console.WriteLine("ChatMemory compacted: summary=" + data.Summary.Length + "chars turns=" + data.Turns.Count);
             }
         }
 

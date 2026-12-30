@@ -115,8 +115,10 @@ namespace SecondBot.Client {
 
         internal static SecuritySettings FromJson(string json) {
             var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            // null は壊れたファイル扱い。既定値へ置き換えると
+            // 前の設定で絞っていた権限が緩むため (issue #195)
             var settings = JsonSerializer.Deserialize<SecuritySettings>(json, options)
-                ?? new SecuritySettings();
+                ?? throw new InvalidDataException("security.json is null");
             if (settings.Intents is not JsonElement intents || intents.ValueKind == JsonValueKind.Null)
                 return settings;
             if (intents.ValueKind != JsonValueKind.Object) {
@@ -208,7 +210,7 @@ namespace SecondBot.Client {
     // (初回から壊れている場合は安全な既定値のまま)。
     public class SecuritySettingsStore {
         private readonly string path;
-        private DateTime loadedAt = DateTime.MinValue;
+        private readonly ConfigReloadGate reloadGate = new ConfigReloadGate();
         private SecuritySettings current = new SecuritySettings();
         private bool warnedMissingConfig = false;
 
@@ -216,8 +218,13 @@ namespace SecondBot.Client {
 
         public SecuritySettings Current {
             get {
+                DateTime mtime = DateTime.MinValue;
                 try {
                     if (!File.Exists(this.path)) {
+                        // 消されたら安全な既定値へ戻す。前の設定を
+                        // 再起動まで残さない (issue #195)
+                        this.current = new SecuritySettings();
+                        this.reloadGate.Reset();
                         // 無ければ安全な既定値で動くが、運用者が置いた設定が
                         // デプロイで消えた場合も同じ見た目になるため1回だけ警告する。
                         if (!this.warnedMissingConfig) {
@@ -226,17 +233,19 @@ namespace SecondBot.Client {
                         }
                     } else {
                         this.warnedMissingConfig = false;
-                        var mtime = File.GetLastWriteTimeUtc(this.path);
-                        if (mtime > this.loadedAt) {
+                        mtime = File.GetLastWriteTimeUtc(this.path);
+                        if (this.reloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) {
                             this.current = SecuritySettings.FromJson(
                                 File.ReadAllText(this.path));
-                            this.loadedAt = mtime;
+                            this.reloadGate.Succeeded(mtime);
                             Console.WriteLine("security: config loaded from "
                                 + Path.GetFileName(this.path));
                         }
                     }
                 } catch (Exception e) {
-                    Console.WriteLine("security.json: " + e.Message);
+                    // 壊れたまま呼ばれるたびに例外ログを連打しない (issue #195)
+                    if (this.reloadGate.Failed(mtime, DateTime.UtcNow))
+                        Console.WriteLine("security.json: " + e.GetType().Name);
                 }
                 return this.current;
             }

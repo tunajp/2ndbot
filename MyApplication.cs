@@ -472,18 +472,23 @@ namespace SecondBot.Client {
                 var times = new List<DateTime>();
                 if (System.IO.File.Exists(LoginFailureFile)) {
                     foreach (var line in System.IO.File.ReadAllLines(LoginFailureFile)) {
-                        if (long.TryParse(line.Trim(), out long ticks)) {
+                        if (long.TryParse(line.Trim(), out long ticks)
+                                && ticks >= DateTime.MinValue.Ticks
+                                && ticks <= DateTime.MaxValue.Ticks) {
                             var t = new DateTime(ticks, DateTimeKind.Utc);
-                            if (now - t < TimeSpan.FromMinutes(30)) times.Add(t);
+                            if (t <= now && now - t < TimeSpan.FromMinutes(30))
+                                times.Add(t);
                         }
                     }
                 }
                 times.Add(now);
-                System.IO.File.WriteAllLines(LoginFailureFile,
+                string tmp = LoginFailureFile + ".tmp";
+                System.IO.File.WriteAllLines(tmp,
                     times.Select(t => t.Ticks.ToString()));
+                System.IO.File.Move(tmp, LoginFailureFile, true);
                 return times.Count;
             } catch (Exception ex) {
-                Console.WriteLine("failed to record login failure: " + ex.Message);
+                Console.WriteLine("failed to record login failure: " + ex.GetType().Name);
                 return 1;
             }
         }
@@ -494,7 +499,7 @@ namespace SecondBot.Client {
                     System.IO.File.Delete(LoginFailureFile);
                 }
             } catch (Exception ex) {
-                Console.WriteLine("failed to clear login failures: " + ex.Message);
+                Console.WriteLine("failed to clear login failures: " + ex.GetType().Name);
             }
         }
         // BOT数カウンタを1回だけ減らす。減らした結果0になったら true。

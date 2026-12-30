@@ -65,7 +65,7 @@ namespace SecondBot.Client {
             if (this.saveBlocked && current == this.blockedMtime) return;
             try {
                 var loaded = CorruptJsonGuard.LoadWithRetry<NamesFile>(
-                    this.path, file => file.Names != null);
+                    this.path, file => file.Names != null, "Names");
                 this.data = loaded;
                 this.mtime = current;
                 this.saveBlocked = false;

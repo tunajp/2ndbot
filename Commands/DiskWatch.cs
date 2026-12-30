@@ -67,7 +67,7 @@ namespace SecondBot.Client {
                         logBytes, memoryBytes, warning);
                     return warning;
                 } catch (Exception ex) {
-                    Console.WriteLine("disk watch failed: " + ex.Message);
+                    Console.WriteLine("disk watch failed: " + ex.GetType().Name);
                     return null;
                 }
             }
@@ -105,8 +105,8 @@ namespace SecondBot.Client {
                 }
                 return total;
             } catch (Exception ex) {
-                Console.WriteLine("disk watch: size of " + path
-                    + " failed: " + ex.Message);
+                Console.WriteLine("disk watch: size measurement failed"
+                    + " failed: " + ex.GetType().Name);
                 return 0;
             }
         }
@@ -130,7 +130,7 @@ namespace SecondBot.Client {
                     new JsonSerializerOptions { WriteIndented = true }));
                 File.Move(tmp, filePath, true);
             } catch (Exception ex) {
-                Console.WriteLine("disk record failed: " + ex.Message);
+                Console.WriteLine("disk record failed: " + ex.GetType().Name);
             }
         }
 
