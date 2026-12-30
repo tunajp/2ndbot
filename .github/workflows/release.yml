@@ -1,12 +1,120 @@
 name: release
+
+# リリースはこのワークフローの手動実行 (Actions タブの Run workflow) だけ。
+# ボタン1つで、csproj の <Version> をタグへ合わせる自動コミット →
+# タグ打ち → Linux/Windows/mac 版 zip 作成 → Releases 公開まで行う。
+# バージョン未指定なら最新タグのパッチを1つ上げる。大きな変更のときだけ
+# version 入力に X.Y.Z を指定する。
+# 手でタグを打ってもリリースされない (csproj とずれたまま公開される
+# 経路を無くすため。版の正はタグ、csproj はタグへ自動で合わせる)。
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "バージョン (X.Y.Z)。空なら最新タグのパッチを1つ上げる"
+        required: false
+        type: string
+
 permissions:
-  contents: write
+  contents: read
+
+# リリース同士が競合しないよう直列化する (実行中は止めない)
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.tag.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: main から実行されているか確認
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::release は main ブランチから実行してください (現在: $GITHUB_REF)"
+            exit 1
+          fi
+      - name: バージョン決定と暴走防止チェック
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          latest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
+          input="$(printf '%s' "$INPUT_VERSION" | tr -d '[:space:]')"
+          input="${input#v}"
+          if [ -n "$input" ]; then
+            version="$input"
+          elif [ -n "$latest" ]; then
+            base="${latest#v}"
+            version="${base%.*}.$(( ${base##*.} + 1 ))"
+          else
+            version="$(sed -n 's:.*<Version>\([0-9][0-9.]*\)</Version>.*:\1:p' 2ndbot.csproj | head -n 1)"
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "::error::バージョンは X.Y.Z 形式で指定してください: $version"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null \
+             || [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
+            echo "::error::タグ v$version は既に存在します"
+            exit 1
+          fi
+          if [ -n "$latest" ]; then
+            newest="$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n 1)"
+            if [ "$newest" != "$version" ] || [ "$version" = "${latest#v}" ]; then
+              echo "::error::バージョン $version は最新タグ $latest より大きくしてください"
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release version: $version (latest tag: ${latest:-none})"
+      - name: csproj の Version をタグへ合わせる
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+          p = pathlib.Path("2ndbot.csproj")
+          s = p.read_text()
+          s2, n = re.subn(r"<Version>[0-9]+\.[0-9]+\.[0-9]+</Version>",
+                          f"<Version>{os.environ['VERSION']}</Version>", s, count=1)
+          if n != 1:
+              raise SystemExit("2ndbot.csproj に <Version>X.Y.Z</Version> が見つかりません")
+          p.write_text(s2)
+          PY
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: unit tests
+        run: dotnet run --project tests/2ndbot.Tests.csproj -c Release -- -trait- "Category=Integration"
+      - name: 自動コミットとタグ打ち
+        id: tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- 2ndbot.csproj; then
+            git add 2ndbot.csproj
+            git commit -m "リリース v$VERSION (csprojのVersionをタグへ合わせる)"
+          fi
+          git tag -a "v$VERSION" -m "2ndbot v$VERSION"
+          # main が進んでいたら push が失敗して止まる (競合したら再実行)
+          git push origin HEAD:main "refs/tags/v$VERSION"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
     strategy:
       matrix:
         include:
@@ -21,20 +129,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "11.0.x"
-      - name: version from tag
-        id: version
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "args=-p:Version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "args=" >> "$GITHUB_OUTPUT"
-          fi
       - name: publish
-        run: dotnet publish -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ${{ steps.version.outputs.args }} -o publish
+        # 表示はタグそのまま (Source code zip からビルドした人と一致させる)
+        run: >-
+          dotnet publish -c Release -r ${{ matrix.rid }} --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:Version=${{ needs.prepare.outputs.version }}
+          -p:InformationalVersion=${{ needs.prepare.outputs.version }}
+          -p:UseGitVersion=false
+          -o publish
       - name: zip (linux/macos)
         if: runner.os != 'Windows'
         run: cd publish && zip -r ../2ndbot-${{ matrix.rid }}.zip .
@@ -45,8 +153,25 @@ jobs:
         with:
           name: 2ndbot-${{ matrix.rid }}
           path: 2ndbot-${{ matrix.rid }}.zip
-      - name: release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+
+  release:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          files: 2ndbot-${{ matrix.rid }}.zip
+          merge-multiple: true
+      - name: Releases へ公開
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release create "v$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "v$VERSION" \
+            --generate-notes \
+            2ndbot-linux-x64.zip 2ndbot-win-x64.zip \
+            2ndbot-osx-arm64.zip 2ndbot-osx-x64.zip
