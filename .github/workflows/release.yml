@@ -108,46 +108,35 @@ jobs:
           csproj_version() {
             git show "$1:2ndbot.csproj" | sed -n 's:.*<Version>\([0-9][0-9.]*\)</Version>.*:\1:p' | head -n 1
           }
+          # リリースブランチは現在の main を土台に csproj の Version 変更だけを
+          # 載せる。古いタグのコミットをそのまま push すると、その時点との
+          # ワークフローファイルの差分まで含む push になり、GITHUB_TOKEN では
+          # workflows 権限不足で弾かれる (v2.1.9 出し直しで実際に失敗した)。
+          # タグ自体は動かさず、zip はタグのコミットから作る。
           if [ "$MODE" = "resume-tag" ]; then
-            head_sha="$(git rev-list -n 1 "v$VERSION")"
-            if [ "$(csproj_version "$head_sha")" != "$VERSION" ]; then
+            tag_sha="$(git rev-list -n 1 "v$VERSION")"
+            if [ "$(csproj_version "$tag_sha")" != "$VERSION" ]; then
               echo "::error::タグ v$VERSION の csproj の Version が $VERSION と一致しません。手で確認してください"
               exit 1
             fi
-            if git merge-base --is-ancestor "$head_sha" origin/main; then
-              # タグのコミットは既に main に入っている。PR は不要で、そのまま公開へ進む
-              echo "need_pr=false" >> "$GITHUB_OUTPUT"
-              echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
-              git checkout -q "$head_sha"
-              exit 0
-            fi
-            # タグのコミットをそのまま PR の head にする (タグは動かさない)
-            git push origin "$head_sha:refs/heads/$branch" || {
-              git fetch origin "$branch"
-              if [ "$(git rev-parse "origin/$branch")" != "$head_sha" ]; then
-                echo "::error::ブランチ $branch が別のコミットを指しています。手で確認してください"
-                exit 1
-              fi
-            }
-            echo "need_pr=true" >> "$GITHUB_OUTPUT"
-            echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
-            git checkout -q "$head_sha"
-            exit 0
           fi
-          # normal: 前回マージまで済んでタグ打ちで失敗していたら、そのコミットを再利用する
-          merged_sha="$(git log origin/main --grep="^リリース v$VERSION " --format=%H -n 1 || true)"
-          if [ -n "$merged_sha" ] && [ "$(csproj_version "$merged_sha")" = "$VERSION" ]; then
+          # main の csproj が既に合っていれば PR は不要 (マージ済みで
+          # タグ打ち・公開だけ失敗していた場合の再実行を含む)
+          if [ "$(csproj_version origin/main)" = "$VERSION" ]; then
             echo "need_pr=false" >> "$GITHUB_OUTPUT"
-            echo "head_sha=$merged_sha" >> "$GITHUB_OUTPUT"
-            git checkout -q "$merged_sha"
+            echo "head_sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+            git checkout -q origin/main
             exit 0
           fi
-          # 前回ブランチ push まで済んでいたら再利用する
+          # 前回ブランチ push まで済んでいたら再利用する。ただし差分が
+          # csproj だけであることを確認する (ワークフロー変更が混ざった
+          # ブランチは GITHUB_TOKEN で push / 更新できないため)
           if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
             git fetch origin "$branch"
             head_sha="$(git rev-parse "origin/$branch")"
-            if [ "$(csproj_version "$head_sha")" != "$VERSION" ]; then
-              echo "::error::ブランチ $branch の csproj の Version が $VERSION と一致しません。手で確認してください"
+            changed="$(git diff --name-only "origin/main...$head_sha")"
+            if [ "$(csproj_version "$head_sha")" != "$VERSION" ] || [ "$changed" != "2ndbot.csproj" ]; then
+              echo "::error::ブランチ $branch の差分が csproj の Version 変更だけではありません。手で確認してください"
               exit 1
             fi
             echo "need_pr=true" >> "$GITHUB_OUTPUT"
@@ -155,6 +144,7 @@ jobs:
             git checkout -q "$head_sha"
             exit 0
           fi
+          git checkout -q origin/main
           python3 - <<'PY'
           import os, pathlib, re
           p = pathlib.Path("2ndbot.csproj")
@@ -165,11 +155,13 @@ jobs:
               raise SystemExit("2ndbot.csproj に <Version>X.Y.Z</Version> が見つかりません")
           p.write_text(s2)
           PY
-          if git diff --quiet -- 2ndbot.csproj; then
-            echo "::error::csproj の Version が既に $VERSION です。タグも無いため手で確認してください"
+          git add 2ndbot.csproj
+          # csproj 以外が混ざっていないことを push 前に確認する
+          changed="$(git diff --cached --name-only)"
+          if [ "$changed" != "2ndbot.csproj" ]; then
+            echo "::error::リリースコミットの差分が csproj だけではありません: $changed"
             exit 1
           fi
-          git add 2ndbot.csproj
           git commit -m "リリース v$VERSION (csprojのVersionをタグへ合わせる)"
           git push origin "HEAD:refs/heads/$branch"
           echo "need_pr=true" >> "$GITHUB_OUTPUT"
