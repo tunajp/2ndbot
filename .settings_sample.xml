@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- rename to .settings.xml -->
-<bots>
+<settings>
     <bot>
         <firstname>firstname</firstname>
         <lastname>Resident</lastname>
@@ -20,14 +20,13 @@
         <active_group>NAMIDABASHI</active_group>
         <owner>ownerfirstname Resident</owner>
     </bot>
+    <!-- 2体目の例。1体だけならこの <bot> は削除する -->
     <bot>
-        <firstname>firstname</firstname>
+        <firstname>firstname2</firstname>
         <lastname>Resident</lastname>
         <password>password</password>
         <start>last</start>
-        <nickname>立川</nickname>
-        <nickname>tachikawa</nickname>
-        <nickname>bot</nickname>
+        <nickname>bot2</nickname>
         <home>San Jocoso/232/118/23</home>
         <bed>d9cfb890-8292-a9e1-bf24-c4928b9f8db3</bed>
         <openai_apikey></openai_apikey>
@@ -39,4 +38,4 @@
         <active_group>NAMIDABASHI</active_group>
         <owner>ownerfirstname Resident</owner>
     </bot>
-</bots>
+</settings>
