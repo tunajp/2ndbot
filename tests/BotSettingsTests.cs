@@ -27,6 +27,11 @@ public static class BotSettingsTests {
     public static void Run() {
         // 基本の解析と既定値
         var one = BotSettings.Parse(Xml(Bot("Alpha", "Resident")));
+        // 既存ファイルと .settings_sample.xml の <bots> ルートも受け付ける
+        Assert(BotSettings.Parse("<bots>" + Bot("Alpha", "Resident") + "</bots>").Count == 1,
+            "<bots>ルートを受け付ける");
+        AssertThrows("<config>" + Bot("Alpha", "Resident") + "</config>",
+            "未知のルートは拒否");
         Assert(one.Count == 1 && one[0].Start == "last", "既定のstartはlast");
         Assert(one[0].Key == "alpha_resident", "キーは小文字化");
         Assert(one[0].IntentMode == "tag", "意図判定は既定で追加APIを使わない");

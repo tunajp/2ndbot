@@ -64,8 +64,11 @@ namespace SecondBot.Client {
         // 現状維持する (編集途中のファイルで全員落とさないため)。
         public static List<BotConfig> Parse(string xmlText) {
             XElement xml = XElement.Parse(xmlText);
-            if (xml.Name.LocalName != "settings")
-                throw new InvalidDataException("Root element must be <settings> in .settings.xml");
+            // 既存の設定ファイルと .settings_sample.xml は <bots>、
+            // SetupWizard と samples/settings_sample.xml は <settings> を使う。
+            // どちらも正当なルートとして受け付ける。
+            if (xml.Name.LocalName != "settings" && xml.Name.LocalName != "bots")
+                throw new InvalidDataException("Root element must be <settings> or <bots> in .settings.xml");
             var result = new List<BotConfig>();
             var seen = new HashSet<string>();
             foreach (XElement bot in xml.Elements("bot")) {
