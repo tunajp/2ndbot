@@ -74,6 +74,12 @@ namespace SecondBot.Client {
             return LoginFailureKind.Unknown;
         }
 
+        // 再試行判定に使う失敗回数。ファイル側 (前回プロセス分含む) と
+        // メモリ内カウントの大きい方を使う。ファイルに書けない場合も
+        // メモリ内カウントで判定が効く (issue #200)。
+        public static int EffectiveFailureCount(int memoryCount, int fileCount) =>
+            Math.Max(memoryCount, fileCount);
+
         // 次の再試行までの待ち時間。null なら打ち切り。
         // failureCount は今回の失敗を含めた連続失敗回数 (1始まり)、
         // elapsed は最初の失敗からの経過時間。

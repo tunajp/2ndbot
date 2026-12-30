@@ -46,8 +46,21 @@ namespace SecondBot.Client {
         // 二重に指示しないための一時的な確保で、保存はしない。
         private readonly HashSet<UUID> longTimeNoSeeInFlight = new HashSet<UUID>();
         // 壊れた記憶ファイルの退避に失敗した相手。元ファイルを
-        // 上書きで消さないよう、再起動まで保存を止める (issue #182)。
+        // 上書きで消さないよう、ファイルが直されるか消えるまで
+        // 保存を止める (issue #182、修復時の合流は issue #200)。
         private readonly HashSet<UUID> saveBlocked = new HashSet<UUID>();
+        // 保存停止に入った時点の内容と壊れたファイルのmtime。
+        // 停止中に増えた会話を修復後の読み直しで消さないための基準。
+        private readonly Dictionary<UUID, ChatMemoryData> blockedSnapshot = new();
+        private readonly Dictionary<UUID, DateTime> blockedMtime = new();
+        private readonly Dictionary<UUID, string?> blockedHash = new();
+        // ファイルから読めた・保存できた相手。外部削除でキャッシュを
+        // 破棄する判定に使う (issue #200)。
+        private readonly HashSet<UUID> fileBacked = new HashSet<UUID>();
+        // Clear の世代。要約開始時の世代と完了時が違えば、消した記憶を
+        // 要約結果で復活させない (issue #200)。
+        private readonly Dictionary<UUID, long> generations = new();
+        private readonly Dictionary<UUID, long> compactionGenerations = new();
 
         public ChatMemoryStore() : this(Path.Combine(AppContext.BaseDirectory, "memory")) {
         }
@@ -63,7 +76,16 @@ namespace SecondBot.Client {
         // 呼び出し側で lockObject を保持していること
         private ChatMemoryData LoadLocked(UUID uuid) {
             if (this.cache.TryGetValue(uuid, out var cached)) {
-                return cached;
+                if (this.saveBlocked.Contains(uuid))
+                    return this.TryRecoverBlockedLocked(uuid, cached);
+                // 外部削除されたらキャッシュも破棄して空へ戻す。
+                if (this.fileBacked.Contains(uuid)
+                        && !File.Exists(this.FilePath(uuid))) {
+                    this.cache.Remove(uuid);
+                    this.fileBacked.Remove(uuid);
+                } else {
+                    return cached;
+                }
             }
             var data = new ChatMemoryData() { Uuid = uuid.ToString() };
             string path = this.FilePath(uuid);
@@ -71,18 +93,11 @@ namespace SecondBot.Client {
                 try {
                     // 外部編集の保存途中を壊れたと誤判定しないよう
                     // 短い間隔で数回試す (issue #195)
-                    var loaded = CorruptJsonGuard.LoadWithRetry<ChatMemoryData>(
-                        path, data => true);
-                    data = loaded;
-                    data.Uuid = uuid.ToString();
-                    data.Turns = (data.Turns ?? new List<ChatMemoryTurn>())
-                        .Where(turn => turn != null).ToList();
-                    if (data.Summary == null) data.Summary = "";
-                    if (data.PendingLongTimeNoSee != null) {
-                        data.PendingLongTimeNoSee.Kind ??= "";
-                        data.PendingLongTimeNoSee.Bucket ??= "";
-                        data.PendingLongTimeNoSee.DetectedAt ??= "";
-                    }
+                    // {} を空記憶と誤認しないよう必須キーを検証する。
+                    data = NormalizeLoaded(uuid,
+                        CorruptJsonGuard.LoadWithRetry<ChatMemoryData>(
+                            path, data => data.Turns != null, "Uuid"));
+                    this.fileBacked.Add(uuid);
                 } catch (Exception e) {
                     // 壊れたファイルで会話自体を止めない。ただし次の保存で
                     // 上書きして復旧の手がかりを消さないよう、元ファイルを
@@ -94,14 +109,121 @@ namespace SecondBot.Client {
                             + e.GetType().Name);
                     } catch (Exception quarantineError) {
                         this.saveBlocked.Add(uuid);
+                        this.blockedSnapshot[uuid] = CloneData(data);
+                        this.blockedMtime[uuid] = File.GetLastWriteTimeUtc(path);
+                        this.blockedHash[uuid] = CorruptJsonGuard.FileHash(path);
                         Console.WriteLine("ChatMemory load error: quarantine failed reason="
                             + quarantineError.GetType().Name
-                            + " (saving disabled for this partner until restart)");
+                            + " (saving disabled for this partner until the file is fixed or removed)");
                     }
                 }
             }
             this.cache[uuid] = data;
             return data;
+        }
+
+
+        private static ChatMemoryData CloneData(ChatMemoryData data) {
+            string json = JsonSerializer.Serialize(data);
+            return JsonSerializer.Deserialize<ChatMemoryData>(json)
+                ?? new ChatMemoryData { Uuid = data.Uuid };
+        }
+
+        private static ChatMemoryData NormalizeLoaded(UUID uuid, ChatMemoryData data) {
+            data.Uuid = uuid.ToString();
+            data.Turns = (data.Turns ?? new List<ChatMemoryTurn>())
+                .Where(turn => turn != null).ToList();
+            if (data.Summary == null) data.Summary = "";
+            if (data.PendingLongTimeNoSee != null) {
+                data.PendingLongTimeNoSee.Kind ??= "";
+                data.PendingLongTimeNoSee.Bucket ??= "";
+                data.PendingLongTimeNoSee.DetectedAt ??= "";
+            }
+            return data;
+        }
+
+        // 保存停止中にファイルが直された・消されたら、停止中に増えた
+        // 会話を修復後ファイルへ合流して保存を再開する (issue #200)。
+        // 呼び出し側で lockObject を保持していること。
+        private ChatMemoryData TryRecoverBlockedLocked(UUID uuid, ChatMemoryData cached) {
+            string path = this.FilePath(uuid);
+            if (!File.Exists(path)) {
+                this.saveBlocked.Remove(uuid);
+                this.blockedSnapshot.Remove(uuid);
+                this.blockedMtime.Remove(uuid);
+                this.blockedHash.Remove(uuid);
+                this.SaveLocked(cached);
+                return cached;
+            }
+            DateTime current = File.GetLastWriteTimeUtc(path);
+            // 保存停止中はmtime一致でも中身が変わっていれば読み直す。
+            if (this.blockedMtime.TryGetValue(uuid, out var blockedAt)
+                    && current == blockedAt
+                    && CorruptJsonGuard.FileHash(path)
+                        == (this.blockedHash.TryGetValue(uuid, out var hash)
+                            ? hash : null))
+                return cached;
+            ChatMemoryData loaded;
+            try {
+                loaded = NormalizeLoaded(uuid,
+                    CorruptJsonGuard.LoadWithRetry<ChatMemoryData>(
+                        path, data => data.Turns != null, "Uuid"));
+            } catch (Exception e) {
+                // まだ壊れている。退避できればメモリ上の記憶で再開し、
+                // できなければ新しいmtimeで保存停止を続ける。
+                try {
+                    this.QuarantineCorruptFile(uuid, path);
+                    Console.WriteLine("ChatMemory load error: quarantined corrupt file reason="
+                        + e.GetType().Name);
+                    this.saveBlocked.Remove(uuid);
+                    this.blockedSnapshot.Remove(uuid);
+                    this.blockedMtime.Remove(uuid);
+                    this.blockedHash.Remove(uuid);
+                    this.SaveLocked(cached);
+                } catch (Exception quarantineError) {
+                    this.blockedMtime[uuid] = current;
+                    this.blockedHash[uuid] = CorruptJsonGuard.FileHash(path);
+                    Console.WriteLine("ChatMemory load error: quarantine failed reason="
+                        + quarantineError.GetType().Name
+                        + " (saving disabled for this partner until the file is fixed or removed)");
+                }
+                return cached;
+            }
+            // 合流: 修復後ファイルの会話の後ろへ、停止中に増えた往復を
+            // 重複を除いて足す。要約・迎え待ちは停止中に変わっていれば
+            // メモリ側を優先する。
+            this.blockedSnapshot.TryGetValue(uuid, out var snapshot);
+            var seen = new HashSet<string>(loaded.Turns.Select(
+                t => t.Time + "\n" + t.User + "\n" + t.Assistant));
+            int merged = 0;
+            foreach (var turn in cached.Turns) {
+                string key = turn.Time + "\n" + turn.User + "\n" + turn.Assistant;
+                if (seen.Add(key)) {
+                    loaded.Turns.Add(turn);
+                    merged++;
+                }
+            }
+            if (snapshot == null || cached.Summary != snapshot.Summary)
+                loaded.Summary = cached.Summary;
+            if (cached.Name != null && cached.Name.Length > 0)
+                loaded.Name = cached.Name;
+            loaded.ManualVersionOffered = Math.Max(
+                loaded.ManualVersionOffered, cached.ManualVersionOffered);
+            string cachedPending = JsonSerializer.Serialize(cached.PendingLongTimeNoSee);
+            string snapshotPending = JsonSerializer.Serialize(snapshot?.PendingLongTimeNoSee);
+            if (cachedPending != snapshotPending)
+                loaded.PendingLongTimeNoSee = cached.PendingLongTimeNoSee;
+            this.cache[uuid] = loaded;
+            this.fileBacked.Add(uuid);
+            this.saveBlocked.Remove(uuid);
+            this.blockedSnapshot.Remove(uuid);
+            this.blockedMtime.Remove(uuid);
+            this.blockedHash.Remove(uuid);
+            if (merged > 0)
+                Console.WriteLine("ChatMemory merged " + merged
+                    + " turn(s) made while saving was blocked");
+            this.SaveLocked(loaded);
+            return loaded;
         }
 
         // 壊れた記憶ファイルを日時付きの名前へ移動し、世代上限を
@@ -112,6 +234,14 @@ namespace SecondBot.Client {
             for (int suffix = 2; File.Exists(quarantinePath); suffix++)
                 quarantinePath = path + ".corrupt-" + stamp + "-" + suffix;
             File.Move(path, quarantinePath);
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
+                try {
+                    File.SetUnixFileMode(quarantinePath,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                } catch {
+                    // 権限をそろえられなくても退避自体は成立させる
+                }
+            }
             string pattern = uuid.ToString() + ".json.corrupt-*";
             var generations = Directory.GetFiles(this.directory, pattern)
                 .OrderByDescending(file => file, StringComparer.Ordinal)
@@ -142,6 +272,8 @@ namespace SecondBot.Client {
                     File.SetUnixFileMode(tmpPath,
                         UnixFileMode.UserRead | UnixFileMode.UserWrite);
                 File.Move(tmpPath, path, true);
+                if (UUID.TryParse(data.Uuid, out var savedUuid))
+                    this.fileBacked.Add(savedUuid);
             } catch (Exception e) {
                 Console.WriteLine("ChatMemory save error: " + e.GetType().Name);
             }
@@ -281,10 +413,17 @@ namespace SecondBot.Client {
 
         public void Clear(UUID uuid) {
             lock (this.lockObject) {
+                // 世代を進め、進行中の要約が完了しても復活させない。
+                this.generations[uuid] =
+                    (this.generations.TryGetValue(uuid, out var gen) ? gen : 0) + 1;
                 this.cache.Remove(uuid);
+                this.fileBacked.Remove(uuid);
                 this.compacting.Remove(uuid);
                 this.longTimeNoSeeInFlight.Remove(uuid);
                 this.saveBlocked.Remove(uuid);
+                this.blockedSnapshot.Remove(uuid);
+                this.blockedMtime.Remove(uuid);
+                this.blockedHash.Remove(uuid);
                 try {
                     string path = this.FilePath(uuid);
                     if (File.Exists(path)) File.Delete(path);
@@ -310,6 +449,8 @@ namespace SecondBot.Client {
                 int foldCount = data.Turns.Count - KeepTurnsAfterCompaction;
                 var foldTurns = data.Turns.Take(foldCount).ToList();
                 this.compacting.Add(uuid);
+                this.compactionGenerations[uuid] =
+                    this.generations.TryGetValue(uuid, out var gen) ? gen : 0;
                 return (data.Summary, foldTurns, foldCount);
             }
         }
@@ -318,6 +459,13 @@ namespace SecondBot.Client {
         public void CompleteCompaction(UUID uuid, int foldCount, string newSummary) {
             lock (this.lockObject) {
                 this.compacting.Remove(uuid);
+                // Clear を挟んだ要約結果は捨てる (記憶を復活させない)。
+                if (this.compactionGenerations.TryGetValue(uuid, out var startedGen)) {
+                    this.compactionGenerations.Remove(uuid);
+                    long currentGen = this.generations.TryGetValue(uuid, out var gen)
+                        ? gen : 0;
+                    if (startedGen != currentGen) return;
+                }
                 var data = this.LoadLocked(uuid);
                 if (newSummary == null || newSummary.Trim().Length == 0) return;
                 int removeCount = Math.Min(foldCount, data.Turns.Count);
@@ -331,6 +479,7 @@ namespace SecondBot.Client {
         public void CancelCompaction(UUID uuid) {
             lock (this.lockObject) {
                 this.compacting.Remove(uuid);
+                this.compactionGenerations.Remove(uuid);
             }
         }
     }

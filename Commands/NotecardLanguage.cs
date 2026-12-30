@@ -35,22 +35,47 @@ namespace SecondBot.Client {
             return null;
         }
 
+        // 候補が使えるか。空・読めない候補は飛ばして同梱版へ落とす
+        // (issue #200)。中身は読まず、開けることと長さだけ見る。
+        internal static bool IsUsable(string path) {
+            try {
+                var info = new FileInfo(path);
+                if (!info.Exists || info.Length == 0) return false;
+                using var stream = new FileStream(path, FileMode.Open,
+                    FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                return stream.Length > 0;
+            } catch {
+                return false;
+            }
+        }
+
         // 渡すファイルの優先順位:
         //   日本語: BOTフォルダ notecard.txt → 同梱 samples/notecard_sample.txt
         //   英語:   BOTフォルダ notecard.en.txt → 同梱 samples/notecard_sample.en.txt
-        // 希望言語のファイルがどちらにも無ければ、もう一方の言語で代替する。
-        // 戻り値は (パス, 実際に渡す言語, BOTフォルダのものか)。無ければパス null。
+        // 空・読めない候補は飛ばす。希望言語がどちらにも無ければ
+        // もう一方の言語で代替する。戻り値は (パス, 実際に渡す言語,
+        // BOTフォルダのものか)。無ければパス null。
         internal static (string? Path, string Language, bool FromBotFolder) ResolvePath(
                 string language, string botDir, IEnumerable<string> bundledDirs) {
             foreach (string lang in new[] { language, language == "ja" ? "en" : "ja" }) {
-                string botPath = Path.Combine(botDir,
-                    lang == "ja" ? "notecard.txt" : "notecard.en.txt");
-                if (File.Exists(botPath)) return (botPath, lang, true);
-                string sample = lang == "ja" ? "notecard_sample.txt" : "notecard_sample.en.txt";
-                foreach (string dir in bundledDirs) {
-                    string bundledPath = Path.Combine(dir, sample);
-                    if (File.Exists(bundledPath)) return (bundledPath, lang, false);
-                }
+                var resolved = ResolveSameLanguage(lang, botDir, bundledDirs);
+                if (resolved.Path != null) return resolved;
+            }
+            return (null, language, false);
+        }
+
+        // 同言語だけを探す (AIガイド用。別言語の説明書を根拠にしない)。
+        internal static (string? Path, string Language, bool FromBotFolder)
+                ResolveSameLanguage(string language, string botDir,
+                    IEnumerable<string> bundledDirs) {
+            string botPath = Path.Combine(botDir,
+                language == "ja" ? "notecard.txt" : "notecard.en.txt");
+            if (IsUsable(botPath)) return (botPath, language, true);
+            string sample = language == "ja"
+                ? "notecard_sample.txt" : "notecard_sample.en.txt";
+            foreach (string dir in bundledDirs) {
+                string bundledPath = Path.Combine(dir, sample);
+                if (IsUsable(bundledPath)) return (bundledPath, language, false);
             }
             return (null, language, false);
         }

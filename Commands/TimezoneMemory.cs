@@ -43,6 +43,17 @@ namespace SecondBot.Client {
         // ファイルが直されるか消えれば次の読み直しで解除する。
         private bool saveBlocked = false;
         private DateTime blockedMtime = DateTime.MinValue;
+        private string? blockedHash = null;
+        // ファイルが存在したことがあるか (外部削除の検知用) と、
+        // 退避・削除で意図的に無い状態か (外部削除と区別する)。
+        private bool fileSeen = false;
+        private bool expectMissing = false;
+        // 停止解除で即保存したファイルのハッシュ。これと同じ間は
+        // 自分の保存なので合流完了にせず snapshot を保持する。
+        private string? pendingMergeSavedHash = null;
+        // 保存停止に入った時点の内容。停止中の変更を修復後の
+        // 読み直しで消さないよう差分合流の基準にする (issue #200)。
+        private Dictionary<string, TimezoneEntry>? blockedSnapshot = null;
 
         public TimezoneMemoryStore(string memoryDirectory) {
             this.path = Path.Combine(memoryDirectory, "timezones.json");
@@ -67,19 +78,60 @@ namespace SecondBot.Client {
 
         private void ReloadLocked() {
             if (!File.Exists(this.path)) {
-                // 壊れたファイルが消されたら保存停止を解除する
-                this.saveBlocked = false;
+                if (this.saveBlocked) {
+                    // 壊れたファイルが消されたら保存停止を解除し、メモリ
+                    // 内容を即保存する。snapshot は合流完了 (次に外部
+                    // ファイルを読み込む) まで保持し、その後の復元で
+                    // 停止中の変更が消えないようにする (issue #200)。
+                    this.saveBlocked = false;
+                    this.blockedHash = null;
+                    this.expectMissing = true;
+                    this.SaveLocked();
+                } else if (this.fileSeen && !this.expectMissing) {
+                    // 通常時の外部削除はメモリも空へ戻す (issue #200)。
+                    this.data = new TimezonesFile();
+                    this.mtime = DateTime.MinValue;
+                    this.fileSeen = false;
+                    this.expectMissing = true;
+                    this.blockedSnapshot = null;
+                    this.pendingMergeSavedHash = null;
+                }
                 return;
             }
+            this.expectMissing = false;
+            this.fileSeen = true;
             DateTime current = File.GetLastWriteTimeUtc(this.path);
-            if (current == this.mtime) return;
-            if (this.saveBlocked && current == this.blockedMtime) return;
+            if (!this.saveBlocked && current == this.mtime) {
+                if (this.blockedSnapshot == null) return;
+                if (CorruptJsonGuard.FileHash(this.path)
+                        == this.pendingMergeSavedHash) return;
+            }
+            // 保存停止中はmtime一致でも中身が変わっていれば読み直す。
+            // 同じ内容なら再試行しない (退避の連打・ログ連打防止)。
+            if (this.saveBlocked && current == this.blockedMtime
+                    && CorruptJsonGuard.FileHash(this.path) == this.blockedHash)
+                return;
             try {
                 var loaded = CorruptJsonGuard.LoadWithRetry<TimezonesFile>(
                     this.path, file => file.Timezones != null, "Timezones");
+                loaded.Timezones = CorruptJsonGuard.NormalizeKeys(loaded.Timezones);
+                int merged = 0;
+                if (this.blockedSnapshot != null) {
+                    merged = CorruptJsonGuard.MergePendingChanges(
+                        this.blockedSnapshot, this.data.Timezones,
+                        loaded.Timezones);
+                    this.blockedSnapshot = null;
+                    this.pendingMergeSavedHash = null;
+                }
                 this.data = loaded;
                 this.mtime = current;
                 this.saveBlocked = false;
+                this.blockedHash = null;
+                if (merged > 0) {
+                    Console.WriteLine("TimezoneMemory merged " + merged
+                        + " change(s) made while saving was blocked");
+                    this.SaveLocked();
+                }
             } catch (Exception e) {
                 // 壊れたまま保存で上書きしないよう退避する。退避でき
                 // なければ、ファイルが直されるか消えるまで保存を止める。
@@ -87,9 +139,17 @@ namespace SecondBot.Client {
                         this.path, "TimezoneMemory", e.GetType().Name)) {
                     this.mtime = DateTime.MinValue;
                     this.saveBlocked = false;
+                    this.blockedHash = null;
+                    this.expectMissing = true;
+                    // メモリ内容を即保存し、snapshot は復元合流まで保持する。
+                    this.SaveLocked();
                 } else {
+                    if (!this.saveBlocked)
+                        this.blockedSnapshot = CorruptJsonGuard.CloneDictionary(
+                            this.data.Timezones);
                     this.saveBlocked = true;
                     this.blockedMtime = current;
+                    this.blockedHash = CorruptJsonGuard.FileHash(this.path);
                 }
             }
         }
@@ -109,6 +169,11 @@ namespace SecondBot.Client {
                 }
                 File.Move(tmpPath, this.path, true);
                 this.mtime = File.GetLastWriteTimeUtc(this.path);
+                this.fileSeen = true;
+                this.expectMissing = false;
+                if (this.blockedSnapshot != null)
+                    this.pendingMergeSavedHash =
+                        CorruptJsonGuard.FileHash(this.path);
             } catch (Exception e) {
                 Console.WriteLine("TimezoneMemory save error: " + e.GetType().Name);
             }

@@ -195,6 +195,7 @@ namespace SecondBot.Client {
         MeCabIpaDicTagger tagger;
 
         private Dictionary<string, List<string>> commandDic = new Dictionary<string, List<string>>();
+        private int commandDicLangVersion = -1;
         private Dictionary<string, List<string>> danceDic = new Dictionary<string, List<string>>();
 
         ChatMode chatMode; // 0:指名モード 1:全レス
@@ -281,51 +282,7 @@ namespace SecondBot.Client {
 
             this.tagger = MeCabIpaDicTagger.Create();
 
-            // コマンド判定キーワードは言語ファイル (lang/*.json の commands)。
-            // 日本語分と選択言語分がマージされるので両方効く。
-            commandDic.Add("helpCommand", this.lang.Keywords("helpCommand"));
-            // 説明書の言語明示要求は通常の manual より先に判定する
-            // ("manual in english" が manualCommand に吸われないように)。
-            commandDic.Add("manualJaCommand", this.lang.Keywords("manualJaCommand"));
-            commandDic.Add("manualEnCommand", this.lang.Keywords("manualEnCommand"));
-            commandDic.Add("manualCommand", this.lang.Keywords("manualCommand"));
-            // 話題提供した記事のリンク要求 (「リンクちょうだい」等)。
-            commandDic.Add("linkCommand", this.lang.Keywords("linkCommand"));
-            commandDic.Add("galmojiConvCommand", this.lang.Keywords("galmojiConvCommand"));
-            commandDic.Add("galmojiCommand", this.lang.Keywords("galmojiCommand"));
-            commandDic.Add("sitCommand", this.lang.Keywords("sitCommand"));
-            commandDic.Add("touchCommand", this.lang.Keywords("touchCommand"));
-            commandDic.Add("restCommand", this.lang.Keywords("restCommand"));
-            commandDic.Add("standCommand", this.lang.Keywords("standCommand"));
-            commandDic.Add("followCommand", this.lang.Keywords("followCommand"));
-            commandDic.Add("stopCommand", this.lang.Keywords("stopCommand"));
-            commandDic.Add("teleportCommand", this.lang.Keywords("teleportCommand"));
-            commandDic.Add("exitCommand", this.lang.Keywords("exitCommand"));
-            commandDic.Add("groupCommand", this.lang.Keywords("groupCommand"));
-            commandDic.Add("gotoHomeCommand", this.lang.Keywords("gotoHomeCommand"));
-            commandDic.Add("chatModeCommand", this.lang.Keywords("chatModeCommand"));
-            commandDic.Add("whereCommand", this.lang.Keywords("whereCommand"));
-            commandDic.Add("channelChatCommand", this.lang.Keywords("channelChatCommand"));
-            commandDic.Add("buttonClickCommand", this.lang.Keywords("buttonClickCommand"));
-            commandDic.Add("forwardCommand", this.lang.Keywords("forwardCommand"));
-            commandDic.Add("backCommand", this.lang.Keywords("backCommand"));
-            commandDic.Add("rightCommand", this.lang.Keywords("rightCommand"));
-            commandDic.Add("leftCommand", this.lang.Keywords("leftCommand"));
-            commandDic.Add("loiterCommand", this.lang.Keywords("loiterCommand"));
-            commandDic.Add("patrolPauseCommand", this.lang.Keywords("patrolPauseCommand"));
-            commandDic.Add("patrolResumeCommand", this.lang.Keywords("patrolResumeCommand"));
-            commandDic.Add("randomCommand", this.lang.Keywords("randomCommand"));
-            commandDic.Add("animListCommand", this.lang.Keywords("animListCommand"));
-            commandDic.Add("animCommand", this.lang.Keywords("animCommand"));
-            commandDic.Add("danceCommand", this.lang.Keywords("danceCommand"));
-            commandDic.Add("itemListCommand", this.lang.Keywords("itemListCommand"));
-            commandDic.Add("attachCommand", this.lang.Keywords("attachCommand"));
-            commandDic.Add("detachCommand", this.lang.Keywords("detachCommand"));
-            commandDic.Add("inventoryCommand", this.lang.Keywords("inventoryCommand"));
-            commandDic.Add("appearanceCommand", this.lang.Keywords("appearanceCommand"));
-            commandDic.Add("shootCommand", this.lang.Keywords("shootCommand"));
-            commandDic.Add("debugCommand", this.lang.Keywords("debugCommand"));
-            commandDic.Add("versionCommand", this.lang.Keywords("versionCommand"));
+            this.BuildCommandDic();
 
             this.danceDic = this.botData.LoadDances();
 
@@ -468,10 +425,10 @@ namespace SecondBot.Client {
         string LoginFailureFile =>
             System.IO.Path.Combine(this.botData.DirectoryPath, "login-failures.txt");
 
-        int RecordLoginFailure() {
+        int RecordLoginFailure(int memoryCount) {
+            var now = DateTime.UtcNow;
+            var times = new List<DateTime>();
             try {
-                var now = DateTime.UtcNow;
-                var times = new List<DateTime>();
                 if (System.IO.File.Exists(LoginFailureFile)) {
                     foreach (var line in System.IO.File.ReadAllLines(LoginFailureFile)) {
                         if (long.TryParse(line.Trim(), out long ticks)
@@ -488,10 +445,12 @@ namespace SecondBot.Client {
                 System.IO.File.WriteAllLines(tmp,
                     times.Select(t => t.Ticks.ToString()));
                 System.IO.File.Move(tmp, LoginFailureFile, true);
-                return times.Count;
+                return LoginRetry.EffectiveFailureCount(memoryCount, times.Count);
             } catch (Exception ex) {
                 Console.WriteLine("failed to record login failure: " + ex.GetType().Name);
-                return 1;
+                // 書けなくても読めた分とメモリ内カウントで判定する。
+                return LoginRetry.EffectiveFailureCount(
+                    memoryCount, times.Count + 1);
             }
         }
 
@@ -521,10 +480,13 @@ namespace SecondBot.Client {
             var now = DateTime.UtcNow;
             if (this.loginFailureCount == 0) this.firstLoginFailureUtc = now;
             this.loginFailureCount += 1;
-            int failures30Min = RecordLoginFailure();
+            int failures30Min = RecordLoginFailure(this.loginFailureCount);
+            // ファイル側件数も再試行判定に使う (再起動を挟んだ連続失敗対策)。
+            int effectiveFailures = LoginRetry.EffectiveFailureCount(
+                this.loginFailureCount, failures30Min);
             var kind = LoginRetry.Classify(message);
             TimeSpan? delay = LoginRetry.NextDelay(
-                kind, this.loginFailureCount, now - this.firstLoginFailureUtc);
+                kind, effectiveFailures, now - this.firstLoginFailureUtc);
             if (delay == null) {
                 Console.WriteLine(
                     $"login retry: giving up after {this.loginFailureCount} failures"
@@ -858,7 +820,58 @@ namespace SecondBot.Client {
                 }
             }
         }
+        // コマンド判定キーワード表。言語ファイルが再読み込みされたら
+        // 作り直す (issue #200)。
+        void BuildCommandDic() {
+            var dic = new Dictionary<string, List<string>>();
+            dic.Add("helpCommand", this.lang.Keywords("helpCommand"));
+            dic.Add("manualJaCommand", this.lang.Keywords("manualJaCommand"));
+            dic.Add("manualEnCommand", this.lang.Keywords("manualEnCommand"));
+            dic.Add("manualCommand", this.lang.Keywords("manualCommand"));
+            dic.Add("linkCommand", this.lang.Keywords("linkCommand"));
+            dic.Add("galmojiConvCommand", this.lang.Keywords("galmojiConvCommand"));
+            dic.Add("galmojiCommand", this.lang.Keywords("galmojiCommand"));
+            dic.Add("sitCommand", this.lang.Keywords("sitCommand"));
+            dic.Add("touchCommand", this.lang.Keywords("touchCommand"));
+            dic.Add("restCommand", this.lang.Keywords("restCommand"));
+            dic.Add("standCommand", this.lang.Keywords("standCommand"));
+            dic.Add("followCommand", this.lang.Keywords("followCommand"));
+            dic.Add("stopCommand", this.lang.Keywords("stopCommand"));
+            dic.Add("teleportCommand", this.lang.Keywords("teleportCommand"));
+            dic.Add("exitCommand", this.lang.Keywords("exitCommand"));
+            dic.Add("groupCommand", this.lang.Keywords("groupCommand"));
+            dic.Add("gotoHomeCommand", this.lang.Keywords("gotoHomeCommand"));
+            dic.Add("chatModeCommand", this.lang.Keywords("chatModeCommand"));
+            dic.Add("whereCommand", this.lang.Keywords("whereCommand"));
+            dic.Add("channelChatCommand", this.lang.Keywords("channelChatCommand"));
+            dic.Add("buttonClickCommand", this.lang.Keywords("buttonClickCommand"));
+            dic.Add("forwardCommand", this.lang.Keywords("forwardCommand"));
+            dic.Add("backCommand", this.lang.Keywords("backCommand"));
+            dic.Add("rightCommand", this.lang.Keywords("rightCommand"));
+            dic.Add("leftCommand", this.lang.Keywords("leftCommand"));
+            dic.Add("loiterCommand", this.lang.Keywords("loiterCommand"));
+            dic.Add("patrolPauseCommand", this.lang.Keywords("patrolPauseCommand"));
+            dic.Add("patrolResumeCommand", this.lang.Keywords("patrolResumeCommand"));
+            dic.Add("randomCommand", this.lang.Keywords("randomCommand"));
+            dic.Add("animListCommand", this.lang.Keywords("animListCommand"));
+            dic.Add("animCommand", this.lang.Keywords("animCommand"));
+            dic.Add("danceCommand", this.lang.Keywords("danceCommand"));
+            dic.Add("itemListCommand", this.lang.Keywords("itemListCommand"));
+            dic.Add("attachCommand", this.lang.Keywords("attachCommand"));
+            dic.Add("detachCommand", this.lang.Keywords("detachCommand"));
+            dic.Add("inventoryCommand", this.lang.Keywords("inventoryCommand"));
+            dic.Add("appearanceCommand", this.lang.Keywords("appearanceCommand"));
+            dic.Add("shootCommand", this.lang.Keywords("shootCommand"));
+            dic.Add("debugCommand", this.lang.Keywords("debugCommand"));
+            dic.Add("versionCommand", this.lang.Keywords("versionCommand"));
+            this.commandDic = dic;
+            this.commandDicLangVersion = this.lang.Version;
+        }
+
         bool commandSearch(UUID fromUUID, string fromName, string message ,int type) {
+            this.lang.ReloadIfChanged();
+            if (this.lang.Version != this.commandDicLangVersion)
+                this.BuildCommandDic();
             var match = LegacyCommandMatcher.Match(message, this.nicknames, this.commandDic);
             if (match == null) return false;
             if (!LegacyCommandMatcher.ValidArguments(match)) {

@@ -119,7 +119,8 @@ internal static class ConfigReloadGateTests {
         }
     }
 
-    // 設定ファイルが消えたら既定値へ戻る (前の設定を残さない)
+    // security.json は読めた後に消えたら前設定を保持する (issue #200)。
+    // friends.json の削除反映は従来どおり。
     static void TestDeletionResetsToDefaults() {
         string dir = Path.Combine(Path.GetTempPath(),
             "2ndbot-configgate-test-" + Guid.NewGuid().ToString("N"));
@@ -130,8 +131,8 @@ internal static class ConfigReloadGateTests {
             var store = new SecuritySettingsStore(path);
             Check(store.Current.DailyApiLimitValue == 123, "loaded before deletion");
             File.Delete(path);
-            Check(store.Current.DailyApiLimitValue == 400,
-                "deleted security.json should reset to safe defaults");
+            Check(store.Current.DailyApiLimitValue == 123,
+                "deleted security.json should keep previous settings");
 
             string friendsPath = Path.Combine(dir, "friends.json");
             var shared = new SharedMemoryStore(dir);

@@ -12,16 +12,24 @@ namespace SecondBot.Client {
         string? lastLogError;
         string userDirectory;
         public Logger(string username, string? logDirectory = null) {
-            if (username.Contains("..")) {
-                Console.WriteLine("error...contains \"..\"");
-                Environment.Exit(0);
-            }
-            this.userDirectory = username;
+            // ".." 等でプロセスを終了させない。フォルダ名として安全な形へ
+            // 置き換えて続行する (issue #200)。
+            this.userDirectory = SanitizeDirectoryName(username);
             string logDir = logDirectory ?? Constants.LOGDIR;
             this.mkdir(logDir);
             this.userDirectory = logDir + Path.DirectorySeparatorChar + this.userDirectory + Path.DirectorySeparatorChar;
             this.mkdir(this.userDirectory);
         }
+        internal static string SanitizeDirectoryName(string? name) {
+            string cleaned = (name ?? "").Trim();
+            cleaned = cleaned.Replace("..", "__")
+                .Replace("/", "_").Replace("\\", "_");
+            foreach (char c in Path.GetInvalidFileNameChars())
+                cleaned = cleaned.Replace(c, '_');
+            if (cleaned.Length == 0 || cleaned == ".") cleaned = "unknown";
+            return cleaned;
+        }
+
         void mkdir(string dir) {
             if (!Directory.Exists(dir)) {
                 Directory.CreateDirectory(dir);
@@ -42,10 +50,17 @@ namespace SecondBot.Client {
         void AppendLine(string filename, string line) {
             lock (this.logLock) {
                 try {
+                    // ログフォルダが消されていたら再作成して復旧する。
+                    string? directory = Path.GetDirectoryName(filename);
+                    if (!string.IsNullOrEmpty(directory))
+                        Directory.CreateDirectory(directory);
                     RotateIfNeeded(filename);
                     using (StreamWriter writer = new StreamWriter(filename, true)) {
                         writer.WriteLine(line);
                     }
+                    // 成功したらエラー抑制状態をリセットし、次に失敗したら
+                    // 改めて1回ログに出るようにする。
+                    this.lastLogError = null;
                 } catch (Exception e) {
                     // 権限・ディスク満杯で1行ごとにスタックトレースを
                     // 連打しない (issue #195)
@@ -66,7 +81,7 @@ namespace SecondBot.Client {
                 if (File.Exists(src)) File.Move(src, filename + "." + (gen + 1));
             }
             File.Move(filename, filename + ".1");
-            Console.WriteLine("log rotated: " + filename);
+            Console.WriteLine("log rotated: " + Path.GetFileName(filename));
         }
         void Logging(string message) {
             this.AppendLine(this.userDirectory + Constants.LOGFILE, message);
@@ -80,7 +95,8 @@ namespace SecondBot.Client {
                 Console.WriteLine("error...contains \"..\"");
                 return;
             }
-            this.AppendLine(this.userDirectory + from + ".txt",
+            this.AppendLine(this.userDirectory
+                + SanitizeDirectoryName(from) + ".txt",
                 DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss") + ":" + message);
         }
     }

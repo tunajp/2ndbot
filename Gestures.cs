@@ -22,28 +22,30 @@ namespace SecondBot.Client {
 
         private void ReloadIfChanged() {
             DateTime mtime = DateTime.MinValue;
+            long size = -1;
             try {
-                if (!File.Exists(this.path)) {
+                var stat = ConfigReloadGate.Stat(this.path);
+                if (stat == null) {
                     this.reactions = new();
                     this.random = new();
                     this.praiseGesture = null;
                     this.reloadGate.Reset();
                     return;
                 }
-                mtime = File.GetLastWriteTimeUtc(this.path);
-                if (!this.reloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) return;
+                (mtime, size) = stat.Value;
+                if (!this.reloadGate.ShouldAttempt(mtime, size, DateTime.UtcNow)) return;
                 using var doc = JsonDocument.Parse(File.ReadAllText(this.path));
                 var root = doc.RootElement;
                 var newReactions = new List<(string, UUID)>();
                 // 不正な1件で全体を拒否せず、その件だけ捨てる (issue #195)
-                if (root.TryGetProperty("Reactions", out var rs)
+                if (TryGetPropertyIgnoreCase(root, "Reactions", out var rs)
                         && rs.ValueKind == JsonValueKind.Array) {
                     foreach (var r in rs.EnumerateArray()) {
                         if (r.ValueKind != JsonValueKind.Object) continue;
-                        string kw = r.TryGetProperty("Keyword", out var kwEl)
+                        string kw = TryGetPropertyIgnoreCase(r, "Keyword", out var kwEl)
                             && kwEl.ValueKind == JsonValueKind.String
                             ? kwEl.GetString() ?? "" : "";
-                        string g = r.TryGetProperty("Gesture", out var gEl)
+                        string g = TryGetPropertyIgnoreCase(r, "Gesture", out var gEl)
                             && gEl.ValueKind == JsonValueKind.String
                             ? gEl.GetString() ?? "" : "";
                         if (kw.Length > 0 && UUID.TryParse(g, out var uuid)
@@ -52,7 +54,7 @@ namespace SecondBot.Client {
                     }
                 }
                 var newRandom = new List<UUID>();
-                if (root.TryGetProperty("Random", out var rnd)
+                if (TryGetPropertyIgnoreCase(root, "Random", out var rnd)
                         && rnd.ValueKind == JsonValueKind.Array) {
                     foreach (var r in rnd.EnumerateArray()) {
                         if (r.ValueKind == JsonValueKind.String
@@ -65,17 +67,36 @@ namespace SecondBot.Client {
                 this.reactions = newReactions;
                 this.random = newRandom;
                 this.praiseGesture = newPraise;
-                this.reloadGate.Succeeded(mtime);
+                this.reloadGate.Succeeded(mtime, size);
+                Console.WriteLine("gestures: config loaded reactions="
+                    + newReactions.Count + " random=" + newRandom.Count
+                    + " praise=" + (newPraise != null ? "yes" : "no"));
             } catch (Exception e) {
-                if (this.reloadGate.Failed(mtime, DateTime.UtcNow))
+                if (this.reloadGate.Failed(mtime, size, DateTime.UtcNow))
                     Console.WriteLine("gestures.json: " + e.GetType().Name);
             }
         }
 
         // キーワードに当たったらジェスチャーを出して true（以降のコマンド処理は止める）。
+        // キーの大小文字は問わない (reactions / REACTIONS 等も読む)。
+        internal static bool TryGetPropertyIgnoreCase(
+                JsonElement obj, string name, out JsonElement value) {
+            if (obj.ValueKind == JsonValueKind.Object) {
+                foreach (var prop in obj.EnumerateObject()) {
+                    if (prop.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) {
+                        value = prop.Value;
+                        return true;
+                    }
+                }
+            }
+            value = default;
+            return false;
+        }
+
         public bool TryReact(GridClient client, string message) {
             this.ReloadIfChanged();
-            foreach (var (keyword, gesture) in this.reactions) {
+            var reactions = this.reactions;
+            foreach (var (keyword, gesture) in reactions) {
                 if (message.Contains(keyword)) {
                     Thread.Sleep(1000);
                     _ = client.Self.PlayGestureAsync(gesture);
@@ -88,7 +109,7 @@ namespace SecondBot.Client {
         // PraiseGesture の読み取り。未設定・ゼロUUID・不正値・文字列以外は
         // null (フォールバック) に倒す。UUIDそのものはログに出さない。
         internal static UUID? ParsePraiseGesture(JsonElement root) {
-            if (!root.TryGetProperty("PraiseGesture", out var value)) return null;
+            if (!TryGetPropertyIgnoreCase(root, "PraiseGesture", out var value)) return null;
             if (value.ValueKind != JsonValueKind.String) return null;
             string text = value.GetString() ?? "";
             if (!UUID.TryParse(text, out var uuid)) return null;
@@ -101,26 +122,31 @@ namespace SecondBot.Client {
         // 始まっているものとみなして待たない。
         public async Task<bool> TryPlayPraiseAsync(GridClient client) {
             this.ReloadIfChanged();
-            if (this.praiseGesture == null) return false;
+            var praise = this.praiseGesture;
+            if (praise == null) return false;
             try {
-                Task play = client.Self.PlayGestureAsync(this.praiseGesture.Value);
+                Task play = client.Self.PlayGestureAsync(praise.Value);
                 Task finished = await Task.WhenAny(play, Task.Delay(3000));
                 if (finished == play && play.IsFaulted) {
                     Console.WriteLine("praise gesture failed: "
-                        + (play.Exception?.InnerException?.Message ?? "unknown"));
+                        + (play.Exception?.InnerException?.GetType().Name ?? "unknown"));
                     return false;
                 }
                 return true;
             } catch (Exception e) {
-                Console.WriteLine("praise gesture failed: " + e.Message);
+                Console.WriteLine("praise gesture failed: " + e.GetType().Name);
                 return false;
             }
         }
 
         public void PlayRandom(GridClient client, int num) {
             this.ReloadIfChanged();
-            if (this.random.Count == 0) return;
-            _ = client.Self.PlayGestureAsync(this.random[Math.Abs(num) % this.random.Count]);
+            var random = this.random;
+            if (random.Count == 0) return;
+            // 再読み込みで差し替わっても添字が範囲外にならないよう
+            // ローカル参照で見る。int.MinValue の Math.Abs 例外も避ける。
+            int index = (int)(Math.Abs((long)num) % random.Count);
+            _ = client.Self.PlayGestureAsync(random[index]);
         }
     }
 }

@@ -73,16 +73,18 @@ namespace SecondBot.Client {
         public GreetConfig Current {
             get {
                 DateTime currentMtime = DateTime.MinValue;
+                long size = -1;
                 try {
-                    if (!File.Exists(this.path)) {
+                    var stat = ConfigReloadGate.Stat(this.path);
+                    if (stat == null) {
                         this.current = new GreetConfig();
                         this.reloadGate.Reset();
                         return this.current;
                     }
-                    currentMtime = File.GetLastWriteTimeUtc(this.path);
-                    if (this.reloadGate.ShouldAttempt(currentMtime, DateTime.UtcNow)) {
+                    (currentMtime, size) = stat.Value;
+                    if (this.reloadGate.ShouldAttempt(currentMtime, size, DateTime.UtcNow)) {
                         this.current = GreetConfig.FromJson(File.ReadAllText(this.path));
-                        this.reloadGate.Succeeded(currentMtime);
+                        this.reloadGate.Succeeded(currentMtime, size);
                         Console.WriteLine("greet: config loaded mode=" + this.current.Mode
                             + " target=" + (this.current.Anyone ? "anyone" : "known")
                             + " distance=" + this.current.DistanceMeters + "m"
@@ -93,7 +95,7 @@ namespace SecondBot.Client {
                     // 再試行はゲートの間隔で、書き込み途中の一時失敗でも
                     // ファイルが変わらなくても復旧できる (issue #195)。
                     this.current = new GreetConfig();
-                    if (this.reloadGate.Failed(currentMtime, DateTime.UtcNow))
+                    if (this.reloadGate.Failed(currentMtime, size, DateTime.UtcNow))
                         Console.WriteLine("greet: config load failed, disabled: " + ex.GetType().Name);
                 }
                 return this.current;
@@ -110,44 +112,106 @@ namespace SecondBot.Client {
         Dictionary<string, DateTime> entries = new();
         public DateTime LastGreetAt = DateTime.MinValue;
         bool loaded;
+        // 最後に正常に読んだ (または自分で保存した) ファイルのmtime。
+        // 外部編集を検知して読み直すために持つ (issue #200)。
+        DateTime loadedMtime = DateTime.MinValue;
         // 壊れたファイルの退避に失敗した間は保存を止める。
         // ファイルが直されるか消えれば次の読み直しで解除する。
         bool saveBlocked;
         DateTime blockedMtime = DateTime.MinValue;
+        string? blockedHash = null;
+        string? pendingMergeSavedHash = null;
+        // 保存停止に入った時点の履歴。停止中の記録を修復後の
+        // 読み直しで消さないよう差分合流の基準にする (issue #200)。
+        Dictionary<string, DateTime>? blockedSnapshot = null;
+        // 退避でファイルが消えた状態。外部削除と区別し、メモリ上の
+        // 履歴を消さないために持つ。
+        bool expectMissing;
 
         public GreetHistory(string path) { this.path = path; }
 
         void Load() {
-            if (this.loaded && !this.saveBlocked) return;
             if (!File.Exists(this.path)) {
-                // 壊れたファイルが消されたら保存停止を解除する
-                this.loaded = true;
-                this.saveBlocked = false;
+                if (this.saveBlocked) {
+                    // 壊れたファイルが消されたら保存停止を解除し、メモリ
+                    // 内容を即保存する。snapshot は復元合流まで保持する。
+                    this.saveBlocked = false;
+                    this.blockedHash = null;
+                    this.loaded = true;
+                    this.expectMissing = true;
+                    this.SaveEntries();
+                } else if (this.loaded && !this.expectMissing) {
+                    // 外部で削除されたら履歴も空へ戻す (issue #200)
+                    this.entries.Clear();
+                    this.LastGreetAt = DateTime.MinValue;
+                    this.loadedMtime = DateTime.MinValue;
+                    this.expectMissing = true;
+                    this.blockedSnapshot = null;
+                    this.pendingMergeSavedHash = null;
+                } else {
+                    this.loaded = true;
+                }
                 return;
             }
             DateTime current = File.GetLastWriteTimeUtc(this.path);
-            if (this.saveBlocked && current == this.blockedMtime) return;
+            if (this.loaded && !this.saveBlocked && current == this.loadedMtime) {
+                if (this.blockedSnapshot == null) return;
+                if (CorruptJsonGuard.FileHash(this.path)
+                        == this.pendingMergeSavedHash) return;
+            }
+            // 保存停止中はmtime一致でも中身が変わっていれば読み直す。
+            if (this.saveBlocked && current == this.blockedMtime
+                    && CorruptJsonGuard.FileHash(this.path) == this.blockedHash)
+                return;
             this.loaded = true;
             try {
                 var raw = CorruptJsonGuard.LoadWithRetry<Dictionary<string, string>>(
                     this.path, file => file.Values.All(v => v != null));
+                var parsed = new Dictionary<string, DateTime>();
                 foreach (var kv in raw) {
                     if (DateTime.TryParse(kv.Value, null,
                             System.Globalization.DateTimeStyles.RoundtripKind, out var at)) {
-                        this.entries[kv.Key] = at;
-                        if (at > this.LastGreetAt) this.LastGreetAt = at;
+                        // キーUUIDは小文字へ正規化し、重複は新しい方を残す
+                        string key = kv.Key.ToLowerInvariant();
+                        if (!parsed.TryGetValue(key, out var existing) || at > existing)
+                            parsed[key] = at;
                     }
                 }
+                int merged = 0;
+                if (this.blockedSnapshot != null) {
+                    merged = CorruptJsonGuard.MergePendingChanges(
+                        this.blockedSnapshot, this.entries, parsed);
+                    this.blockedSnapshot = null;
+                    this.pendingMergeSavedHash = null;
+                }
+                this.entries = parsed;
+                this.LastGreetAt = parsed.Count > 0
+                    ? parsed.Values.Max() : DateTime.MinValue;
                 this.saveBlocked = false;
+                this.blockedHash = null;
+                this.loadedMtime = current;
+                this.expectMissing = false;
+                if (merged > 0) {
+                    Console.WriteLine("greet: merged " + merged
+                        + " history change(s) made while saving was blocked");
+                    this.SaveEntries();
+                }
             } catch (Exception e) {
-                // 壊れたまま保存で上書きしないよう退避する。退避でき
-                // なければ、ファイルが直されるか消えるまで保存を止める。
                 if (CorruptJsonGuard.TryQuarantine(
                         this.path, "GreetHistory", e.GetType().Name)) {
                     this.saveBlocked = false;
+                    this.blockedHash = null;
+                    this.loadedMtime = DateTime.MinValue;
+                    this.expectMissing = true;
+                    // メモリ内容を即保存し、snapshot は復元合流まで保持する。
+                    this.SaveEntries();
                 } else {
+                    if (!this.saveBlocked)
+                        this.blockedSnapshot =
+                            new Dictionary<string, DateTime>(this.entries);
                     this.saveBlocked = true;
                     this.blockedMtime = current;
+                    this.blockedHash = CorruptJsonGuard.FileHash(this.path);
                 }
             }
         }
@@ -178,6 +242,10 @@ namespace SecondBot.Client {
                 this.Load();
                 if (this.saveBlocked) return;
             }
+            this.SaveEntries();
+        }
+
+        void SaveEntries() {
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(this.path)!);
                 string tmp = this.path + ".tmp";
@@ -187,6 +255,11 @@ namespace SecondBot.Client {
                 if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
                     File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
                 File.Move(tmp, this.path, true);
+                this.loadedMtime = File.GetLastWriteTimeUtc(this.path);
+                this.expectMissing = false;
+                if (this.blockedSnapshot != null)
+                    this.pendingMergeSavedHash =
+                        CorruptJsonGuard.FileHash(this.path);
             } catch (Exception ex) {
                 Console.WriteLine("greet: history save failed: " + ex.GetType().Name);
             }

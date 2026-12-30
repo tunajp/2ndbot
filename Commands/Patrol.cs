@@ -99,8 +99,9 @@ namespace SecondBot.Client {
         // 場所リストとしては使う。座標が不正な場所は除く。
         public IReadOnlyList<KnownPlace> KnownPlaces() {
             this.ReloadConfig();
+            var config = this.config;
             var places = new List<KnownPlace>();
-            foreach (var place in this.config.Places) {
+            foreach (var place in config.Places) {
                 if (!place.Askable) continue;
                 string destination = place.Sim.Trim() + "/"
                     + place.X.ToString(CultureInfo.InvariantCulture) + "/"
@@ -137,9 +138,10 @@ namespace SecondBot.Client {
 
         // 今いるはずの巡回場所 (自律行動の候補取得用)。いなければ null。
         public PatrolPlace CurrentPlace() {
-            if (!this.config.Enabled || this.paused) return null;
+            var config = this.config;
+            if (!config.Enabled || this.paused) return null;
             if (DateTime.UtcNow < this.suspendUntil) return null;
-            return this.config.Places.Find(p => p.Name == this.currentPlaceName);
+            return config.Places.Find(p => p.Name == this.currentPlaceName);
         }
         public void Pause() { this.paused = true; }
         public void Resume() { this.paused = false; this.currentPlaceName = ""; }
@@ -152,8 +154,10 @@ namespace SecondBot.Client {
 
         private void ReloadConfig() {
             DateTime mtime = DateTime.MinValue;
+            long size = -1;
             try {
-                if (!File.Exists(this.configPath)) {
+                var stat = ConfigReloadGate.Stat(this.configPath);
+                if (stat == null) {
                     // 消されたら巡回無効へ戻す (issue #195)
                     this.config = new PatrolConfig();
                     this.currentPlaceName = "";
@@ -168,8 +172,8 @@ namespace SecondBot.Client {
                     return;
                 }
                 this.warnedMissingConfig = false;
-                mtime = File.GetLastWriteTimeUtc(this.configPath);
-                if (!this.reloadGate.ShouldAttempt(mtime, DateTime.UtcNow)) return;
+                (mtime, size) = stat.Value;
+                if (!this.reloadGate.ShouldAttempt(mtime, size, DateTime.UtcNow)) return;
                 string json = File.ReadAllText(this.configPath);
                 var loaded = JsonSerializer.Deserialize<PatrolConfig>(json,
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
@@ -189,7 +193,7 @@ namespace SecondBot.Client {
                         .Where(a => a != null).ToList();
                 }
                 this.config = loaded;
-                this.reloadGate.Succeeded(mtime);
+                this.reloadGate.Succeeded(mtime, size);
                 this.currentPlaceName = "";
                 this.failCount = 0;
                 Console.WriteLine("patrol: config loaded, enabled=" + loaded.Enabled
@@ -197,7 +201,7 @@ namespace SecondBot.Client {
             } catch (Exception ex) {
                 // 壊れたJSONや書き込み途中の読み込みでは前の設定を保持する。
                 // 同じ壊れ方では例外ログを連打しない (issue #195)。
-                if (this.reloadGate.Failed(mtime, DateTime.UtcNow))
+                if (this.reloadGate.Failed(mtime, size, DateTime.UtcNow))
                     Console.WriteLine("patrol: failed to load patrol.json, keeping previous config: " + ex.GetType().Name);
             }
         }

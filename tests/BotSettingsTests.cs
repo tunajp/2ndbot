@@ -87,7 +87,7 @@ public static class BotSettingsTests {
         AssertThrows(Xml("<bot><firstname>Alpha</firstname></bot>"), "必須項目欠け");
         AssertThrows(Xml(Bot("Alpha", "Resident"), Bot("alpha", "RESIDENT")), "重複BOT");
 
-        // 空 (全BOT削除) は正当な設定として通る
-        Assert(BotSettings.Parse(Xml()).Count == 0, "空の設定は通る");
+        // 空 (<bot>0件) は全BOT停止を避けるため不正として弾く (issue #200)
+        AssertThrows(Xml(), "bot 0件");
     }
 }

@@ -15,6 +15,12 @@ namespace SecondBot.Client {
         // 一時ファイルがぶつからないよう、書き込みは全体で直列化する。
         static readonly object Gate = new object();
         readonly string filePath;
+        // 壊れたファイルの退避に失敗して保存できなかった間の回数。
+        // ファイルが直されるか消えたら合流して保存する (issue #200)。
+        int pendingLogins;
+        int pendingDisconnects;
+        string pendingLastLoginUtc = "";
+        string pendingLastDisconnectUtc = "";
 
         public ConnectionStats(string filePath) {
             this.filePath = filePath;
@@ -28,27 +34,74 @@ namespace SecondBot.Client {
             public string LastDisconnectUtc { get; set; } = "";
         }
 
-        public void RecordLogin() => Update(s => {
-            s.LoginCount++;
-            s.LastLoginUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
-        });
+        public void RecordLogin() => Update(login: true);
 
-        public void RecordDisconnect() => Update(s => {
-            s.DisconnectCount++;
-            s.LastDisconnectUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
-        });
+        public void RecordDisconnect() => Update(login: false);
 
-        void Update(Action<Stats> change) {
+        // 件数の加算は上限で止める (オーバーフローで負にしない)。
+        internal static int AddClamped(int value, int add) {
+            long result = (long)value + add;
+            if (result > int.MaxValue) return int.MaxValue;
+            if (result < 0) return 0;
+            return (int)result;
+        }
+
+        void Update(bool login) {
+            string now = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
             lock (Gate) {
                 try {
                     var (stats, canSave) = Load();
-                    if (!canSave) return;
-                    change(stats);
+                    if (!canSave) {
+                        if (login) {
+                            this.pendingLogins = AddClamped(this.pendingLogins, 1);
+                            this.pendingLastLoginUtc = now;
+                        } else {
+                            this.pendingDisconnects =
+                                AddClamped(this.pendingDisconnects, 1);
+                            this.pendingLastDisconnectUtc = now;
+                        }
+                        return;
+                    }
+                    if (this.pendingLogins > 0 || this.pendingDisconnects > 0) {
+                        stats.LoginCount = AddClamped(
+                            stats.LoginCount, this.pendingLogins);
+                        stats.DisconnectCount = AddClamped(
+                            stats.DisconnectCount, this.pendingDisconnects);
+                        if (string.CompareOrdinal(this.pendingLastLoginUtc,
+                                stats.LastLoginUtc) > 0)
+                            stats.LastLoginUtc = this.pendingLastLoginUtc;
+                        if (string.CompareOrdinal(this.pendingLastDisconnectUtc,
+                                stats.LastDisconnectUtc) > 0)
+                            stats.LastDisconnectUtc = this.pendingLastDisconnectUtc;
+                    }
+                    if (login) {
+                        stats.LoginCount = AddClamped(stats.LoginCount, 1);
+                        stats.LastLoginUtc = now;
+                    } else {
+                        stats.DisconnectCount =
+                            AddClamped(stats.DisconnectCount, 1);
+                        stats.LastDisconnectUtc = now;
+                    }
                     Directory.CreateDirectory(Path.GetDirectoryName(this.filePath)!);
                     var tmp = this.filePath + ".tmp";
                     File.WriteAllText(tmp, JsonSerializer.Serialize(stats, new JsonSerializerOptions { WriteIndented = true }));
                     File.Move(tmp, this.filePath, true);
+                    // pending は保存成功後にだけ消す (issue #200)。
+                    // 失敗したら catch で今回分も pending に積む。
+                    this.pendingLogins = 0;
+                    this.pendingDisconnects = 0;
+                    this.pendingLastLoginUtc = "";
+                    this.pendingLastDisconnectUtc = "";
                 } catch (Exception ex) {
+                    // 保存できなかった分はメモリに残し、次回に合流する。
+                    if (login) {
+                        this.pendingLogins = AddClamped(this.pendingLogins, 1);
+                        this.pendingLastLoginUtc = now;
+                    } else {
+                        this.pendingDisconnects =
+                            AddClamped(this.pendingDisconnects, 1);
+                        this.pendingLastDisconnectUtc = now;
+                    }
                     Console.WriteLine("stats record failed: " + ex.GetType().Name);
                 }
             }
