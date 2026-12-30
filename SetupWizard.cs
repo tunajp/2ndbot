@@ -25,6 +25,7 @@ namespace SecondBot.Client {
                 { $"samples/security_sample{suffix}.json", "security.json" },
                 { $"samples/social_sample{suffix}.json", "social.json" },
                 { $"samples/greet_sample{suffix}.json", "greet.json" },
+                { $"samples/walkmap_sample{suffix}.json", "walkmap.json" },
                 { $"samples/notecard_sample{suffix}.txt", "notecard.txt" },
             };
         }
