@@ -8,8 +8,17 @@ namespace SecondBot.Client {
     // 記録に失敗してもBOTは止めない。壊れたJSONは CorruptJsonGuard で
     // 退避してから保存し、回数を黙ってリセットしない。退避できない
     // 間は保存を止める (issue #193 の続き)。
-    static class ConnectionStats {
+    // 保存先はBOTごとに持つ (issue #198)。静的フィールド1つで共有すると
+    // 複数BOT同時運用で最後に作られたBOTの stats.json に全員分が混ざる。
+    class ConnectionStats {
+        // 同じ保存先を指すインスタンス同士 (BOT再起動時など) でも
+        // 一時ファイルがぶつからないよう、書き込みは全体で直列化する。
         static readonly object Gate = new object();
+        readonly string filePath;
+
+        public ConnectionStats(string filePath) {
+            this.filePath = filePath;
+        }
 
         class Stats {
             public string SinceUtc { get; set; } = "";
@@ -19,29 +28,26 @@ namespace SecondBot.Client {
             public string LastDisconnectUtc { get; set; } = "";
         }
 
-        public static string? StatsPath;
-        static string FilePath => StatsPath ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "log", "stats.json");
-
-        public static void RecordLogin() => Update(s => {
+        public void RecordLogin() => Update(s => {
             s.LoginCount++;
             s.LastLoginUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
         });
 
-        public static void RecordDisconnect() => Update(s => {
+        public void RecordDisconnect() => Update(s => {
             s.DisconnectCount++;
             s.LastDisconnectUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
         });
 
-        static void Update(Action<Stats> change) {
+        void Update(Action<Stats> change) {
             lock (Gate) {
                 try {
                     var (stats, canSave) = Load();
                     if (!canSave) return;
                     change(stats);
-                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-                    var tmp = FilePath + ".tmp";
+                    Directory.CreateDirectory(Path.GetDirectoryName(this.filePath)!);
+                    var tmp = this.filePath + ".tmp";
                     File.WriteAllText(tmp, JsonSerializer.Serialize(stats, new JsonSerializerOptions { WriteIndented = true }));
-                    File.Move(tmp, FilePath, true);
+                    File.Move(tmp, this.filePath, true);
                 } catch (Exception ex) {
                     Console.WriteLine("stats record failed: " + ex.GetType().Name);
                 }
@@ -51,11 +57,11 @@ namespace SecondBot.Client {
         // 壊れたファイルは退避してから新規に始める。退避に失敗したら
         // canSave=false で保存を止め、元のファイルを上書きしない。
         // 次回の記録で読み直すので、ファイルが直されるか消えれば再開する。
-        static (Stats, bool) Load() {
+        (Stats, bool) Load() {
             var fresh = new Stats { SinceUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") };
-            if (!File.Exists(FilePath)) return (fresh, true);
+            if (!File.Exists(this.filePath)) return (fresh, true);
             try {
-                var loaded = CorruptJsonGuard.LoadWithRetry<Stats>(FilePath,
+                var loaded = CorruptJsonGuard.LoadWithRetry<Stats>(this.filePath,
                     s => s.SinceUtc != null && s.LastLoginUtc != null
                         && s.LastDisconnectUtc != null
                         && s.LoginCount >= 0 && s.DisconnectCount >= 0,
@@ -63,7 +69,7 @@ namespace SecondBot.Client {
                 return (loaded, true);
             } catch (Exception e) {
                 bool quarantined = CorruptJsonGuard.TryQuarantine(
-                    FilePath, "ConnectionStats", e.GetType().Name);
+                    this.filePath, "ConnectionStats", e.GetType().Name);
                 return (fresh, quarantined);
             }
         }

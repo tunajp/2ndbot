@@ -6,6 +6,7 @@ internal static class CorruptStateJsonTests {
     public static void Run() {
         TestCorruptStatsQuarantinedAndCountsRestart();
         TestNormalStatsPreserved();
+        TestStatsPerBotDoNotMix();
         TestCorruptGreetHistoryQuarantinedAndRecordSaved();
         TestNormalGreetHistoryPreserved();
         TestCorruptSocialStateQuarantinedAndMarkSaved();
@@ -22,12 +23,11 @@ internal static class CorruptStateJsonTests {
 
     static void TestCorruptStatsQuarantinedAndCountsRestart() {
         string dir = NewDirectory();
-        string? previous = ConnectionStats.StatsPath;
         try {
             string path = Path.Combine(dir, "stats.json");
             File.WriteAllText(path, "{ broken");
-            ConnectionStats.StatsPath = path;
-            ConnectionStats.RecordLogin();
+            var stats = new ConnectionStats(path);
+            stats.RecordLogin();
             if (Directory.GetFiles(dir, "stats.json.corrupt-*").Length != 1)
                 throw new Exception("corrupt stats file was not quarantined");
             string saved = File.ReadAllText(path);
@@ -35,34 +35,55 @@ internal static class CorruptStateJsonTests {
                 throw new Exception("stats were not restarted after quarantine: " + saved);
             // 空ファイルも同じく退避する
             File.WriteAllText(path, "");
-            ConnectionStats.RecordDisconnect();
+            stats.RecordDisconnect();
             if (Directory.GetFiles(dir, "stats.json.corrupt-*").Length != 2)
                 throw new Exception("empty stats file was not quarantined");
             if (!File.ReadAllText(path).Contains("\"DisconnectCount\": 1"))
                 throw new Exception("stats disconnect was not recorded after quarantine");
         } finally {
-            ConnectionStats.StatsPath = previous;
             Directory.Delete(dir, true);
         }
     }
 
     static void TestNormalStatsPreserved() {
         string dir = NewDirectory();
-        string? previous = ConnectionStats.StatsPath;
         try {
             string path = Path.Combine(dir, "stats.json");
             File.WriteAllText(path,
                 "{\"SinceUtc\":\"2026-12-01T00:00:00Z\",\"LoginCount\":5,"
                 + "\"DisconnectCount\":2,\"LastLoginUtc\":\"\",\"LastDisconnectUtc\":\"\"}");
-            ConnectionStats.StatsPath = path;
-            ConnectionStats.RecordLogin();
+            new ConnectionStats(path).RecordLogin();
             string saved = File.ReadAllText(path);
             if (!saved.Contains("\"LoginCount\": 6") || !saved.Contains("\"DisconnectCount\": 2"))
                 throw new Exception("normal stats counts were not preserved: " + saved);
             if (Directory.GetFiles(dir, "*.corrupt-*").Length != 0)
                 throw new Exception("normal stats file was quarantined");
         } finally {
-            ConnectionStats.StatsPath = previous;
+            Directory.Delete(dir, true);
+        }
+    }
+
+    // 複数BOT同時運用で保存先が共有されないこと (issue #198)。
+    // 静的フィールド共有の頃は最後に作られたBOTのファイルに全員分が混ざった。
+    static void TestStatsPerBotDoNotMix() {
+        string dir = NewDirectory();
+        try {
+            string pathA = Path.Combine(dir, "a", "stats.json");
+            string pathB = Path.Combine(dir, "b", "stats.json");
+            var statsA = new ConnectionStats(pathA);
+            var statsB = new ConnectionStats(pathB);
+            statsA.RecordLogin();
+            statsA.RecordLogin();
+            statsB.RecordDisconnect();
+            string savedA = File.ReadAllText(pathA);
+            string savedB = File.ReadAllText(pathB);
+            if (!savedA.Contains("\"LoginCount\": 2")
+                    || !savedA.Contains("\"DisconnectCount\": 0"))
+                throw new Exception("bot A stats mixed with bot B: " + savedA);
+            if (!savedB.Contains("\"LoginCount\": 0")
+                    || !savedB.Contains("\"DisconnectCount\": 1"))
+                throw new Exception("bot B stats mixed with bot A: " + savedB);
+        } finally {
             Directory.Delete(dir, true);
         }
     }

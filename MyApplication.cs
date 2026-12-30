@@ -47,6 +47,7 @@ namespace SecondBot.Client {
         private BuildObject buildObject;
         private MemoryWatch memoryWatch;
         private DiskWatch diskWatch;
+        private ConnectionStats connectionStats;
         private bool dancing;
         private DateTime lastLoiterDateTime;
         private Vector3 loiterStartRegionPos;
@@ -248,7 +249,8 @@ namespace SecondBot.Client {
             this.diskWatch = new DiskWatch(
                 System.IO.Path.Combine(this.botData.LogDirectory, "disk.json"),
                 this.botData.DirectoryPath, null);
-            ConnectionStats.StatsPath = System.IO.Path.Combine(this.botData.LogDirectory, "stats.json");
+            this.connectionStats = new ConnectionStats(
+                System.IO.Path.Combine(this.botData.LogDirectory, "stats.json"));
             this.logger = new Logger(firstname + "_" + lastname, this.botData.LogDirectory);
 
             this.chatMode = ChatMode.All; // 既定は全レスモード (指名モードへは「立川君チャットモード指名」で切替)
@@ -577,7 +579,7 @@ namespace SecondBot.Client {
                     this.nicknames.Append(this.mclient.Self.Name),
                     (text, decision, token) => _ = this.HandleVoiceTranscriptAsync(text, decision, token));
                 this.voiceProbe.Start();
-                ConnectionStats.RecordLogin();
+                this.connectionStats.RecordLogin();
                 ClearLoginFailures();
                 // 起動直後はグループ表示が文字化けしたままになるので、
                 // ログインしたら自動でアクティブグループを設定し直す。
@@ -620,7 +622,7 @@ namespace SecondBot.Client {
             this.voiceProbe?.Dispose();
             this.voiceProbe = null;
             Console.WriteLine("Disconnected");
-            ConnectionStats.RecordDisconnect();
+            this.connectionStats.RecordDisconnect();
             // 設定変更による停止はProgram側で数えているので、
             // ここでは減らさずプロセスも終了させない。
             if (this.ManagedStop) {

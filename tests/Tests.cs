@@ -157,7 +157,22 @@ public class UnitTests {
             using var doc = System.Text.Json.JsonDocument.Parse(
                 File.ReadAllText(Path.Combine(dir!, "samples", name)));
         }
-        System.Xml.Linq.XDocument.Load(Path.Combine(dir!, "samples", "settings_sample.xml"));
+        // 設定サンプルは2つともルート <settings> で、実際に読める形であること
+        // (issue #198。既存ファイルの <bots> ルートはパーサ側で受け付ける)
+        // dir は出力フォルダ (samples のコピー入り) のことがあるので、
+        // .settings_sample.xml のあるリポジトリルートまで辿る
+        string? root = dir;
+        while (root != null && !File.Exists(Path.Combine(root, ".settings_sample.xml")))
+            root = Directory.GetParent(root)?.FullName;
+        Assert.NotNull(root);
+        foreach (string sample in new[] {
+                Path.Combine(root!, "samples", "settings_sample.xml"),
+                Path.Combine(root!, ".settings_sample.xml") }) {
+            var sampleDoc = System.Xml.Linq.XDocument.Load(sample);
+            Assert.Equal("settings", sampleDoc.Root!.Name.LocalName);
+            Assert.NotEmpty(SecondBot.Client.BotSettings.Parse(
+                File.ReadAllText(sample)));
+        }
         // friends サンプルは FriendEntry として読める形であること
         var friends = System.Text.Json.JsonSerializer.Deserialize<
             List<SecondBot.Client.FriendEntry>>(
