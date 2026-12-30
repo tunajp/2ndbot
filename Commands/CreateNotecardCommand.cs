@@ -94,7 +94,9 @@ namespace SecondBot.Client {
             }
             string fileData;
             try {
-                fileData = File.ReadAllText(notecardPath).Replace("{name}", this.displayName);
+                fileData = File.ReadAllText(notecardPath)
+                        .Replace("{name}", this.displayName)
+                        .Replace("{version}", AppVersion.Version);
             } catch (Exception ex) {
                     Console.WriteLine("notecard: failed stage=read language=" + delivered
                         + " error=" + ex.GetType().Name);

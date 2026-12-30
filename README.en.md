@@ -688,7 +688,19 @@ Environment-dependent integration tests are separated as
 
 ## Releasing
 
-During development, `<Version>` in `2ndbot.csproj` is the version of record
-(the `--version` output and the in-world version reply read from it).
-To release, just tag `vX.Y.Z`: the workflow injects the version from the tag
-name, so release binaries always match the tag even if `<Version>` was not bumped.
+The Git tag `vX.Y.Z` is the version of record. Every display (startup log,
+`--version`, the in-world version reply, and `{version}` in the manual) shows
+the same string: a build exactly on a tag shows `2.1.8`, while a development
+build ahead of the tag shows `2.1.8+16.ge4319b9` (tag + commits ahead + hash).
+Please quote this string when asking for help.
+
+To release, run the `release` workflow manually (Actions tab → release →
+Run workflow). With no input it bumps the patch of the latest tag; specify
+`X.Y.Z` in the `version` input only for larger changes. The workflow commits
+the matching `<Version>` into `2ndbot.csproj`, tags that commit, builds the
+Linux/Windows/mac zips, and publishes them to Releases. Pushing a tag by hand
+does not release.
+
+Building without Git history (e.g. from the Source code zip) shows the
+`<Version>` from the csproj, which the release workflow keeps in sync with
+the tag, so it matches the distributed zips.

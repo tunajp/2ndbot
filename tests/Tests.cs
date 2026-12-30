@@ -133,9 +133,12 @@ public class UnitTests {
 
     [Fact]
     public void AppVersionFormat() {
-        // 版は csproj の <Version> から読む。形式が X.Y.Z で、ハッシュ等が混ざらないこと。
-        Assert.Matches(@"^\d+\.\d+\.\d+$", SecondBot.Client.AppVersion.Version);
+        // 版の正は Git タグ。タグちょうど・フォールバックは X.Y.Z、
+        // 開発版は X.Y.Z+<コミット数>.g<ハッシュ> (.dirty 付きもあり)。
+        Assert.Matches(@"^\d+\.\d+\.\d+(\+(\d+\.g[0-9a-f]{7}(\.dirty)?|dirty))?$",
+            SecondBot.Client.AppVersion.Version);
         Assert.Equal(1, SecondBot.Client.AppVersion.DataVersion);
+        AppVersionTests.Run();
     }
 
     [Fact]
