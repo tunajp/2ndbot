@@ -54,6 +54,13 @@ namespace SecondBot.Client {
         // うろうろ引っかかり検知: 前回の移動目標と移動開始位置
         private Vector3? loiterTargetPos = null;
         private Vector3 loiterMoveStartPos;
+        // 段階1 (issue #208): 引っかかった方向をそのうろうろの間だけ避ける。
+        private readonly LoiterAvoidance loiterAvoidance = new LoiterAvoidance();
+        private int loiterStuckAttempt;
+        private bool loiterNearTarget;
+        // 段階2 (issue #208): 歩ける場所の地図のshadow記録と集計出力。
+        private WalkMapConfigStore walkMapConfig;
+        private WalkMapRecorder walkMapRecorder;
         public DateTime lastChatDateTime;
         // 相手から話しかけられた最後の時刻 (自分のランダム発言では更新しない)。巡回・うろうろの会話中判定用。
         public DateTime lastIncomingChatDateTime = DateTime.MinValue;
@@ -243,6 +250,9 @@ namespace SecondBot.Client {
             this.greetConfig = new GreetConfigStore(this.botData.GreetPath);
             this.greetHistory = new GreetHistory(
                 System.IO.Path.Combine(this.botData.MemoryDirectory, "greet-history.json"));
+            this.walkMapConfig = new WalkMapConfigStore(this.botData.WalkmapPath);
+            this.walkMapRecorder = new WalkMapRecorder(
+                this.botData.MemoryDirectory, this.botData.LogDirectory);
             this.memoryWatch = new MemoryWatch(
                 System.IO.Path.Combine(this.botData.LogDirectory, "memory.json"),
                 () => { using var pr = System.Diagnostics.Process.GetCurrentProcess(); return pr.WorkingSet64; },
@@ -1557,6 +1567,10 @@ namespace SecondBot.Client {
             //this.targetPrim = this.getNextPrim();
             this.followTargetId = UUID.Zero;
             this.loiterStartRegionPos = this.mclient.Self.SimPosition;
+            // 新しいうろうろでは前回の引っかかり方向の記憶を持ち越さない。
+            this.loiterAvoidance.Clear();
+            this.loiterStuckAttempt = 0;
+            this.loiterNearTarget = false;
             this.loiter = true;
             // 自律行動はUUID.Zeroで呼ぶ。相手に頼まれた場合だけ
             // 明示依頼として会話中ガードを素通りし、すぐ立つ。
@@ -2057,6 +2071,51 @@ namespace SecondBot.Client {
             Console.WriteLine("greet: greeted kind=" + kind
                 + " distance=" + distanceBand + " stay=" + (int)stay + "s");
         }
+        // 歩ける場所の地図 (issue #208 段階2)。記録するのは
+        // うろうろ歩行中だけ。座位・飛行・追従・ダンス中は理由付きで
+        // 見送り、診断ログの件数にだけ残す。道選びには使わない。
+        private void CheckWalkMap() {
+            var config = this.walkMapConfig.Current;
+            var sim = this.mclient.Network.CurrentSim;
+            WalkMapObservation? observation = null;
+            if (sim != null) {
+                Vector3 pos = this.mclient.Self.SimPosition;
+                string? skipReason = null;
+                if (!this.mclient.Network.Connected) skipReason = "disconnected";
+                else if (!this.loiter) skipReason = "not-loiter";
+                else if (this.dancing) skipReason = "dancing";
+                else if (this.followTargetId != UUID.Zero) skipReason = "following";
+                else if (this.mclient.Self.SittingOn != 0) skipReason = "sitting";
+                else if (this.mclient.Self.Movement.Fly) skipReason = "flying";
+                else if (pos == Vector3.Zero) skipReason = "position";
+                observation = new WalkMapObservation(
+                    sim.Name, pos.X, pos.Y, pos.Z,
+                    skipReason == null, skipReason,
+                    this.loiterTargetPos?.X, this.loiterTargetPos?.Y,
+                    this.loiterStartRegionPos.X, this.loiterStartRegionPos.Y,
+                    this.loiterStartRegionPos.Z);
+            }
+            var rolePlaces = this.patrol.PlacesForWalkMap()
+                .Select(place => new WalkMapRolePlace(
+                    WalkMapRoleLabel(place), place.Sim,
+                    place.X, place.Y, place.Z))
+                .ToList();
+            this.walkMapRecorder.Tick(DateTime.UtcNow, config,
+                observation, rolePlaces);
+        }
+
+        // 集計スナップショットの役割名。場所の正式名やリージョン名は
+        // 使わず、種別と時間帯だけから付ける (issue #208)。
+        private static string WalkMapRoleLabel(PatrolPlace place) {
+            if (string.Equals(place.Kind, "sandbox",
+                    StringComparison.OrdinalIgnoreCase))
+                return "巡回地点（サンドボックス）";
+            if (TimeSpan.TryParse(place.From, out var from)
+                    && (from.Hours >= 18 || from.Hours < 5))
+                return "巡回地点（夜）";
+            return "巡回地点";
+        }
+
         private void updateTimer_Elapsed(object? sender, System.Timers.ElapsedEventArgs e) {
             if (this.idletalkcommand != null) {
                 if (this.idletalkcommand.LastChatAt > this.lastChatDateTime) this.lastChatDateTime = this.idletalkcommand.LastChatAt;
@@ -2086,6 +2145,12 @@ namespace SecondBot.Client {
                 }
             } catch (Exception ex) {
                 Console.WriteLine("disk watch: " + ex.Message);
+            }
+            try {
+                // 内部で観測1.5秒・保存/集計3分・診断30分に間引かれる。
+                this.CheckWalkMap();
+            } catch (Exception ex) {
+                Console.WriteLine("walkmap: " + ex.GetType().Name);
             }
             this.follow();
             try {
@@ -2222,20 +2287,35 @@ namespace SecondBot.Client {
                 TimeSpan d = DateTime.Now - this.lastLoiterDateTime;
                 if (d.TotalSeconds > Constants.LOITER_TIMER) {
                     // 引っかかり検知: 目標が遠いのにほとんど動けていなければ壁などに
-                    // ぶつかり続けているとみなし、逆向きへ方向転換する。
+                    // ぶつかり続けているとみなす。段階1 (issue #208):
+                    // 引っかかった方向をそのうろうろの間だけ覚えて避け、
+                    // 逃げは逆向き固定でなく左右も試し、距離は3〜5mの近めにする。
+                    // ログは目標距離と方向の粗い区分だけ (座標・リージョン名なし)。
                     if (this.loiterTargetPos.HasValue) {
                         Vector3 nowPos = this.mclient.Self.SimPosition;
                         float toTarget = Vector3.Distance(nowPos, this.loiterTargetPos.Value);
                         float moved = Vector3.Distance(nowPos, this.loiterMoveStartPos);
                         if (toTarget > 2f && moved < 0.5f) {
+                            double stuckAngle = Math.Atan2(
+                                this.loiterTargetPos.Value.Y - nowPos.Y,
+                                this.loiterTargetPos.Value.X - nowPos.X);
+                            this.loiterAvoidance.RecordStuck(stuckAngle, DateTime.UtcNow);
+                            var (escapeAngle, escapeKind) = LoiterAvoidance.EscapeDirection(
+                                stuckAngle, this.loiterStuckAttempt++);
+                            float escapeDistance = 3f
+                                + (float)new System.Random().NextDouble() * 2f;
+                            Vector3 escape = new Vector3(
+                                Math.Clamp(nowPos.X
+                                    + (float)Math.Cos(escapeAngle) * escapeDistance, 1f, 255f),
+                                Math.Clamp(nowPos.Y
+                                    + (float)Math.Sin(escapeAngle) * escapeDistance, 1f, 255f),
+                                nowPos.Z);
                             Console.WriteLine("loiter stuck: moved=" + moved.ToString("0.0")
-                                + "m toTarget=" + toTarget.ToString("0.0") + "m, turning around");
+                                + "m targetDist=" + toTarget.ToString("0.0") + "m"
+                                + " dir=" + LoiterAvoidance.SectorName(stuckAngle)
+                                + " escape=" + escapeKind
+                                + " escapeDist=" + escapeDistance.ToString("0.0") + "m");
                             this.mclient.Self.AutoPilotCancel();
-                            Vector3 away = nowPos - this.loiterTargetPos.Value;
-                            away = new Vector3(away.X, away.Y, 0);
-                            if (away.Length() < 0.1f) away = new Vector3(1, 0, 0);
-                            away = Vector3.Normalize(away);
-                            Vector3 escape = nowPos + away * 5f;
                             this.mclient.Self.Movement.TurnToward(escape);
                             this.mclient.Self.Movement.SendUpdate(false);
                             uint rx, ry;
@@ -2243,10 +2323,13 @@ namespace SecondBot.Client {
                             this.mclient.Self.AutoPilot(escape.X + rx, escape.Y + ry, escape.Z - 2f);
                             this.loiterTargetPos = escape;
                             this.loiterMoveStartPos = nowPos;
+                            // 次の目標も近めに選び直す。
+                            this.loiterNearTarget = true;
                             this.lastLoiterDateTime = DateTime.Now;
                             return;
                         }
                         this.loiterTargetPos = null;
+                        this.loiterStuckAttempt = 0;
                     }
                     Random r = new System.Random();
                     int nextAction = r.Next(0, 20); // 0-19
@@ -2254,29 +2337,49 @@ namespace SecondBot.Client {
                     standupcommand.Execute(UUID.Zero, "", "", 0);
 
                     if (nextAction < 8) { // move
-                        Console.WriteLine("開始場所:" + this.loiterStartRegionPos.X + "," + this.loiterStartRegionPos.Y);
-                        int targetX = r.Next(Constants.LOITER_RADIUS*-1, Constants.LOITER_RADIUS);
-                        int targetY = r.Next(Constants.LOITER_RADIUS*-1, Constants.LOITER_RADIUS);
-
-                        Console.WriteLine("ターゲット位置:" + (this.loiterStartRegionPos.X + targetX) + "," + (this.loiterStartRegionPos.Y + targetY));
-
+                        // 段階1 (issue #208): 直近で引っかかった方向を避けて
+                        // 目標を選ぶ。引っかかり直後は現在地から3〜5mの近め。
+                        // ログは目標距離と方向の粗い区分だけ (座標は出さない)。
+                        Vector3 nowPos = this.mclient.Self.SimPosition;
+                        bool near = this.loiterNearTarget;
+                        this.loiterNearTarget = false;
+                        var pick = this.loiterAvoidance.PickTarget(r,
+                            this.loiterStartRegionPos.X, this.loiterStartRegionPos.Y,
+                            nowPos.X, nowPos.Y,
+                            Constants.LOITER_RADIUS, near, DateTime.UtcNow);
+                        double pickX, pickY;
+                        if (pick != null) {
+                            (pickX, pickY) = pick.Value;
+                        } else {
+                            pickX = this.loiterStartRegionPos.X
+                                + r.Next(Constants.LOITER_RADIUS * -1, Constants.LOITER_RADIUS);
+                            pickY = this.loiterStartRegionPos.Y
+                                + r.Next(Constants.LOITER_RADIUS * -1, Constants.LOITER_RADIUS);
+                        }
                         Vector3 newDirection = new Vector3(
-                            (float)this.loiterStartRegionPos.X + targetX,
-                            (float)this.loiterStartRegionPos.Y + targetY,
+                            (float)pickX, (float)pickY,
                             (float)this.loiterStartRegionPos.Z);
+                        double targetDistance = Math.Sqrt(
+                            Math.Pow(pickX - nowPos.X, 2)
+                            + Math.Pow(pickY - nowPos.Y, 2));
+                        Console.WriteLine("loiter move: targetDist="
+                            + targetDistance.ToString("0.0") + "m dir="
+                            + LoiterAvoidance.SectorName(Math.Atan2(
+                                pickY - nowPos.Y, pickX - nowPos.X))
+                            + (near ? " near" : ""));
                         this.mclient.Self.Movement.TurnToward(newDirection);
                         this.mclient.Self.Movement.SendUpdate(false);
 
-                        uint regionX, regionY;
-                        foreach(var t in this.mclient.Network.Simulators) {
-                            Utils.LongToUInts(t.Handle, out regionX, out regionY);
-                            double xTarget = (double)this.loiterStartRegionPos.X + targetX + (double)regionX;
-                            double yTarget = (double)this.loiterStartRegionPos.Y + targetY + (double)regionY;
+                        if (this.mclient.Network.CurrentSim != null) {
+                            uint regionX, regionY;
+                            Utils.LongToUInts(this.mclient.Network.CurrentSim.Handle,
+                                out regionX, out regionY);
+                            double xTarget = pickX + (double)regionX;
+                            double yTarget = pickY + (double)regionY;
                             double zTarget = this.loiterStartRegionPos.Z - 2f;
                             this.mclient.Self.AutoPilot(xTarget, yTarget, zTarget);
                             this.loiterTargetPos = newDirection;
                             this.loiterMoveStartPos = this.mclient.Self.SimPosition;
-                            break;
                         }
                     } else if (nextAction < 12 ) { // sit
                         this.findRandomObject();

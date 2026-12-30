@@ -405,6 +405,16 @@ The bot can briefly greet people who stay nearby. **The default is fully off.** 
 - No greetings in sandboxes, crowds, during conversation, dancing, following, or posture hold. There is a minimum interval between greetings and a per-person interval in days; ignored greetings are not repeated. History is kept in `memory/greet-history.json`
 - Distance and frequency have hard caps in code that settings cannot exceed. Broken JSON disables the feature immediately. Edits apply without restart. Suppression statistics are logged every 30 minutes as `greet: suppressed ...` (no names or UUIDs)
 
+### walkmap.json (walkable-area map)
+
+This addresses getting stuck while loitering. The map-free avoidance (avoid the direction that just got stuck for the rest of that loiter session, pick the next target 3-5m away, and escape sideways as well as backwards) is always on. On top of that, the bot can record a map of where it has walked. **The default is fully off.** Start with shadow mode, which only records.
+
+- Settings live in `walkmap.json` in the BOT folder (see `samples/walkmap_sample.en.json`). `mode: "shadow"` records only and is never used for route choice. `mode: "on"` is reserved for future route choice and currently records only, exactly like shadow. Broken JSON disables the feature immediately. Edits apply without restart
+- Recording happens only while loiter-walking (sitting, flying, following, dancing, and teleport jumps are not recorded). It remembers 2m grid cells and the success/failure of moves between them, separated by height layer
+- Because the map is a location history, region names are kept out of both file names and contents: files live under `memory/walkmap/` in the BOT folder with hashed names (mode 600). The map is never shown to conversation partners or the AI, and logs contain no coordinates or region names (only a `walkmap:` diagnostic with counts and reasons every 30 minutes). Delete the `memory/walkmap/` folder to erase it
+- An aggregate snapshot is overwritten to `log/walkmap.json` every few minutes: coverage (within the current 10m radius as the main figure), cell counts, success/failure distribution, freshness, reliability, capacity, save-blocked state, and a cell list for drawing. Regions are labelled by role only (current place, patrol place, etc.) and no raw location history is included
+- The radius limit defaults to 30m (hard cap 60m in code), but radius expansion and Second Life Maps lookup are not implemented yet: the current radius stays 10m and enabling `mapsLookup` sends nothing externally
+
 ### random-speech.json (random topics) and gestures.json
 
 When things are quiet, the BOT brings up one topic from an RSS feed.

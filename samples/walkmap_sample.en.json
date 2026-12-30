@@ -1,0 +1,14 @@
+{
+  "_comment": "Walkable-area map settings. Copy to walkmap.json in the BOT folder and edit. Default is fully off; omitted items keep their defaults. Edits apply without restart. Broken JSON disables the feature immediately.",
+  "_comment_expand": "Whether the radius expands automatically as the map grows. Default true. Expansion is not implemented yet and does not affect recording at this stage.",
+  "_comment_mapsLookup": "Whether to use Second Life Maps lookup. Default false. Lookup is not implemented yet; true sends nothing externally.",
+  "_comment_mode": "off=disabled (default), shadow=record only, never used for route choice (start here), on=reserved for future route choice. At this stage on records only, exactly like shadow.",
+  "_comment_privacy": "The map is stored under memory/walkmap/ in the BOT folder with hashed file names that do not contain region names. The aggregate snapshot log/walkmap.json uses role labels only (current place, patrol place, etc.). Delete the memory/walkmap/ folder to erase the map.",
+  "_comment_radiusLimitMeters": "Loiter radius limit in meters. Default 30, hard cap 60 in code. Only set values above 30 after an approved limit raise. Radius expansion itself is not implemented yet; the current radius stays 10m.",
+  "_comment_retentionDays": "Age in days after which old records are dropped. Default 90.",
+  "expand": true,
+  "mapsLookup": false,
+  "mode": "off",
+  "radiusLimitMeters": 30,
+  "retentionDays": 90
+}

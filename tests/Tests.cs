@@ -65,6 +65,9 @@ public class UnitTests {
     public void ProactiveGreet() => ProactiveGreetTests.Run();
 
     [Fact]
+    public void WalkMap() => WalkMapTests.Run();
+
+    [Fact]
     public void RepeatQuestion() => RepeatQuestionTests.Run();
 
     [Fact]

@@ -143,6 +143,12 @@ namespace SecondBot.Client {
             if (DateTime.UtcNow < this.suspendUntil) return null;
             return config.Places.Find(p => p.Name == this.currentPlaceName);
         }
+        // 歩ける場所の地図の集計で役割名を付けるための巡回地点一覧
+        // (issue #208)。Sim名はハッシュ照合にだけ使い、出力しない。
+        internal List<PatrolPlace> PlacesForWalkMap() {
+            this.ReloadConfig();
+            return this.config.Places?.ToList() ?? new List<PatrolPlace>();
+        }
         public void Pause() { this.paused = true; }
         public void Resume() { this.paused = false; this.currentPlaceName = ""; }
 
