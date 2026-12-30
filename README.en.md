@@ -697,9 +697,12 @@ Please quote this string when asking for help.
 To release, run the `release` workflow manually (Actions tab → release →
 Run workflow). With no input it bumps the patch of the latest tag; specify
 `X.Y.Z` in the `version` input only for larger changes. The workflow commits
-the matching `<Version>` into `2ndbot.csproj`, tags that commit, builds the
-Linux/Windows/mac zips, and publishes them to Releases. Pushing a tag by hand
-does not release.
+the matching `<Version>` into `2ndbot.csproj` on a `release/vX.Y.Z` branch,
+opens a pull request and merges it automatically (so the branch protection on
+`main` stays in place), tags the merged commit, builds the Linux/Windows/mac
+zips, and publishes them to Releases. If a run fails partway, running it again
+resumes the same version instead of bumping to the next one. Pushing a tag by
+hand does not release.
 
 Building without Git history (e.g. from the Source code zip) shows the
 `<Version>` from the csproj, which the release workflow keeps in sync with

@@ -521,8 +521,11 @@ dotnet run --project tests/2ndbot.Tests.csproj -c Release -- -trait- "Category=I
 リリースは GitHub Actions の `release` ワークフローを手動実行するだけです
 （Actions タブ → release → Run workflow）。バージョン未指定なら最新タグの
 パッチを1つ上げ、大きな変更のときだけ `version` 入力に `X.Y.Z` を指定します。
-実行すると `2ndbot.csproj` の `<Version>` をタグへ合わせる自動コミットが入り、
-そのコミットにタグが打たれて、Linux/Windows/mac 版 zip が Releases へ公開されます。
+実行すると `2ndbot.csproj` の `<Version>` をタグへ合わせる自動コミットが
+`release/vX.Y.Z` ブランチへ入り、PR が作られて自動マージされ、マージされた
+コミットにタグが打たれて Linux/Windows/mac 版 zip が Releases へ公開されます
+(main のブランチ保護を残すため、直接 push はしません)。途中で失敗した場合は
+同じボタンを再実行すれば、番号を進めずにその版を出し直します。
 手でタグを打ってもリリースはされません。
 
 Git 履歴が無い場所（Source code zip 等）でビルドした場合は、csproj の
