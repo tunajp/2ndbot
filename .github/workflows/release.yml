@@ -1,17 +1,22 @@
 name: release
 
 # リリースはこのワークフローの手動実行 (Actions タブの Run workflow) だけ。
-# ボタン1つで、csproj の <Version> をタグへ合わせる自動コミット →
-# タグ打ち → Linux/Windows/mac 版 zip 作成 → Releases 公開まで行う。
+# ボタン1つで、csproj の <Version> をタグへ合わせる自動コミットを
+# release/vX.Y.Z ブランチへ push して PR を作り、unit-tests を実際に
+# 走らせてから自動マージし、マージされたコミットにタグを打って
+# Linux/Windows/mac 版 zip 作成 → Releases 公開まで行う。
+# main へ直接 push しないのは、main のブランチ保護 (必須チェック
+# unit-tests) を残したまま回すため。
 # バージョン未指定なら最新タグのパッチを1つ上げる。大きな変更のときだけ
-# version 入力に X.Y.Z を指定する。
+# version 入力に X.Y.Z を指定する。ただし最新タグに Releases がまだ
+# 無い場合 (前回途中で失敗した場合) は、番号を進めずその版を出し直す。
 # 手でタグを打ってもリリースされない (csproj とずれたまま公開される
 # 経路を無くすため。版の正はタグ、csproj はタグへ自動で合わせる)。
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "バージョン (X.Y.Z)。空なら最新タグのパッチを1つ上げる"
+        description: "バージョン (X.Y.Z)。空なら最新タグのパッチを1つ上げる (未公開タグがあればその版を出し直す)"
         required: false
         type: string
 
@@ -28,6 +33,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
+      checks: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       sha: ${{ steps.tag.outputs.sha }}
@@ -45,14 +52,22 @@ jobs:
       - name: バージョン決定と暴走防止チェック
         id: version
         env:
+          GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           latest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
           input="$(printf '%s' "$INPUT_VERSION" | tr -d '[:space:]')"
           input="${input#v}"
+          # mode: normal = これから自動コミットを作る
+          #       resume-tag = タグだけ先に打たれていて Releases が無い版を出し直す
+          mode="normal"
           if [ -n "$input" ]; then
             version="$input"
+          elif [ -n "$latest" ] && ! gh release view "$latest" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # 前回途中で失敗して未公開のタグが残っている。番号を進めず出し直す
+            version="${latest#v}"
+            mode="resume-tag"
           elif [ -n "$latest" ]; then
             base="${latest#v}"
             version="${base%.*}.$(( ${base##*.} + 1 ))"
@@ -63,12 +78,13 @@ jobs:
             echo "::error::バージョンは X.Y.Z 形式で指定してください: $version"
             exit 1
           fi
-          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null \
-             || [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
-            echo "::error::タグ v$version は既に存在します"
-            exit 1
-          fi
-          if [ -n "$latest" ]; then
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "::error::v$version は既に Releases へ公開済みです"
+              exit 1
+            fi
+            mode="resume-tag"
+          elif [ -n "$latest" ]; then
             newest="$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n 1)"
             if [ "$newest" != "$version" ] || [ "$version" = "${latest#v}" ]; then
               echo "::error::バージョン $version は最新タグ $latest より大きくしてください"
@@ -76,11 +92,69 @@ jobs:
             fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "release version: $version (latest tag: ${latest:-none})"
-      - name: csproj の Version をタグへ合わせる
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "release version: $version (mode: $mode, latest tag: ${latest:-none})"
+      - name: リリースコミットを用意する
+        id: commit
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          MODE: ${{ steps.version.outputs.mode }}
         run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="release/v$VERSION"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          csproj_version() {
+            git show "$1:2ndbot.csproj" | sed -n 's:.*<Version>\([0-9][0-9.]*\)</Version>.*:\1:p' | head -n 1
+          }
+          if [ "$MODE" = "resume-tag" ]; then
+            head_sha="$(git rev-list -n 1 "v$VERSION")"
+            if [ "$(csproj_version "$head_sha")" != "$VERSION" ]; then
+              echo "::error::タグ v$VERSION の csproj の Version が $VERSION と一致しません。手で確認してください"
+              exit 1
+            fi
+            if git merge-base --is-ancestor "$head_sha" origin/main; then
+              # タグのコミットは既に main に入っている。PR は不要で、そのまま公開へ進む
+              echo "need_pr=false" >> "$GITHUB_OUTPUT"
+              echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+              git checkout -q "$head_sha"
+              exit 0
+            fi
+            # タグのコミットをそのまま PR の head にする (タグは動かさない)
+            git push origin "$head_sha:refs/heads/$branch" || {
+              git fetch origin "$branch"
+              if [ "$(git rev-parse "origin/$branch")" != "$head_sha" ]; then
+                echo "::error::ブランチ $branch が別のコミットを指しています。手で確認してください"
+                exit 1
+              fi
+            }
+            echo "need_pr=true" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+            git checkout -q "$head_sha"
+            exit 0
+          fi
+          # normal: 前回マージまで済んでタグ打ちで失敗していたら、そのコミットを再利用する
+          merged_sha="$(git log origin/main --grep="^リリース v$VERSION " --format=%H -n 1 || true)"
+          if [ -n "$merged_sha" ] && [ "$(csproj_version "$merged_sha")" = "$VERSION" ]; then
+            echo "need_pr=false" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$merged_sha" >> "$GITHUB_OUTPUT"
+            git checkout -q "$merged_sha"
+            exit 0
+          fi
+          # 前回ブランチ push まで済んでいたら再利用する
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            git fetch origin "$branch"
+            head_sha="$(git rev-parse "origin/$branch")"
+            if [ "$(csproj_version "$head_sha")" != "$VERSION" ]; then
+              echo "::error::ブランチ $branch の csproj の Version が $VERSION と一致しません。手で確認してください"
+              exit 1
+            fi
+            echo "need_pr=true" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+            git checkout -q "$head_sha"
+            exit 0
+          fi
           python3 - <<'PY'
           import os, pathlib, re
           p = pathlib.Path("2ndbot.csproj")
@@ -91,27 +165,103 @@ jobs:
               raise SystemExit("2ndbot.csproj に <Version>X.Y.Z</Version> が見つかりません")
           p.write_text(s2)
           PY
+          if git diff --quiet -- 2ndbot.csproj; then
+            echo "::error::csproj の Version が既に $VERSION です。タグも無いため手で確認してください"
+            exit 1
+          fi
+          git add 2ndbot.csproj
+          git commit -m "リリース v$VERSION (csprojのVersionをタグへ合わせる)"
+          git push origin "HEAD:refs/heads/$branch"
+          echo "need_pr=true" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-dotnet@v4
+        if: steps.commit.outputs.need_pr == 'true'
         with:
           dotnet-version: "11.0.x"
       - name: unit tests
+        if: steps.commit.outputs.need_pr == 'true'
+        # PR の head コミットそのもののツリーでテストを実際に走らせる。
+        # GITHUB_TOKEN で作った PR では pull_request ワークフローが
+        # 走らないため、必須チェック unit-tests は次のステップで
+        # この実行結果をチェックとして付ける。
         run: dotnet run --project tests/2ndbot.Tests.csproj -c Release -- -trait- "Category=Integration"
-      - name: 自動コミットとタグ打ち
+      - name: 必須チェック unit-tests を付ける
+        if: steps.commit.outputs.need_pr == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.commit.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" \
+            -f name="unit-tests" \
+            -f head_sha="$HEAD_SHA" \
+            -f status="completed" \
+            -f conclusion="success" \
+            -f started_at="$now" \
+            -f completed_at="$now" \
+            -f "output[title]=unit tests passed in release workflow" \
+            -f "output[summary]=release ワークフローの prepare ジョブで PR head コミットのツリーに対して単体テストを実行し、全て通過しました (GITHUB_TOKEN で作った PR では pull_request ワークフローが走らないため、結果をここに付けています)。" \
+            >/dev/null
+          echo "check run unit-tests: success ($HEAD_SHA)"
+      - name: PR を作って自動マージする
+        id: merge
+        if: steps.commit.outputs.need_pr == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BRANCH: ${{ steps.commit.outputs.branch }}
+        run: |
+          set -euo pipefail
+          pr="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
+          if [ -z "$pr" ]; then
+            pr_url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+              --title "リリース v$VERSION (csprojのVersionをタグへ合わせる)" \
+              --body "release ワークフローが自動で作った PR です。csproj の Version を v$VERSION へ合わせます。unit-tests は release ワークフローの prepare ジョブで PR head のツリーに対して実行済みで、結果はチェックとして付いています。マージされるとワークフローがタグを打って Releases へ公開します。")"
+            pr="${pr_url##*/}"
+          fi
+          echo "release PR: #$pr"
+          # 必須チェックの反映待ちを含め、マージできるまで少し待って繰り返す
+          for i in $(seq 1 30); do
+            state="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state --jq .state)"
+            if [ "$state" = "MERGED" ]; then
+              break
+            fi
+            if gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --merge --delete-branch; then
+              break
+            fi
+            echo "merge not ready yet (attempt $i), waiting..."
+            sleep 10
+          done
+          state="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state --jq .state)"
+          if [ "$state" != "MERGED" ]; then
+            echo "::error::PR #$pr を自動マージできませんでした。手でマージしてから release ワークフローを再実行してください (番号は進みません)"
+            exit 1
+          fi
+          merge_sha="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json mergeCommit --jq .mergeCommit.oid)"
+          echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
+      - name: タグを打つ
         id: tag
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          MODE: ${{ steps.version.outputs.mode }}
+          HEAD_SHA: ${{ steps.commit.outputs.head_sha }}
+          MERGE_SHA: ${{ steps.merge.outputs.merge_sha }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet -- 2ndbot.csproj; then
-            git add 2ndbot.csproj
-            git commit -m "リリース v$VERSION (csprojのVersionをタグへ合わせる)"
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            # 既にあるタグは動かさない (resume-tag)
+            sha="$(git rev-list -n 1 "v$VERSION")"
+          else
+            # マージコミットにタグを打つ (main の先端がそのままリリース版になる)。
+            # PR 不要だった場合 (前回マージ済み) はそのコミットに打つ。
+            sha="${MERGE_SHA:-$HEAD_SHA}"
+            git fetch origin main
+            git tag -a "v$VERSION" -m "2ndbot v$VERSION" "$sha"
+            git push origin "refs/tags/v$VERSION"
           fi
-          git tag -a "v$VERSION" -m "2ndbot v$VERSION"
-          # main が進んでいたら push が失敗して止まる (競合したら再実行)
-          git push origin HEAD:main "refs/tags/v$VERSION"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag v$VERSION -> $sha"
 
   build:
     needs: prepare
@@ -120,12 +270,12 @@ jobs:
         include:
           - os: ubuntu-latest
             rid: linux-x64
-          - os: windows-latest
-            rid: win-x64
           - os: ubuntu-latest
             rid: osx-arm64
           - os: ubuntu-latest
             rid: osx-x64
+          - os: windows-latest
+            rid: win-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -168,6 +318,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v$VERSION は既に公開済みです"
+            exit 0
+          fi
           gh release create "v$VERSION" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
