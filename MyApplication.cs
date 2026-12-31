@@ -67,6 +67,13 @@ namespace SecondBot.Client {
         // うろうろが止まったら捨てる。
         private readonly Queue<Vector3> walkRouteWaypoints = new Queue<Vector3>();
         private DateTime walkRouteWaypointSince = DateTime.MinValue;
+        // 日別指標用: 経路が進行中か (最終中継点の発行後も
+        // 完了/打ち切りが決まるまで true)。再起動を跨いだ経路は
+        // 完了にも打ち切りにも入らない。
+        private bool walkRouteActive;
+        // 日別指標用: loiter move で選んだ最終目標。到達
+        // (水平2m以内)・引っかかり・中断・次の目標選択で閉じる。
+        private Vector3? loiterGoalPos = null;
         public DateTime lastChatDateTime;
         // 相手から話しかけられた最後の時刻 (自分のランダム発言では更新しない)。巡回・うろうろの会話中判定用。
         public DateTime lastIncomingChatDateTime = DateTime.MinValue;
@@ -1569,6 +1576,13 @@ namespace SecondBot.Client {
 
         void loiterCommand(UUID fromUUID, string fromName, string message ,int type) {
             this.ReleasePosture("loiter");
+            // 新しいうろうろの開始。前の経路と目標は日別指標上
+            // 打ち切り/未到達として閉じる。
+            if (this.walkRouteActive)
+                this.walkMapRecorder.RecordRouteAbandoned(DateTime.UtcNow);
+            this.walkRouteActive = false;
+            this.walkRouteWaypoints.Clear();
+            this.loiterGoalPos = null;
             //this.findRandomObject();
             //this.targetPrim = this.getNextPrim();
             this.followTargetId = UUID.Zero;
@@ -2102,6 +2116,31 @@ namespace SecondBot.Client {
                     this.loiterTargetPos?.X, this.loiterTargetPos?.Y,
                     this.loiterStartRegionPos.X, this.loiterStartRegionPos.Y,
                     this.loiterStartRegionPos.Z);
+                // 日別指標の到達判定: 最終目標へ水平2m以内。
+                // 中断 (座位・飛行・追従・ダンス・切断等) や
+                // mode=off では未到達のまま閉じる。
+                if (this.loiterGoalPos.HasValue) {
+                    if (skipReason != null
+                            || config.Mode == WalkMapMode.Off) {
+                        this.loiterGoalPos = null;
+                    } else {
+                        double goalDx = this.loiterGoalPos.Value.X - pos.X;
+                        double goalDy = this.loiterGoalPos.Value.Y - pos.Y;
+                        if (Math.Sqrt(goalDx * goalDx + goalDy * goalDy)
+                                <= 2.0) {
+                            this.walkMapRecorder.RecordLoiterReached(
+                                DateTime.UtcNow, config.Mode);
+                            this.loiterGoalPos = null;
+                            // 最終中継点まで発行済みなら経路完了。
+                            if (this.walkRouteActive
+                                    && this.walkRouteWaypoints.Count == 0) {
+                                this.walkMapRecorder.RecordRouteCompleted(
+                                    DateTime.UtcNow);
+                                this.walkRouteActive = false;
+                            }
+                        }
+                    }
+                }
             }
             var rolePlaces = this.patrol.PlacesForWalkMap()
                 .Select(place => new WalkMapRolePlace(
@@ -2117,7 +2156,10 @@ namespace SecondBot.Client {
         // 捨てる (座位・追従・ダンス・巡回テレポートを跨がない)。
         // ログは件数だけ (座標・リージョン名なし)。
         private void AdvanceWalkRoute() {
-            if (this.walkRouteWaypoints.Count == 0) return;
+            // 最終中継点の発行後 (キュー空) も完了/打ち切りが
+            // 決まるまで見る。
+            if (this.walkRouteWaypoints.Count == 0
+                    && !this.walkRouteActive) return;
             if (!this.loiter || this.dancing
                     || this.followTargetId != UUID.Zero
                     || this.mclient.Self.SittingOn != 0
@@ -2125,11 +2167,21 @@ namespace SecondBot.Client {
                     || !this.mclient.Network.Connected
                     || this.mclient.Network.CurrentSim == null
                     || this.walkMapConfig.Current.Mode != WalkMapMode.On) {
+                if (this.walkRouteActive)
+                    this.walkMapRecorder.RecordRouteAbandoned(
+                        DateTime.UtcNow);
+                this.walkRouteActive = false;
                 this.walkRouteWaypoints.Clear();
+                this.loiterGoalPos = null;
                 return;
             }
             if (!this.loiterTargetPos.HasValue) {
+                if (this.walkRouteActive)
+                    this.walkMapRecorder.RecordRouteAbandoned(
+                        DateTime.UtcNow);
+                this.walkRouteActive = false;
                 this.walkRouteWaypoints.Clear();
+                this.loiterGoalPos = null;
                 return;
             }
             // 会話中は中継点を進めない (明示うろうろは除く)。
@@ -2147,12 +2199,35 @@ namespace SecondBot.Client {
                 + Math.Pow(waypoint.Y - nowPos.Y, 2));
             bool timedOut = (DateTime.UtcNow - this.walkRouteWaypointSince)
                 > TimeSpan.FromSeconds(30);
+            if (this.walkRouteWaypoints.Count == 0) {
+                // 最終中継点へ向かっている。水平2m以内で経路完了
+                // (到達の記録は CheckWalkMap 側が先に行う場合が
+                // 多い。ここはその取りこぼし用の受け皿)。
+                if (distance <= 2.0) {
+                    this.walkMapRecorder.RecordRouteCompleted(
+                        DateTime.UtcNow);
+                    this.walkRouteActive = false;
+                    return;
+                }
+                if (!timedOut) return;
+                Console.WriteLine("walkmap route: abandoned reason=timeout"
+                    + " remaining=0");
+                this.walkMapRecorder.RecordRouteAbandoned(DateTime.UtcNow);
+                this.walkRouteActive = false;
+                this.loiterGoalPos = null;
+                this.loiterTargetPos = null;
+                this.mclient.Self.AutoPilotCancel();
+                return;
+            }
             if (distance > 1.6 && !timedOut) return;
             if (timedOut && distance > 1.6) {
                 // 中継点へ届かないまま時間が過ぎたら経路を捨て、
                 // 次のうろうろ行動で選び直す (押し込み続けない)。
                 Console.WriteLine("walkmap route: abandoned reason=timeout"
                     + " remaining=" + this.walkRouteWaypoints.Count);
+                this.walkMapRecorder.RecordRouteAbandoned(DateTime.UtcNow);
+                this.walkRouteActive = false;
+                this.loiterGoalPos = null;
                 this.walkRouteWaypoints.Clear();
                 this.loiterTargetPos = null;
                 this.mclient.Self.AutoPilotCancel();
@@ -2373,6 +2448,17 @@ namespace SecondBot.Client {
                         float toTarget = Vector3.Distance(nowPos, this.loiterTargetPos.Value);
                         float moved = Vector3.Distance(nowPos, this.loiterMoveStartPos);
                         if (toTarget > 2f && moved < 0.5f) {
+                            // 日別指標: ジャーナルの loiter stuck と
+                            // 同じ判定を数える。経路は打ち切り、
+                            // 最終目標は未到達として閉じる。
+                            this.walkMapRecorder.RecordLoiterStuck(
+                                DateTime.UtcNow,
+                                this.walkMapConfig.Current.Mode);
+                            if (this.walkRouteActive)
+                                this.walkMapRecorder.RecordRouteAbandoned(
+                                    DateTime.UtcNow);
+                            this.walkRouteActive = false;
+                            this.loiterGoalPos = null;
                             // 段階3: 経路は捨て、引っかかった辺を
                             // しばらく避けて再計画させる。
                             this.walkRouteWaypoints.Clear();
@@ -2423,6 +2509,35 @@ namespace SecondBot.Client {
                             this.lastLoiterDateTime = DateTime.Now;
                             return;
                         }
+                        // うろうろ周期の終了で目標と経路を閉じる。
+                        // 最終目標へ水平2m以内なら到達/経路完了、
+                        // そうでなければ未到達/経路打ち切り。
+                        if (this.loiterGoalPos.HasValue) {
+                            double goalDx = this.loiterGoalPos.Value.X
+                                - nowPos.X;
+                            double goalDy = this.loiterGoalPos.Value.Y
+                                - nowPos.Y;
+                            if (Math.Sqrt(goalDx * goalDx
+                                    + goalDy * goalDy) <= 2.0)
+                                this.walkMapRecorder.RecordLoiterReached(
+                                    DateTime.UtcNow,
+                                    this.walkMapConfig.Current.Mode);
+                            this.loiterGoalPos = null;
+                        }
+                        if (this.walkRouteActive) {
+                            double targetDx = this.loiterTargetPos.Value.X
+                                - nowPos.X;
+                            double targetDy = this.loiterTargetPos.Value.Y
+                                - nowPos.Y;
+                            if (Math.Sqrt(targetDx * targetDx
+                                    + targetDy * targetDy) <= 2.0)
+                                this.walkMapRecorder.RecordRouteCompleted(
+                                    DateTime.UtcNow);
+                            else
+                                this.walkMapRecorder.RecordRouteAbandoned(
+                                    DateTime.UtcNow);
+                            this.walkRouteActive = false;
+                        }
                         this.loiterTargetPos = null;
                         this.loiterStuckAttempt = 0;
                     }
@@ -2438,8 +2553,8 @@ namespace SecondBot.Client {
                         Vector3 nowPos = this.mclient.Self.SimPosition;
                         bool near = this.loiterNearTarget;
                         this.loiterNearTarget = false;
-                        bool routing = this.walkMapConfig.Current.Mode
-                            == WalkMapMode.On
+                        var walkMode = this.walkMapConfig.Current.Mode;
+                        bool routing = walkMode == WalkMapMode.On
                             && this.mclient.Network.CurrentSim != null;
                         double pickX = 0, pickY = 0;
                         double pickZ = this.loiterStartRegionPos.Z;
@@ -2497,6 +2612,16 @@ namespace SecondBot.Client {
                             + (pickedFromMap ? " mapTarget" : ""));
 
                         if (this.mclient.Network.CurrentSim != null) {
+                            // 日別指標: 最終目標を選んで移動を発行する
+                            // 回数 (中継点・逃げ移動は含めない)。
+                            this.walkMapRecorder.RecordLoiterMove(
+                                DateTime.UtcNow, walkMode);
+                            this.loiterGoalPos = new Vector3(
+                                (float)pickX, (float)pickY, (float)pickZ);
+                            if (this.walkRouteActive)
+                                this.walkMapRecorder.RecordRouteAbandoned(
+                                    DateTime.UtcNow);
+                            this.walkRouteActive = false;
                             this.walkRouteWaypoints.Clear();
                             WalkMapRoute? route = routing
                                 ? this.walkMapRecorder.TryPlanRoute(
@@ -2509,6 +2634,7 @@ namespace SecondBot.Client {
                                     DateTime.UtcNow)
                                 : null;
                             if (route != null && route.Waypoints.Count > 0) {
+                                this.walkRouteActive = true;
                                 Console.WriteLine("walkmap route: waypoints="
                                     + route.Waypoints.Count
                                     + " knownEdges=" + route.KnownEdges

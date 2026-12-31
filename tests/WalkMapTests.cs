@@ -3,10 +3,12 @@ using System.Text;
 using System.Text.Json;
 using SecondBot.Client;
 
-// 歩ける場所の地図 (issue #208) 段階1+2のテスト。
+// 歩ける場所の地図 (issue #208) 段階1+2+3と日別指標のテスト。
 // 段階1: 引っかかり方向の回避・逃げ方向・近め目標。
 // 段階2: shadow記録 (セル/辺/跳び除外/引っかかり失敗/自己修復)、
 // ハッシュ化・権限・集計スナップショット・壊れたファイルの退避。
+// 段階3: 道選び (A*・目標選び・一時回避) と予測一致率。
+// 日別指標: JST日付・31日保持・永続化・被覆率推移・退避。
 internal static class WalkMapTests {
     static void AssertTrue(bool condition, string message) {
         if (!condition) throw new Exception(message);
@@ -19,6 +21,12 @@ internal static class WalkMapTests {
         new WalkMapObservation(region, x, y, z, eligible, skipReason,
             targetX, targetY, 128, 128, z);
 
+    // 地図ファイルだけ (日別指標 daily-metrics.json を除く)。
+    static string[] MapFiles(string mapDirectory) =>
+        Directory.GetFiles(mapDirectory, "*.json")
+            .Where(f => Path.GetFileName(f).Length == 64 + 5)
+            .ToArray();
+
     static JsonDocument Snapshot(WalkMapRecorder recorder) =>
         JsonDocument.Parse(File.ReadAllText(recorder.SnapshotPath));
 
@@ -27,6 +35,7 @@ internal static class WalkMapTests {
         AvoidanceTests();
         RecorderTests();
         RoutingTests();
+        DailyMetricsTests();
         CorruptAndRetentionTests();
     }
 
@@ -178,7 +187,7 @@ internal static class WalkMapTests {
             }
 
             // 地図ファイル: ハッシュ名で、リージョン名を含まない。
-            string[] mapFiles = Directory.GetFiles(recorder.MapDirectory, "*.json");
+            string[] mapFiles = MapFiles(recorder.MapDirectory);
             AssertTrue(mapFiles.Length == 1, "one map file");
             string fileName = Path.GetFileName(mapFiles[0]);
             AssertTrue(fileName.Length == 64 + 5
@@ -253,6 +262,8 @@ internal static class WalkMapTests {
                 == "off", "off snapshot mode");
             AssertTrue(offSnapshot.RootElement.GetProperty("regions")
                 .GetArrayLength() == 0, "off snapshot has no regions");
+            AssertTrue(offSnapshot.RootElement.GetProperty("daily")
+                .GetArrayLength() == 0, "off snapshot has no daily rows");
         } finally {
             Directory.Delete(root, true);
         }
@@ -278,8 +289,7 @@ internal static class WalkMapTests {
                 Obs("Example Region", 131, 129), roles);
             seed.Flush(t0.AddSeconds(4), shadow,
                 Obs("Example Region", 131, 129), roles);
-            string mapFile = Directory.GetFiles(seed.MapDirectory, "*.json")
-                .Single();
+            string mapFile = MapFiles(seed.MapDirectory).Single();
 
             // gx,gy ともに60〜68の格子。gx64→65 は gy67,68 の
             // 隙間以外すべて失敗優勢の壁にする。
@@ -343,6 +353,8 @@ internal static class WalkMapTests {
             AssertTrue(recorder.TryPlanRoute("Example Region",
                 129, 129, 25, 129.9, 129, 25, 129, 129, 10, r0) == null,
                 "same cell falls back to direct");
+            // 日別指標を永続化してから次のインスタンスで読む。
+            recorder.Flush(r0, on, Obs("Example Region", 129, 129), roles);
 
             // 目標選び: 半径内・現在地から離れた既知/縁セル。
             var random = new Random(7);
@@ -393,8 +405,270 @@ internal static class WalkMapTests {
                 "passable prediction failure counted");
             AssertTrue(prediction.GetProperty("passableRate").GetDouble()
                 is >= 0 and <= 1, "passable rate in range");
+            // 日別指標にも経路計画/フォールバックと予測が積まれる。
+            AssertTrue(DailySum(snapshot.RootElement, "routesPlanned") >= 2,
+                "daily routesPlanned counted");
+            AssertTrue(DailySum(snapshot.RootElement, "routeFallbacks") >= 1,
+                "daily routeFallbacks counted");
+            AssertTrue(DailySum(snapshot.RootElement, "passableOk") >= 1,
+                "daily prediction passableOk counted");
+            AssertTrue(DailySum(snapshot.RootElement, "passableFail") >= 1,
+                "daily prediction passableFail counted");
         } finally {
             Directory.Delete(root, true);
+        }
+    }
+
+    static int DailySum(JsonElement snapshotRoot, string field) =>
+        snapshotRoot.GetProperty("daily").EnumerateArray()
+            .Sum(day => day.GetProperty(field).GetInt32());
+
+    // 日別指標: JST境界、永続化、modeの上書き、被覆率の役割名、
+    // 31日保持、壊れたファイルの退避、offでは記録しないこと。
+    static void DailyMetricsTests() {
+        // JST日付の境界 (UTC15時 = JST翌日0時)。
+        AssertTrue(WalkMapRecorder.JstDate(
+                new DateTime(2026, 12, 31, 14, 59, 0, DateTimeKind.Utc))
+            == "2026-12-31", "JST date before midnight");
+        AssertTrue(WalkMapRecorder.JstDate(
+                new DateTime(2026, 12, 31, 15, 0, 0, DateTimeKind.Utc))
+            == "2027-01-01", "JST date after midnight");
+
+        string root = Path.Combine(Path.GetTempPath(),
+            "2ndbot-walkmap-daily-" + Guid.NewGuid().ToString("N"));
+        string memory = Path.Combine(root, "memory");
+        string log = Path.Combine(root, "log");
+        Directory.CreateDirectory(memory);
+        Directory.CreateDirectory(log);
+        try {
+            var shadow = new WalkMapConfig { Mode = WalkMapMode.Shadow };
+            var on = new WalkMapConfig { Mode = WalkMapMode.On };
+            var roles = new List<WalkMapRolePlace> {
+                new WalkMapRolePlace("巡回地点", "Example Region", 128, 128, 25),
+            };
+            // UTCでは12/31でもJSTでは1/1の出来事として数える。
+            DateTime t0 = new DateTime(2026, 12, 31, 15, 30, 0,
+                DateTimeKind.Utc);
+            var recorder = new WalkMapRecorder(memory, log);
+            // 東へ歩いて辺の成功実績を作る (後の予測一致の前提)。
+            for (int i = 0; i <= 6; i++) {
+                recorder.Tick(t0.AddSeconds(i * 2), shadow,
+                    Obs("Example Region", 120 + i * 2, 128), roles);
+            }
+            recorder.RecordLoiterMove(t0, WalkMapMode.Shadow);
+            recorder.RecordLoiterMove(t0, WalkMapMode.Shadow);
+            recorder.RecordLoiterReached(t0, WalkMapMode.Shadow);
+            recorder.RecordLoiterStuck(t0, WalkMapMode.Shadow);
+            recorder.RecordRouteCompleted(t0);
+            recorder.RecordRouteAbandoned(t0);
+            // mode=off の出来事は数えない。
+            recorder.RecordLoiterMove(t0, WalkMapMode.Off);
+            recorder.RecordLoiterStuck(t0, WalkMapMode.Off);
+            recorder.Flush(t0.AddSeconds(20), shadow,
+                Obs("Example Region", 132, 128), roles);
+
+            AssertTrue(File.Exists(recorder.DailyMetricsPath),
+                "daily metrics file persisted");
+            string dailyText = File.ReadAllText(recorder.DailyMetricsPath);
+            AssertTrue(!dailyText.Contains("Example Region"),
+                "daily metrics has no region name");
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
+                AssertTrue(File.GetUnixFileMode(recorder.DailyMetricsPath)
+                    == (UnixFileMode.UserRead | UnixFileMode.UserWrite),
+                    "daily metrics mode 600");
+            }
+            using (var snapshot = Snapshot(recorder)) {
+                var daily = snapshot.RootElement.GetProperty("daily");
+                AssertTrue(daily.GetArrayLength() == 1, "one daily row");
+                var day = daily[0];
+                AssertTrue(day.GetProperty("date").GetString() == "2027-01-01",
+                    "daily row is JST date");
+                AssertTrue(day.GetProperty("mode").GetString() == "shadow",
+                    "daily mode shadow");
+                AssertTrue(day.GetProperty("loiterMoves").GetInt32() == 2,
+                    "daily loiterMoves");
+                AssertTrue(day.GetProperty("loiterReached").GetInt32() == 1,
+                    "daily loiterReached");
+                AssertTrue(day.GetProperty("stuck").GetInt32() == 1,
+                    "daily stuck");
+                AssertTrue(day.GetProperty("routeCompleted").GetInt32() == 1,
+                    "daily routeCompleted");
+                AssertTrue(day.GetProperty("routeAbandoned").GetInt32() == 1,
+                    "daily routeAbandoned");
+                AssertTrue(day.GetProperty("edgeSuccess").GetInt32() >= 1,
+                    "daily edgeSuccess");
+                // 被覆率は現在地かどうかで割れず役割名で残る。
+                var coverage = day.GetProperty("coverageByRole");
+                AssertTrue(coverage.TryGetProperty("巡回地点", out var patrol),
+                    "coverage keyed by role name");
+                double regionCoverage = snapshot.RootElement
+                    .GetProperty("regions")[0]
+                    .GetProperty("coverageRadius").GetDouble();
+                AssertTrue(Math.Abs(patrol.GetProperty("coverageRadius")
+                        .GetDouble() - regionCoverage) < 0.0001,
+                    "daily coverage matches snapshot coverage");
+                AssertTrue(patrol.TryGetProperty(
+                        "coverageReliableRadius", out _),
+                    "daily reliable coverage present");
+            }
+
+            // 再起動相当: 別インスタンスでも読み戻せ、同日に
+            // mode=on へ切り替えたら mode は最後の値になる。
+            var restarted = new WalkMapRecorder(memory, log);
+            restarted.Flush(t0.AddMinutes(1), on,
+                Obs("Example Region", 124, 128), roles);
+            using (var snapshot = Snapshot(restarted)) {
+                var day = snapshot.RootElement.GetProperty("daily")[0];
+                AssertTrue(day.GetProperty("mode").GetString() == "on",
+                    "daily mode is last mode of the day");
+                AssertTrue(day.GetProperty("loiterMoves").GetInt32() == 2,
+                    "daily counts survive restart");
+            }
+
+            // mode=off でも過去分は表示するが、新しい行は作らない。
+            var offRecorder = new WalkMapRecorder(memory, log);
+            offRecorder.Flush(t0.AddDays(1), new WalkMapConfig(),
+                Obs("Example Region", 124, 128), roles);
+            using (var snapshot = Snapshot(offRecorder)) {
+                var daily = snapshot.RootElement.GetProperty("daily");
+                AssertTrue(daily.GetArrayLength() == 1,
+                    "off shows history without adding a row");
+                AssertTrue(snapshot.RootElement.GetProperty("mode")
+                    .GetString() == "off", "off snapshot mode with daily");
+            }
+
+            // 辺失敗と予測一致も日別に積まれる。東向きに通れた辺へ
+            // 向かって引っかかると passableFail になる。
+            var edgeRecorder = new WalkMapRecorder(memory, log);
+            DateTime e0 = t0.AddMinutes(5);
+            for (int i = 0; i <= 4; i++) {
+                edgeRecorder.Tick(e0.AddSeconds(i * 2), shadow,
+                    Obs("Example Region", 128, 128,
+                        targetX: 140, targetY: 128), roles);
+            }
+            edgeRecorder.Flush(e0.AddMinutes(1), shadow,
+                Obs("Example Region", 128, 128), roles);
+            using (var snapshot = Snapshot(edgeRecorder)) {
+                AssertTrue(DailySum(snapshot.RootElement, "edgeFailure") >= 1,
+                    "daily edgeFailure counted");
+                AssertTrue(DailySum(snapshot.RootElement, "passableFail") >= 1,
+                    "daily passableFail counted");
+            }
+
+            // 複数BOT分離: 別フォルダの指標は混ざらない。
+            string otherRoot = Path.Combine(root, "other");
+            Directory.CreateDirectory(Path.Combine(otherRoot, "memory"));
+            Directory.CreateDirectory(Path.Combine(otherRoot, "log"));
+            var other = new WalkMapRecorder(
+                Path.Combine(otherRoot, "memory"),
+                Path.Combine(otherRoot, "log"));
+            other.RecordLoiterStuck(t0, WalkMapMode.Shadow);
+            other.RecordLoiterStuck(t0, WalkMapMode.Shadow);
+            other.Flush(t0, shadow, Obs("Example Region", 128, 128), roles);
+            using (var snapshot = Snapshot(other)) {
+                AssertTrue(DailySum(snapshot.RootElement, "stuck") == 2,
+                    "other bot daily metrics are separate");
+            }
+        } finally {
+            Directory.Delete(root, true);
+        }
+
+        // 31日保持: 当日と30日前は残り、31日前以前は捨てる。
+        string keepRoot = Path.Combine(Path.GetTempPath(),
+            "2ndbot-walkmap-daily-keep-" + Guid.NewGuid().ToString("N"));
+        string keepMemory = Path.Combine(keepRoot, "memory");
+        string keepLog = Path.Combine(keepRoot, "log");
+        Directory.CreateDirectory(Path.Combine(keepMemory, "walkmap"));
+        Directory.CreateDirectory(keepLog);
+        try {
+            DateTime now = DateTime.UtcNow;
+            string Row(int daysAgo, int stuck) =>
+                "{\"date\":\"" + WalkMapRecorder.JstDate(
+                    now.AddDays(-daysAgo))
+                + "\",\"mode\":\"shadow\",\"stuck\":" + stuck
+                + ",\"loiterMoves\":0,\"loiterReached\":0"
+                + ",\"routesPlanned\":0,\"routeFallbacks\":0"
+                + ",\"routeAbandoned\":0,\"routeCompleted\":0"
+                + ",\"edgeSuccess\":0,\"edgeFailure\":0"
+                + ",\"passableOk\":0,\"passableFail\":0"
+                + ",\"hardOk\":0,\"hardFail\":0"
+                + ",\"coverageByRole\":{}}";
+            File.WriteAllText(
+                Path.Combine(keepMemory, "walkmap", "daily-metrics.json"),
+                "{\"version\":1,\"daily\":["
+                + Row(40, 40) + "," + Row(31, 31) + ","
+                + Row(30, 30) + "," + Row(0, 7) + "]}");
+            var keeper = new WalkMapRecorder(keepMemory, keepLog);
+            keeper.Flush(now, new WalkMapConfig { Mode = WalkMapMode.Shadow },
+                Obs("Example Region", 128, 128), new List<WalkMapRolePlace>());
+            using var snapshot = Snapshot(keeper);
+            var daily = snapshot.RootElement.GetProperty("daily");
+            AssertTrue(daily.GetArrayLength() == 2,
+                "daily retention keeps 31 days: " + daily.GetArrayLength());
+            AssertTrue(DailySum(snapshot.RootElement, "stuck") == 37,
+                "daily retention drops older rows");
+            AssertTrue(!File.ReadAllText(keeper.DailyMetricsPath)
+                    .Contains(WalkMapRecorder.JstDate(now.AddDays(-40))),
+                "pruned daily row removed from file");
+        } finally {
+            Directory.Delete(keepRoot, true);
+        }
+
+        // 壊れた日別指標は退避して空から再開し、稼働は止めない。
+        string corruptRoot = Path.Combine(Path.GetTempPath(),
+            "2ndbot-walkmap-daily-corrupt-" + Guid.NewGuid().ToString("N"));
+        string corruptMemory = Path.Combine(corruptRoot, "memory");
+        string corruptLog = Path.Combine(corruptRoot, "log");
+        Directory.CreateDirectory(Path.Combine(corruptMemory, "walkmap"));
+        Directory.CreateDirectory(corruptLog);
+        try {
+            var shadow = new WalkMapConfig { Mode = WalkMapMode.Shadow };
+            DateTime now = DateTime.UtcNow;
+            string dailyPath = Path.Combine(
+                corruptMemory, "walkmap", "daily-metrics.json");
+            File.WriteAllText(dailyPath, "{broken json");
+            var recovered = new WalkMapRecorder(corruptMemory, corruptLog);
+            recovered.RecordLoiterMove(now, WalkMapMode.Shadow);
+            recovered.Flush(now, shadow, Obs("Example Region", 128, 128),
+                new List<WalkMapRolePlace>());
+            AssertTrue(Directory.GetFiles(
+                    Path.Combine(corruptMemory, "walkmap"), "*.corrupt-*")
+                .Length >= 1, "corrupt daily metrics quarantined");
+            AssertTrue(File.Exists(dailyPath),
+                "daily metrics recreated after quarantine");
+            using (var snapshot = Snapshot(recovered)) {
+                AssertTrue(DailySum(snapshot.RootElement, "loiterMoves") == 1,
+                    "daily metrics resume after quarantine");
+                AssertTrue(!snapshot.RootElement
+                        .GetProperty("dailyMetricsSaveBlocked").GetBoolean(),
+                    "daily saving resumed after quarantine");
+            }
+
+            // シンボリックリンク先は読み書きせず、保存停止を出す。
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
+                string target = Path.Combine(corruptRoot, "target.txt");
+                File.WriteAllText(target, "keep me");
+                File.Delete(dailyPath);
+                File.CreateSymbolicLink(dailyPath, target);
+                var linked = new WalkMapRecorder(corruptMemory, corruptLog);
+                linked.RecordLoiterMove(now, WalkMapMode.Shadow);
+                linked.Flush(now, shadow, Obs("Example Region", 128, 128),
+                    new List<WalkMapRolePlace>());
+                AssertTrue(File.ReadAllText(target) == "keep me",
+                    "daily symlink target untouched");
+                using var snapshot = Snapshot(linked);
+                AssertTrue(snapshot.RootElement
+                        .GetProperty("dailyMetricsSaveBlocked").GetBoolean(),
+                    "daily symlink reported save-blocked");
+                AssertTrue(snapshot.RootElement.GetProperty("saveBlocked")
+                        .GetBoolean(),
+                    "daily save-blocked included in saveBlocked");
+                // 保存停止中もメモリ上の指標は集計に出る。
+                AssertTrue(DailySum(snapshot.RootElement, "loiterMoves") == 1,
+                    "daily metrics shown while save-blocked");
+            }
+        } finally {
+            Directory.Delete(corruptRoot, true);
         }
     }
 
@@ -415,8 +689,7 @@ internal static class WalkMapTests {
                 Obs("Example Region", 130, 128), roles);
             recorder.Flush(t0.AddSeconds(4), shadow,
                 Obs("Example Region", 130, 128), roles);
-            string mapFile = Directory.GetFiles(recorder.MapDirectory, "*.json")
-                .Single();
+            string mapFile = MapFiles(recorder.MapDirectory).Single();
 
             // 壊れた地図は退避され、空から再開する (黙って上書きしない)。
             File.WriteAllText(mapFile, "{broken json");
