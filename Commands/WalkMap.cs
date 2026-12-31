@@ -17,6 +17,15 @@ namespace SecondBot.Client {
     // 引っかかった辺はしばらく一時的に避けて再計画する。
     // 範囲拡大 (段階4) は未実装で、現在半径は10mのまま。
     // 辺の予測一致率 (設計9.6) は日別集計で記録する。
+    //
+    // 日別指標 (前後比較用): JST日付ごとに直近31日分を
+    // memory/walkmap/daily-metrics.json へ永続化し、集計
+    // log/walkmap.json の daily 配列にも出す。含むのは件数と
+    // 役割名ごとの被覆率だけで、個人名・UUID・リージョン名・
+    // 座標は含めない。mode=off の日は記録しない (完全オフを
+    // 守るため。daily にその日の行が無いこと自体が off の印)。
+    // mode はその日に最後に記録が有効だったモード
+    // (shadow/on)。指標の定義は README の walkmap 節が正。
     // 地図は位置履歴そのものなので扱いを厳しくする:
     // - リージョン名はファイル名にも中身にも残さない。BOTごとの
     //   ソルト付きハッシュにする (リージョン名は公開情報で総数も
@@ -264,6 +273,10 @@ namespace SecondBot.Client {
         internal const double CurrentRadiusMeters = 10.0;
         const long MaxMapFileBytes = 32L * 1024 * 1024;
         const int MaxCountValue = 1000000;
+        // 日別指標の保持日数 (当日を含む直近31日、JST)。
+        internal const int DailyRetentionDays = 31;
+        const long MaxDailyFileBytes = 1024L * 1024;
+        const int MaxCoverageRolesPerDay = 16;
         static readonly TimeSpan ObserveInterval = TimeSpan.FromSeconds(1.5);
         static readonly TimeSpan SaveInterval = TimeSpan.FromMinutes(3);
         static readonly TimeSpan SnapshotInterval = TimeSpan.FromMinutes(3);
@@ -274,7 +287,31 @@ namespace SecondBot.Client {
 
         readonly string mapDirectory;
         readonly string snapshotPath;
+        readonly string dailyMetricsPath;
         readonly object gate = new object();
+
+        // 日別指標 (JST日付キー)。地図とは別ファイルに持ち、
+        // リージョンが整理されても31日分の推移が残るようにする。
+        readonly Dictionary<string, DailyMetrics> dailyMetrics = new();
+        bool dailyLoaded;
+        bool dailyDirty;
+        bool dailySaveBlocked;
+        // 直近の Tick/Flush で見たモード。辺・予測など内部
+        // イベントの日別記録に使う (観測は off では来ない)。
+        WalkMapMode lastMode = WalkMapMode.Off;
+
+        class DailyMetrics {
+            public string Mode = "shadow";
+            public int Stuck, LoiterMoves, LoiterReached;
+            public int RoutesPlanned, RouteFallbacks;
+            public int RouteAbandoned, RouteCompleted;
+            public int EdgeSuccess, EdgeFailure;
+            public int PassableOk, PassableFail, HardOk, HardFail;
+            // 役割名 -> その日最後の被覆率。
+            public readonly Dictionary<string,
+                (double CoverageRadius, double CoverageReliableRadius)>
+                CoverageByRole = new();
+        }
 
         byte[]? salt;
         bool saltBlocked;
@@ -330,7 +367,7 @@ namespace SecondBot.Client {
                 ConsecutiveFailures = new();
             public DateTime DecayedAtUtc = DateTime.MinValue;
             // 辺の予測一致率 (設計9.6) の日別集計。
-            // キーはUTC日付、値は [通れると予測して成功,
+            // キーはJST日付、値は [通れると予測して成功,
             // 通れると予測して失敗, 通りにくいと予測して成功,
             // 通りにくいと予測して失敗]。件数と日付だけを持つ。
             public readonly Dictionary<string, int[]> PredictionDaily = new();
@@ -342,10 +379,96 @@ namespace SecondBot.Client {
         public WalkMapRecorder(string memoryDirectory, string logDirectory) {
             this.mapDirectory = Path.Combine(memoryDirectory, "walkmap");
             this.snapshotPath = Path.Combine(logDirectory, "walkmap.json");
+            this.dailyMetricsPath = Path.Combine(
+                this.mapDirectory, "daily-metrics.json");
         }
 
         internal string SnapshotPath => this.snapshotPath;
         internal string MapDirectory => this.mapDirectory;
+        internal string DailyMetricsPath => this.dailyMetricsPath;
+
+        // 日別指標と予測一致率の日付は日本時間で切る
+        // (前後比較をジャーナルのJST日別集計と揃えるため)。
+        // 日本に夏時間は無いので固定+9時間でよい。
+        internal static string JstDate(DateTime nowUtc) =>
+            nowUtc.AddHours(9).ToString("yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture);
+
+        static string ModeName(WalkMapMode mode) =>
+            mode.ToString().ToLowerInvariant();
+
+        // その日の指標行を用意する。mode=off では記録しない
+        // (行も作らない)。mode は最後に見た有効モードで上書き。
+        DailyMetrics? EnsureDaily(DateTime nowUtc, WalkMapMode mode) {
+            if (mode == WalkMapMode.Off) return null;
+            this.LoadDailyMetrics(nowUtc);
+            this.PruneDaily(nowUtc);
+            string date = JstDate(nowUtc);
+            if (!this.dailyMetrics.TryGetValue(date, out var daily)) {
+                daily = new DailyMetrics { Mode = ModeName(mode) };
+                this.dailyMetrics[date] = daily;
+                this.dailyDirty = true;
+            } else if (daily.Mode != ModeName(mode)) {
+                daily.Mode = ModeName(mode);
+                this.dailyDirty = true;
+            }
+            return daily;
+        }
+
+        void BumpDaily(DateTime nowUtc, WalkMapMode mode,
+                Action<DailyMetrics> bump) {
+            var daily = this.EnsureDaily(nowUtc, mode);
+            if (daily == null) return;
+            bump(daily);
+            this.dailyDirty = true;
+        }
+
+        static int BumpCount(int value) =>
+            Math.Min(value + 1, MaxCountValue);
+
+        // うろうろ・経路の出来事は呼び出し側 (MyApplication) が
+        // 数える。定義は README が正で、要約すると:
+        // - LoiterMove: 新しい最終目標を選んで移動を発行した回数
+        //   (中継点への移動と引っかかり後の逃げ移動は含めない)
+        // - LoiterReached: その最終目標へ水平2m以内に近づけた
+        //   回数 (1回のLoiterMoveにつき最大1回)
+        // - LoiterStuck: 引っかかり判定 (目標が遠いのにほぼ
+        //   動けていない) が発動した回数。ジャーナルの
+        //   "loiter stuck" と同じ判定
+        // - RouteCompleted: 経路の最終目標へ水平2m以内に
+        //   近づけて経路を終えた回数
+        // - RouteAbandoned: 経路が完了前に打ち切られた回数
+        //   (中継点タイムアウト・引っかかり・座位/追従/ダンス/
+        //   モード変更等の中断・うろうろ周期の終了)
+        public void RecordLoiterMove(DateTime nowUtc, WalkMapMode mode) {
+            lock (this.gate)
+                this.BumpDaily(nowUtc, mode,
+                    d => d.LoiterMoves = BumpCount(d.LoiterMoves));
+        }
+
+        public void RecordLoiterReached(DateTime nowUtc, WalkMapMode mode) {
+            lock (this.gate)
+                this.BumpDaily(nowUtc, mode,
+                    d => d.LoiterReached = BumpCount(d.LoiterReached));
+        }
+
+        public void RecordLoiterStuck(DateTime nowUtc, WalkMapMode mode) {
+            lock (this.gate)
+                this.BumpDaily(nowUtc, mode,
+                    d => d.Stuck = BumpCount(d.Stuck));
+        }
+
+        public void RecordRouteCompleted(DateTime nowUtc) {
+            lock (this.gate)
+                this.BumpDaily(nowUtc, WalkMapMode.On,
+                    d => d.RouteCompleted = BumpCount(d.RouteCompleted));
+        }
+
+        public void RecordRouteAbandoned(DateTime nowUtc) {
+            lock (this.gate)
+                this.BumpDaily(nowUtc, WalkMapMode.On,
+                    d => d.RouteAbandoned = BumpCount(d.RouteAbandoned));
+        }
 
         // 1秒タイマーから呼ばれる。内部で間引く。
         // 失敗してもBOTは止めず、例外は種類だけログに出す。
@@ -353,7 +476,12 @@ namespace SecondBot.Client {
                 WalkMapObservation? observation,
                 IReadOnlyList<WalkMapRolePlace> rolePlaces) {
             lock (this.gate) {
+                this.lastMode = config.Mode;
                 try {
+                    // 記録が有効な日は、うろうろが無くても行を作る
+                    // (分母0の日と off の日を区別できるように)。
+                    if (config.Mode != WalkMapMode.Off)
+                        this.EnsureDaily(nowUtc, config.Mode);
                     if (config.Mode != WalkMapMode.Off && observation != null)
                         this.Observe(nowUtc, observation);
                     else if (config.Mode == WalkMapMode.Off) {
@@ -368,6 +496,7 @@ namespace SecondBot.Client {
                     if (nowUtc >= this.nextSaveUtc) {
                         this.nextSaveUtc = nowUtc + SaveInterval;
                         this.SaveDirtyRegions(nowUtc, config);
+                        this.SaveDailyMetrics(nowUtc);
                     }
                 } catch (Exception ex) {
                     Console.WriteLine("walkmap: save failed: " + ex.GetType().Name);
@@ -376,6 +505,8 @@ namespace SecondBot.Client {
                     if (nowUtc >= this.nextSnapshotUtc) {
                         this.nextSnapshotUtc = nowUtc + SnapshotInterval;
                         this.WriteSnapshot(nowUtc, config, observation, rolePlaces);
+                        // 被覆率の更新分も同じ周期で永続化する。
+                        this.SaveDailyMetrics(nowUtc);
                     }
                 } catch (Exception ex) {
                     Console.WriteLine("walkmap: snapshot failed: " + ex.GetType().Name);
@@ -397,8 +528,12 @@ namespace SecondBot.Client {
                 WalkMapObservation? observation,
                 IReadOnlyList<WalkMapRolePlace> rolePlaces) {
             lock (this.gate) {
+                this.lastMode = config.Mode;
+                if (config.Mode != WalkMapMode.Off)
+                    this.EnsureDaily(nowUtc, config.Mode);
                 this.SaveDirtyRegions(nowUtc, config);
                 this.WriteSnapshot(nowUtc, config, observation, rolePlaces);
+                this.SaveDailyMetrics(nowUtc);
                 this.nextSaveUtc = nowUtc + SaveInterval;
                 this.nextSnapshotUtc = nowUtc + SnapshotInterval;
             }
@@ -534,6 +669,8 @@ namespace SecondBot.Client {
                 edge.LastObservedUtc = nowUtc;
                 region.ConsecutiveFailures.Remove(key);
                 this.edgeSuccesses++;
+                this.BumpDaily(nowUtc, this.lastMode,
+                    d => d.EdgeSuccess = BumpCount(d.EdgeSuccess));
                 region.Dirty = true;
             }
             this.cellCrossings++;
@@ -628,6 +765,8 @@ namespace SecondBot.Client {
             edge.Failure = Math.Min(edge.Failure + 1, MaxCountValue);
             edge.LastObservedUtc = nowUtc;
             this.edgeFailures++;
+            this.BumpDaily(nowUtc, this.lastMode,
+                d => d.EdgeFailure = BumpCount(d.EdgeFailure));
             // 自己修復: 通れると記録されている辺で繰り返し失敗したら
             // 成功回数を大きく減らす (家具の配置換え等で地図が
             // 嘘になったときの回復)。
@@ -653,18 +792,26 @@ namespace SecondBot.Client {
             if (edge.Success > edge.Failure) index = succeeded ? 0 : 1;
             else if (edge.Failure > edge.Success) index = succeeded ? 2 : 3;
             else return;
-            string day = nowUtc.ToString("yyyy-MM-dd");
+            string day = JstDate(nowUtc);
             if (!region.PredictionDaily.TryGetValue(day, out var counts)) {
                 counts = new int[4];
                 region.PredictionDaily[day] = counts;
             }
             counts[index] = Math.Min(counts[index] + 1, MaxCountValue);
+            // 全リージョン合計の日別指標にも同じ件数を積む
+            // (リージョン別は地図ファイル側、こちらは31日保持)。
+            this.BumpDaily(nowUtc, this.lastMode, d => {
+                if (index == 0) d.PassableOk = BumpCount(d.PassableOk);
+                else if (index == 1) d.PassableFail = BumpCount(d.PassableFail);
+                else if (index == 2) d.HardOk = BumpCount(d.HardOk);
+                else d.HardFail = BumpCount(d.HardFail);
+            });
         }
 
         static (int PassableOk, int PassableFail, int HardOk, int HardFail)
                 PredictionTotals(RegionMap region, DateTime nowUtc,
                 int days) {
-            string cutoff = nowUtc.AddDays(-(days - 1)).ToString("yyyy-MM-dd");
+            string cutoff = JstDate(nowUtc.AddDays(-(days - 1)));
             int a = 0, b = 0, c = 0, d = 0;
             foreach (var (day, counts) in region.PredictionDaily) {
                 if (days > 0 && string.CompareOrdinal(day, cutoff) < 0)
@@ -849,7 +996,12 @@ namespace SecondBot.Client {
                 DateTime nowUtc) {
             lock (this.gate) {
                 string? hash = this.RegionHash(regionName);
-                if (hash == null) { this.routeFallbacks++; return null; }
+                if (hash == null) {
+                    this.routeFallbacks++;
+                    this.BumpDaily(nowUtc, WalkMapMode.On,
+                        d => d.RouteFallbacks = BumpCount(d.RouteFallbacks));
+                    return null;
+                }
                 var region = this.GetOrLoadRegion(hash, nowUtc);
                 var edges = AggregateEdges(region);
                 var cells = AggregateCells(region);
@@ -857,6 +1009,8 @@ namespace SecondBot.Client {
                 var goal = CellOf(goalX, goalY, 0);
                 if ((start.Gx, start.Gy) == (goal.Gx, goal.Gy)) {
                     this.routeFallbacks++;
+                    this.BumpDaily(nowUtc, WalkMapMode.On,
+                        d => d.RouteFallbacks = BumpCount(d.RouteFallbacks));
                     return null;
                 }
                 int margin = 3;
@@ -949,7 +1103,12 @@ namespace SecondBot.Client {
                             open.Enqueue(next, cost + Heuristic(next));
                         }
                 }
-                if (reached == null) { this.routeFallbacks++; return null; }
+                if (reached == null) {
+                    this.routeFallbacks++;
+                    this.BumpDaily(nowUtc, WalkMapMode.On,
+                        d => d.RouteFallbacks = BumpCount(d.RouteFallbacks));
+                    return null;
+                }
 
                 var path = new List<(int, int)> { reached.Value };
                 while (path[^1] != (start.Gx, start.Gy))
@@ -986,6 +1145,8 @@ namespace SecondBot.Client {
                     waypoints = thinned;
                 }
                 this.routesPlanned++;
+                this.BumpDaily(nowUtc, WalkMapMode.On,
+                    d => d.RoutesPlanned = BumpCount(d.RoutesPlanned));
                 this.routeWaypoints += waypoints.Count;
                 return new WalkMapRoute(waypoints, knownEdges,
                     unknownEdges, hardEdges);
@@ -1164,11 +1325,13 @@ namespace SecondBot.Client {
                             || dateElement.ValueKind != JsonValueKind.String)
                         continue;
                     string day = dateElement.GetString() ?? "";
+                    DateTime jstToday = DateTime.ParseExact(
+                        JstDate(nowUtc), "yyyy-MM-dd", null);
                     if (!DateTime.TryParseExact(day, "yyyy-MM-dd", null,
                             System.Globalization.DateTimeStyles.None,
                             out var parsedDay)
-                            || parsedDay > nowUtc.AddDays(1)
-                            || parsedDay < nowUtc.AddDays(-31))
+                            || parsedDay > jstToday.AddDays(1)
+                            || parsedDay < jstToday.AddDays(-31))
                         continue;
                     var counts = new int[4];
                     bool valid = true;
@@ -1293,8 +1456,7 @@ namespace SecondBot.Client {
                 }
                 region.DecayedAtUtc = region.DecayedAtUtc.AddDays(30);
             }
-            string predictionCutoff = nowUtc.AddDays(-14)
-                .ToString("yyyy-MM-dd");
+            string predictionCutoff = JstDate(nowUtc.AddDays(-14));
             foreach (string day in region.PredictionDaily.Keys
                     .Where(day => string.CompareOrdinal(
                         day, predictionCutoff) < 0).ToList())
@@ -1385,14 +1547,220 @@ namespace SecondBot.Client {
                 && name.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
         }
 
+        // ---- 日別指標の永続化 ----
+        // 地図と同じ作法: 壊れたJSONは退避、権限600、原子的保存、
+        // シンボリックリンク先は読み書きしない。保存停止中も
+        // 稼働は止めず、メモリ上の指標は集計に出し続ける。
+
+        void PruneDaily(DateTime nowUtc) {
+            string cutoff = JstDate(
+                nowUtc.AddDays(-(DailyRetentionDays - 1)));
+            foreach (string date in this.dailyMetrics.Keys
+                    .Where(date => string.CompareOrdinal(date, cutoff) < 0)
+                    .ToList()) {
+                this.dailyMetrics.Remove(date);
+                this.dailyDirty = true;
+            }
+        }
+
+        void LoadDailyMetrics(DateTime nowUtc) {
+            if (this.dailyLoaded) return;
+            this.dailyLoaded = true;
+            try {
+                if (!File.Exists(this.dailyMetricsPath)) return;
+                if (IsSymlink(this.dailyMetricsPath)
+                        || IsSymlink(this.mapDirectory)) {
+                    this.dailySaveBlocked = true;
+                    Console.WriteLine("walkmap: daily metrics path is a "
+                        + "symlink, daily saving disabled");
+                    return;
+                }
+                var info = new FileInfo(this.dailyMetricsPath);
+                if (info.Length > MaxDailyFileBytes)
+                    throw new InvalidDataException("daily metrics too large");
+                this.ParseDailyMetrics(
+                    File.ReadAllText(this.dailyMetricsPath), nowUtc);
+            } catch (Exception ex) {
+                this.dailyMetrics.Clear();
+                if (CorruptJsonGuard.TryQuarantine(this.dailyMetricsPath,
+                        "WalkMapDaily", ex.GetType().Name)) {
+                    this.dailySaveBlocked = false;
+                } else {
+                    this.dailySaveBlocked = true;
+                }
+            }
+        }
+
+        void ParseDailyMetrics(string json, DateTime nowUtc) {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                    || !root.TryGetProperty("daily", out var daily)
+                    || daily.ValueKind != JsonValueKind.Array
+                    || daily.GetArrayLength() > DailyRetentionDays * 2)
+                throw new InvalidDataException("daily metrics structure");
+            DateTime jstToday = DateTime.ParseExact(
+                JstDate(nowUtc), "yyyy-MM-dd", null);
+            string[] countNames = {
+                "stuck", "loiterMoves", "loiterReached",
+                "routesPlanned", "routeFallbacks",
+                "routeAbandoned", "routeCompleted",
+                "edgeSuccess", "edgeFailure",
+                "passableOk", "passableFail", "hardOk", "hardFail",
+            };
+            foreach (var element in daily.EnumerateArray()) {
+                if (element.ValueKind != JsonValueKind.Object
+                        || !element.TryGetProperty("date", out var dateElement)
+                        || dateElement.ValueKind != JsonValueKind.String)
+                    continue;
+                string date = dateElement.GetString() ?? "";
+                if (!DateTime.TryParseExact(date, "yyyy-MM-dd", null,
+                        System.Globalization.DateTimeStyles.None,
+                        out var parsedDate)
+                        || parsedDate > jstToday.AddDays(1)
+                        || parsedDate < jstToday.AddDays(
+                            -(DailyRetentionDays - 1)))
+                    continue;
+                string mode = element.TryGetProperty("mode", out var modeElement)
+                        && modeElement.ValueKind == JsonValueKind.String
+                    ? modeElement.GetString() ?? "" : "";
+                if (mode != "shadow" && mode != "on") continue;
+                var counts = new int[countNames.Length];
+                bool valid = true;
+                for (int i = 0; i < countNames.Length; i++) {
+                    if (!TryReadCount(element, countNames[i], out counts[i]))
+                        valid = false;
+                }
+                if (!valid) continue;
+                var metrics = new DailyMetrics {
+                    Mode = mode,
+                    Stuck = counts[0], LoiterMoves = counts[1],
+                    LoiterReached = counts[2],
+                    RoutesPlanned = counts[3], RouteFallbacks = counts[4],
+                    RouteAbandoned = counts[5], RouteCompleted = counts[6],
+                    EdgeSuccess = counts[7], EdgeFailure = counts[8],
+                    PassableOk = counts[9], PassableFail = counts[10],
+                    HardOk = counts[11], HardFail = counts[12],
+                };
+                if (element.TryGetProperty("coverageByRole", out var coverage)
+                        && coverage.ValueKind == JsonValueKind.Object) {
+                    foreach (var role in coverage.EnumerateObject()) {
+                        if (metrics.CoverageByRole.Count
+                                >= MaxCoverageRolesPerDay)
+                            break;
+                        if (!IsValidRoleName(role.Name)
+                                || role.Value.ValueKind
+                                    != JsonValueKind.Object
+                                || !role.Value.TryGetProperty(
+                                    "coverageRadius", out var radius)
+                                || !radius.TryGetDouble(out double radiusValue)
+                                || radiusValue < 0 || radiusValue > 1
+                                || !role.Value.TryGetProperty(
+                                    "coverageReliableRadius", out var reliable)
+                                || !reliable.TryGetDouble(
+                                    out double reliableValue)
+                                || reliableValue < 0 || reliableValue > 1)
+                            continue;
+                        metrics.CoverageByRole[role.Name] =
+                            (radiusValue, reliableValue);
+                    }
+                }
+                this.dailyMetrics[date] = metrics;
+            }
+        }
+
+        static bool IsValidRoleName(string name) =>
+            name.Length is >= 1 and <= 64
+            && !name.Any(c => char.IsControl(c) || c == '/' || c == '\\');
+
+        // 集計と永続化で同じ形を使う。
+        List<object> BuildDailyEntries() =>
+            this.dailyMetrics.OrderBy(kv => kv.Key).Select(kv => (object)new {
+                date = kv.Key,
+                mode = kv.Value.Mode,
+                stuck = kv.Value.Stuck,
+                loiterMoves = kv.Value.LoiterMoves,
+                loiterReached = kv.Value.LoiterReached,
+                routesPlanned = kv.Value.RoutesPlanned,
+                routeFallbacks = kv.Value.RouteFallbacks,
+                routeAbandoned = kv.Value.RouteAbandoned,
+                routeCompleted = kv.Value.RouteCompleted,
+                edgeSuccess = kv.Value.EdgeSuccess,
+                edgeFailure = kv.Value.EdgeFailure,
+                passableOk = kv.Value.PassableOk,
+                passableFail = kv.Value.PassableFail,
+                hardOk = kv.Value.HardOk,
+                hardFail = kv.Value.HardFail,
+                coverageByRole = kv.Value.CoverageByRole
+                    .OrderBy(role => role.Key)
+                    .ToDictionary(role => role.Key, role => (object)new {
+                        coverageRadius = role.Value.CoverageRadius,
+                        coverageReliableRadius =
+                            role.Value.CoverageReliableRadius,
+                    }),
+            }).ToList();
+
+        void SaveDailyMetrics(DateTime nowUtc) {
+            if (!this.dailyDirty || this.dailySaveBlocked) return;
+            try {
+                if (IsSymlink(this.mapDirectory)) {
+                    this.dailySaveBlocked = true;
+                    Console.WriteLine("walkmap: map directory is a symlink, "
+                        + "daily saving disabled");
+                    return;
+                }
+                this.PruneDaily(nowUtc);
+                string json = JsonSerializer.Serialize(new {
+                    version = 1,
+                    daily = this.BuildDailyEntries(),
+                }, new JsonSerializerOptions {
+                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder
+                        .UnsafeRelaxedJsonEscaping,
+                });
+                if (Encoding.UTF8.GetByteCount(json) > MaxDailyFileBytes) {
+                    this.dailySaveBlocked = true;
+                    Console.WriteLine("walkmap: daily metrics too large, "
+                        + "daily saving disabled");
+                    return;
+                }
+                Directory.CreateDirectory(this.mapDirectory);
+                SetUnixMode(this.mapDirectory,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite
+                    | UnixFileMode.UserExecute);
+                string tmp = this.dailyMetricsPath + ".tmp";
+                if (IsSymlink(this.dailyMetricsPath) || IsSymlink(tmp)) {
+                    this.dailySaveBlocked = true;
+                    Console.WriteLine("walkmap: daily metrics path is a "
+                        + "symlink, daily saving disabled");
+                    return;
+                }
+                File.WriteAllText(tmp, json);
+                SetUnixMode(tmp,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                File.Move(tmp, this.dailyMetricsPath, true);
+                SetUnixMode(this.dailyMetricsPath,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                this.dailyDirty = false;
+            } catch (Exception ex) {
+                // 一時的な失敗では保存停止に固定せず、次周期に再試行。
+                Console.WriteLine("walkmap: daily metrics save failed: "
+                    + ex.GetType().Name);
+            }
+        }
+
         // ---- 集計スナップショット ----
 
         void WriteSnapshot(DateTime nowUtc, WalkMapConfig config,
                 WalkMapObservation? observation,
                 IReadOnlyList<WalkMapRolePlace> rolePlaces) {
+            // 日別指標は mode=off でも過去分を表示する
+            // (off の日自体は記録しない)。読み込みだけ行い、
+            // ファイルが無ければ何も作らない。
+            this.LoadDailyMetrics(nowUtc);
+            this.PruneDaily(nowUtc);
             var regionEntries = new List<object>();
             long totalBytes = 0;
-            bool anySaveBlocked = this.saltBlocked;
+            bool anySaveBlocked = this.saltBlocked || this.dailySaveBlocked;
             if (config.Mode != WalkMapMode.Off && this.EnsureSalt() != null) {
                 // 役割の対応付け。リージョン名はハッシュ照合のみ。
                 var rolesByHash = new Dictionary<string, WalkMapRolePlace>();
@@ -1462,9 +1830,30 @@ namespace SecondBot.Client {
                     } else {
                         centerX = 128; centerY = 128; centerZ = 0;
                     }
-                    var entry = this.BuildRegionEntry(nowUtc, region, label,
-                        centerX, centerY, centerZ, ref cellBudget);
+                    var (entry, coverageRadius, coverageReliableRadius) =
+                        this.BuildRegionEntry(nowUtc, region, label,
+                            centerX, centerY, centerZ, ref cellBudget);
                     regionEntries.Add(entry);
+                    // 被覆率の推移: 役割名ごとのその日最後の値。
+                    // 「現在地＝巡回地点」は現在かどうかで系列が
+                    // 割れないよう「巡回地点」として記録する。
+                    var daily = this.EnsureDaily(nowUtc, config.Mode);
+                    if (daily != null) {
+                        string roleKey = label.StartsWith("現在地＝")
+                            ? label.Substring("現在地＝".Length) : label;
+                        var coverage = (coverageRadius,
+                            coverageReliableRadius);
+                        if (daily.CoverageByRole.TryGetValue(
+                                    roleKey, out var previous)
+                                && previous == coverage) {
+                            // 変化なし。保存を繰り返さない。
+                        } else if (daily.CoverageByRole.ContainsKey(roleKey)
+                                || daily.CoverageByRole.Count
+                                    < MaxCoverageRolesPerDay) {
+                            daily.CoverageByRole[roleKey] = coverage;
+                            this.dailyDirty = true;
+                        }
+                    }
                     totalBytes += region.FileBytes;
                     anySaveBlocked |= region.SaveBlocked;
                 }
@@ -1480,6 +1869,7 @@ namespace SecondBot.Client {
                 mapsLookup = config.MapsLookup,
                 retentionDays = config.RetentionDays,
                 saveBlocked = anySaveBlocked,
+                dailyMetricsSaveBlocked = this.dailySaveBlocked,
                 regionCount = regionEntries.Count,
                 capacity = new {
                     regionLimit = MaxRegions,
@@ -1488,6 +1878,8 @@ namespace SecondBot.Client {
                     totalMapBytes = totalBytes,
                 },
                 regions = regionEntries,
+                // 日別指標 (JST、直近31日、古い順)。
+                daily = this.BuildDailyEntries(),
             };
             Directory.CreateDirectory(Path.GetDirectoryName(this.snapshotPath)!);
             string tmp = this.snapshotPath + ".tmp";
@@ -1513,7 +1905,9 @@ namespace SecondBot.Client {
             region.Cells.Count == 0 ? DateTime.MinValue
                 : region.Cells.Values.Max(c => c.LastObservedUtc);
 
-        object BuildRegionEntry(DateTime nowUtc, RegionMap region, string label,
+        (object Entry, double CoverageRadius,
+                double CoverageReliableRadius) BuildRegionEntry(
+                DateTime nowUtc, RegionMap region, string label,
                 double centerX, double centerY, double centerZ,
                 ref int cellBudget) {
             int centerLayer = (int)Math.Floor(centerZ / LayerSizeMeters);
@@ -1565,14 +1959,16 @@ namespace SecondBot.Client {
                 }).ToList();
             cellBudget -= cellList.Count;
             var centerCell = CellOf(centerX, centerY, centerZ);
-            return new {
+            double coverageRadius = possible == 0 ? 0
+                : Math.Round((double)observed / possible, 4);
+            double coverageReliableRadius = possible == 0 ? 0
+                : Math.Round((double)reliableInRadius / possible, 4);
+            return (new {
                 role = label,
                 cells = region.Cells.Count,
                 edges = region.Edges.Count,
-                coverageRadius = possible == 0 ? 0
-                    : Math.Round((double)observed / possible, 4),
-                coverageReliableRadius = possible == 0 ? 0
-                    : Math.Round((double)reliableInRadius / possible, 4),
+                coverageRadius,
+                coverageReliableRadius,
                 coverageOverall = Math.Round(
                     (double)region.Cells.Count / (128.0 * 128.0), 6),
                 reliableCells,
@@ -1596,7 +1992,7 @@ namespace SecondBot.Client {
                 saveBlocked = region.SaveBlocked,
                 cellListTruncated = cellList.Count < region.Cells.Count,
                 cellList,
-            };
+            }, coverageRadius, coverageReliableRadius);
         }
 
         // 信頼できる観測済み: 回数が十分で、古すぎないセル。
@@ -1627,6 +2023,8 @@ namespace SecondBot.Client {
                 + " routeFallbacks=" + this.routeFallbacks
                 + " routeWaypoints=" + this.routeWaypoints
                 + " mapTargets=" + this.targetsPickedFromMap
+                + " dailyDays=" + this.dailyMetrics.Count
+                + " dailySaveBlocked=" + this.dailySaveBlocked
                 + " skipped " + skipped);
             this.observedCount = 0;
             this.cellCrossings = 0;
