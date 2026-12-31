@@ -101,5 +101,72 @@ public static class SocialDraftTests {
         } finally {
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
+
+        // 材料カウントは再起動後も同じ日だけ引き継ぐ (issue #210)
+        string dir2 = Path.Combine(Path.GetTempPath(),
+            "social-material-test-" + Guid.NewGuid().ToString("N"));
+        try {
+            var store = new SocialStateStore(dir2);
+            Assert.Equal((0, 0, 0), store.GetMaterialCounts("2026-12-31"));
+            Assert.Equal((2, 1, 1),
+                store.RecordMaterialCounts("2026-12-31", 2, 1, 1));
+            // 再起動相当: 新しいストアでも同じ日の分が読める
+            var reopened = new SocialStateStore(dir2);
+            Assert.Equal((2, 1, 1), reopened.GetMaterialCounts("2026-12-31"));
+            // 同じ日は大きい方を採って巻き戻らない
+            Assert.Equal((3, 1, 1),
+                reopened.RecordMaterialCounts("2026-12-31", 3, 0, 1));
+            // 前の日の分は翌日に引き継がず破棄される
+            Assert.Equal((0, 0, 0), reopened.GetMaterialCounts("2027-01-01"));
+            Assert.Equal((0, 0, 0),
+                new SocialStateStore(dir2).GetMaterialCounts("2026-12-31"));
+            // 上限で頭打ちになる
+            Assert.Equal((9999, 0, 0),
+                reopened.RecordMaterialCounts("2027-01-01", 100000, 0, 0));
+            // 下書き済みにするとその日の材料は消え、最後に下書きした日は残る
+            reopened.MarkDraftDateJst("2027-01-01");
+            var afterDraft = new SocialStateStore(dir2);
+            Assert.Equal("2027-01-01", afterDraft.LastDraftDateJst);
+            Assert.Equal((0, 0, 0), afterDraft.GetMaterialCounts("2027-01-01"));
+            // 材料の記録で最後に下書きした日は消えない
+            afterDraft.RecordMaterialCounts("2027-01-02", 1, 0, 0);
+            Assert.Equal("2027-01-01",
+                new SocialStateStore(dir2).LastDraftDateJst);
+        } finally {
+            if (Directory.Exists(dir2)) Directory.Delete(dir2, true);
+        }
+
+        // 旧形式 (材料項目なし) の状態ファイルも壊れた扱いにしない
+        string dir3 = Path.Combine(Path.GetTempPath(),
+            "social-material-old-" + Guid.NewGuid().ToString("N"));
+        try {
+            Directory.CreateDirectory(dir3);
+            File.WriteAllText(Path.Combine(dir3, "social-state.json"),
+                "{\"LastDraftDateJst\":\"2026-12-30\"}");
+            var store = new SocialStateStore(dir3);
+            Assert.Equal("2026-12-30", store.LastDraftDateJst);
+            Assert.Equal((0, 0, 0), store.GetMaterialCounts("2026-12-31"));
+            Assert.Equal(0, Directory.GetFiles(
+                dir3, "social-state.json.corrupt-*").Length);
+        } finally {
+            if (Directory.Exists(dir3)) Directory.Delete(dir3, true);
+        }
+
+        // 負数のカウントは壊れたファイルとして退避される
+        string dir4 = Path.Combine(Path.GetTempPath(),
+            "social-material-bad-" + Guid.NewGuid().ToString("N"));
+        try {
+            Directory.CreateDirectory(dir4);
+            File.WriteAllText(Path.Combine(dir4, "social-state.json"),
+                "{\"LastDraftDateJst\":\"\",\"MaterialDateJst\":\"2026-12-31\","
+                + "\"TalkedWithCount\":-1,\"LearnedAnniversaryCount\":0,"
+                + "\"CelebratedCount\":0}");
+            var store = new SocialStateStore(dir4);
+            Assert.Equal((0, 0, 0), store.GetMaterialCounts("2026-12-31"));
+            Assert.Equal(1, Directory.GetFiles(
+                dir4, "social-state.json.corrupt-*").Length);
+        } finally {
+            if (Directory.Exists(dir4)) Directory.Delete(dir4, true);
+        }
     }
 }
