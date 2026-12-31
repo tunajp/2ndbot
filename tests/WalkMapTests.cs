@@ -26,6 +26,7 @@ internal static class WalkMapTests {
         ConfigTests();
         AvoidanceTests();
         RecorderTests();
+        RoutingTests();
         CorruptAndRetentionTests();
     }
 
@@ -252,6 +253,146 @@ internal static class WalkMapTests {
                 == "off", "off snapshot mode");
             AssertTrue(offSnapshot.RootElement.GetProperty("regions")
                 .GetArrayLength() == 0, "off snapshot has no regions");
+        } finally {
+            Directory.Delete(root, true);
+        }
+    }
+
+    // 段階3: 道選び (A*・目標選び・一時回避) と予測一致率。
+    static void RoutingTests() {
+        string root = Path.Combine(Path.GetTempPath(),
+            "2ndbot-walkmap-routing-" + Guid.NewGuid().ToString("N"));
+        string memory = Path.Combine(root, "memory");
+        string log = Path.Combine(root, "log");
+        Directory.CreateDirectory(memory);
+        Directory.CreateDirectory(log);
+        try {
+            var shadow = new WalkMapConfig { Mode = WalkMapMode.Shadow };
+            var on = new WalkMapConfig { Mode = WalkMapMode.On };
+            DateTime t0 = DateTime.UtcNow.AddMinutes(-30);
+            var roles = new List<WalkMapRolePlace>();
+            // ソルトと地図ファイルを作ってから、既知の格子で上書きする。
+            var seed = new WalkMapRecorder(memory, log);
+            seed.Tick(t0, shadow, Obs("Example Region", 129, 129), roles);
+            seed.Tick(t0.AddSeconds(2), shadow,
+                Obs("Example Region", 131, 129), roles);
+            seed.Flush(t0.AddSeconds(4), shadow,
+                Obs("Example Region", 131, 129), roles);
+            string mapFile = Directory.GetFiles(seed.MapDirectory, "*.json")
+                .Single();
+
+            // gx,gy ともに60〜68の格子。gx64→65 は gy67,68 の
+            // 隙間以外すべて失敗優勢の壁にする。
+            string now = DateTime.UtcNow.ToString("o");
+            var cells = new List<string>();
+            var edges = new List<string>();
+            for (int gx = 60; gx <= 68; gx++)
+                for (int gy = 60; gy <= 68; gy++) {
+                    cells.Add("{\"x\":" + gx + ",\"y\":" + gy
+                        + ",\"layer\":8,\"pass\":5,\"stuck\":0,"
+                        + "\"lastObservedUtc\":\"" + now
+                        + "\",\"repZ\":25}");
+                    foreach (var (dx, dy) in new[] {
+                            (1, 0), (-1, 0), (0, 1), (0, -1) }) {
+                        int tx = gx + dx, ty = gy + dy;
+                        if (tx < 60 || tx > 68 || ty < 60 || ty > 68)
+                            continue;
+                        bool wall = gx == 64 && tx == 65 && gy <= 66;
+                        edges.Add("{\"fx\":" + gx + ",\"fy\":" + gy
+                            + ",\"flayer\":8,\"tx\":" + tx
+                            + ",\"ty\":" + ty + ",\"tlayer\":8,"
+                            + "\"success\":" + (wall ? 0 : 5)
+                            + ",\"failure\":" + (wall ? 5 : 0)
+                            + ",\"lastObservedUtc\":\"" + now + "\"}");
+                    }
+                }
+            File.WriteAllText(mapFile,
+                "{\"version\":1,\"decayedAtUtc\":\"" + now
+                + "\",\"cells\":[" + string.Join(",", cells)
+                + "],\"edges\":[" + string.Join(",", edges) + "]}");
+
+            var recorder = new WalkMapRecorder(memory, log);
+            DateTime r0 = t0.AddMinutes(5);
+            // 壁を避けて隙間 (北側) を通る経路になる。
+            var route = recorder.TryPlanRoute("Example Region",
+                121, 129, 25, 137, 129, 25, 129, 129, 10, r0);
+            AssertTrue(route != null, "route planned");
+            AssertTrue(route!.HardEdges == 0,
+                "route avoids failure-dominant wall: " + route.HardEdges);
+            AssertTrue(route.Waypoints.Any(w => w.Y >= 133),
+                "route goes through the gap");
+            AssertTrue(route.Waypoints[^1].X == 137
+                && route.Waypoints[^1].Y == 129,
+                "last waypoint is the goal");
+            AssertTrue(route.Waypoints.Count <= 12, "waypoints capped");
+
+            // 隙間の辺を一時回避すると、同じ経路にはならない
+            // (未知/失敗優勢の辺を使うか、遠回りする)。
+            recorder.BlockEdgeTemporarily("Example Region",
+                129, 135, 137, 135, r0);
+            recorder.BlockEdgeTemporarily("Example Region",
+                129, 137, 137, 137, r0);
+            var rerouted = recorder.TryPlanRoute("Example Region",
+                121, 129, 25, 137, 129, 25, 129, 129, 10, r0);
+            AssertTrue(rerouted != null, "reroute planned");
+            AssertTrue(rerouted!.HardEdges > 0 || rerouted.UnknownEdges > 0
+                || rerouted.Waypoints.Count != route.Waypoints.Count,
+                "blocked edge changes the route");
+
+            // 同じセル内なら経路なし (直線移動へ倒す)。
+            AssertTrue(recorder.TryPlanRoute("Example Region",
+                129, 129, 25, 129.9, 129, 25, 129, 129, 10, r0) == null,
+                "same cell falls back to direct");
+
+            // 目標選び: 半径内・現在地から離れた既知/縁セル。
+            var random = new Random(7);
+            for (int i = 0; i < 30; i++) {
+                var pick = recorder.TryPickTarget("Example Region", random,
+                    129, 129, 25, 121, 129, 10, near: false, r0);
+                AssertTrue(pick != null, "map target picked");
+                double fromCenter = Math.Sqrt(
+                    Math.Pow(pick!.Value.X - 129, 2)
+                    + Math.Pow(pick.Value.Y - 129, 2));
+                double fromCurrent = Math.Sqrt(
+                    Math.Pow(pick.Value.X - 121, 2)
+                    + Math.Pow(pick.Value.Y - 129, 2));
+                AssertTrue(fromCenter <= 10.1 && fromCurrent >= 2.0,
+                    "map target within radius: " + fromCenter);
+            }
+            // 地図が無いリージョンでは候補不足で null。
+            AssertTrue(recorder.TryPickTarget("Unknown Region", random,
+                129, 129, 25, 121, 129, 10, near: false, r0) == null,
+                "no map, no map target");
+
+            // 予測一致率: 通れると予測した辺の成功と失敗が数えられる。
+            var predictor = new WalkMapRecorder(memory, log);
+            DateTime p0 = t0.AddMinutes(10);
+            // 隙間の行 (y=135) の成功優勢な辺で数える。
+            predictor.Tick(p0, on, Obs("Example Region", 129, 135), roles);
+            predictor.Tick(p0.AddSeconds(2), on,
+                Obs("Example Region", 131, 135), roles);
+            // 戻って、同じ辺へ向かって引っかかる。
+            predictor.Tick(p0.AddSeconds(4), on,
+                Obs("Example Region", 129, 135, targetX: 140, targetY: 135),
+                roles);
+            for (int i = 1; i <= 5; i++) {
+                predictor.Tick(p0.AddSeconds(4 + i * 2), on,
+                    Obs("Example Region", 129, 135,
+                        targetX: 140, targetY: 135), roles);
+            }
+            predictor.Flush(p0.AddSeconds(20), on,
+                Obs("Example Region", 129, 135), roles);
+            using var snapshot = Snapshot(predictor);
+            AssertTrue(!snapshot.RootElement.GetProperty("recordOnly")
+                .GetBoolean(), "on is not record-only");
+            var prediction = snapshot.RootElement.GetProperty("regions")[0]
+                .GetProperty("prediction").GetProperty("total");
+            AssertTrue(prediction.GetProperty("passableOk").GetInt32() >= 1,
+                "passable prediction success counted");
+            AssertTrue(prediction.GetProperty("passableFail").GetInt32() >= 1,
+                "passable prediction failure counted");
+            AssertTrue(prediction.GetProperty("passableRate").GetDouble()
+                is >= 0 and <= 1, "passable rate in range");
         } finally {
             Directory.Delete(root, true);
         }
