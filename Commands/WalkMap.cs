@@ -3,15 +3,20 @@ using System.Text;
 using System.Text.Json;
 
 namespace SecondBot.Client {
-    // 歩ける場所の地図 (issue #208、段階1+2)。
+    // 歩ける場所の地図 (issue #208、段階1+2+3)。
     //
     // 段階1 (LoiterAvoidance): 地図なしの引っかかり回避。
     // 引っかかった方向をそのうろうろの間だけ覚えて避け、
     // 次の目標は近めに選び直し、逃げは逆向きだけでなく左右も試す。
     //
     // 段階2 (WalkMapRecorder): shadow記録と集計出力。
-    // うろうろ歩行中に2m格子セルと向き付き辺の成功/失敗を覚えるが、
-    // 道選びには使わない (mode=on でも今回は記録のみ。道選びは段階3)。
+    // うろうろ歩行中に2m格子セルと向き付き辺の成功/失敗を覚える。
+    // 段階3: mode=on で道選びに使う。目標は通行実績のあるセルと
+    // その縁の未探索セルから選び、既知セル上のA*で中継点を出す。
+    // 未知セルは高コストで通す (探索は許すが知っている道を優先)。
+    // 引っかかった辺はしばらく一時的に避けて再計画する。
+    // 範囲拡大 (段階4) は未実装で、現在半径は10mのまま。
+    // 辺の予測一致率 (設計9.6) は日別集計で記録する。
     // 地図は位置履歴そのものなので扱いを厳しくする:
     // - リージョン名はファイル名にも中身にも残さない。BOTごとの
     //   ソルト付きハッシュにする (リージョン名は公開情報で総数も
@@ -34,7 +39,7 @@ namespace SecondBot.Client {
         public WalkMapMode Mode = WalkMapMode.Off;
         // 半径上限 (m)。既定30。30を超える値は上限引き上げの
         // 承認を経た設定変更でのみ入れる運用で、コード側の
-        // 安全上限60でも止める。今回は範囲拡大自体が未実装
+        // 安全上限60でも止める。範囲拡大自体は未実装
         // (段階4) で、現在半径は10mのまま。
         public double RadiusLimitMeters = 30;
         // 範囲を自動で広げるか (段階4で使う。今回は記録のみ)。
@@ -111,7 +116,7 @@ namespace SecondBot.Client {
                             + " mapsLookup=" + this.current.MapsLookup
                             + " retentionDays=" + this.current.RetentionDays
                             + (this.current.Mode == WalkMapMode.On
-                                ? " note=record-only (route choice is a later stage)" : ""));
+                                ? " note=routing" : ""));
                     }
                 } catch (Exception ex) {
                     // 壊れた設定では即オフ (前の設定で動き続けない)。
@@ -243,6 +248,12 @@ namespace SecondBot.Client {
     // 「巡回地点（夜）」のような役割名 (場所の正式名は使わない)。
     record WalkMapRolePlace(string Role, string Sim, double X, double Y, double Z);
 
+    // 段階3の経路。中継点はセル中心 (最後は目標そのもの)。
+    // 件数は診断ログ用で、座標はログに出さない。
+    record WalkMapRoute(
+        List<(double X, double Y, double Z)> Waypoints,
+        int KnownEdges, int UnknownEdges, int HardEdges);
+
     class WalkMapRecorder {
         internal const double CellSizeMeters = 2.0;
         internal const double LayerSizeMeters = 3.0;
@@ -290,6 +301,14 @@ namespace SecondBot.Client {
         // 診断カウンタ (件数と理由だけ。座標・リージョン名なし)。
         int observedCount, cellCrossings, edgeSuccesses, edgeFailures;
         int selfRepairs, jumpsDiscarded;
+        int routesPlanned, routeFallbacks, routeWaypoints;
+        int targetsPickedFromMap;
+        // 引っかかった辺の一時回避 (段階3)。キーは
+        // ハッシュ:fromGx,fromGy->toGx,toGy、値は期限。
+        // 座標そのものは保存もログ出力もしない。
+        readonly Dictionary<string, DateTime> blockedEdges = new();
+        // 直前に選んだ目標セル (同じ2点の往復を避ける。メモリのみ)。
+        readonly Dictionary<string, (int, int)> lastPickedCell = new();
         readonly Dictionary<string, int> skippedReasons = new();
 
         class CellData {
@@ -310,6 +329,11 @@ namespace SecondBot.Client {
             public readonly Dictionary<((int, int, int), (int, int, int)), int>
                 ConsecutiveFailures = new();
             public DateTime DecayedAtUtc = DateTime.MinValue;
+            // 辺の予測一致率 (設計9.6) の日別集計。
+            // キーはUTC日付、値は [通れると予測して成功,
+            // 通れると予測して失敗, 通りにくいと予測して成功,
+            // 通りにくいと予測して失敗]。件数と日付だけを持つ。
+            public readonly Dictionary<string, int[]> PredictionDaily = new();
             public bool Dirty;
             public bool SaveBlocked;
             public long FileBytes;
@@ -505,6 +529,7 @@ namespace SecondBot.Client {
                     edge = new EdgeData();
                     region.Edges[key] = edge;
                 }
+                this.RecordPrediction(region, edge, succeeded: true, nowUtc);
                 edge.Success = Math.Min(edge.Success + 1, MaxCountValue);
                 edge.LastObservedUtc = nowUtc;
                 region.ConsecutiveFailures.Remove(key);
@@ -599,6 +624,7 @@ namespace SecondBot.Client {
                 edge = new EdgeData();
                 region.Edges[key] = edge;
             }
+            this.RecordPrediction(region, edge, succeeded: false, nowUtc);
             edge.Failure = Math.Min(edge.Failure + 1, MaxCountValue);
             edge.LastObservedUtc = nowUtc;
             this.edgeFailures++;
@@ -614,6 +640,356 @@ namespace SecondBot.Client {
                 region.ConsecutiveFailures[key] = consecutive;
             }
             region.Dirty = true;
+        }
+
+        // ---- 予測一致率 (設計9.6) ----
+
+        // 記録する前の辺の状態で「地図の予測」を決め、実際の
+        // 結果と突き合わせる。成功優勢なら通れると予測、
+        // 失敗優勢なら通りにくいと予測、拮抗・未知は数えない。
+        void RecordPrediction(RegionMap region, EdgeData edge,
+                bool succeeded, DateTime nowUtc) {
+            int index;
+            if (edge.Success > edge.Failure) index = succeeded ? 0 : 1;
+            else if (edge.Failure > edge.Success) index = succeeded ? 2 : 3;
+            else return;
+            string day = nowUtc.ToString("yyyy-MM-dd");
+            if (!region.PredictionDaily.TryGetValue(day, out var counts)) {
+                counts = new int[4];
+                region.PredictionDaily[day] = counts;
+            }
+            counts[index] = Math.Min(counts[index] + 1, MaxCountValue);
+        }
+
+        static (int PassableOk, int PassableFail, int HardOk, int HardFail)
+                PredictionTotals(RegionMap region, DateTime nowUtc,
+                int days) {
+            string cutoff = nowUtc.AddDays(-(days - 1)).ToString("yyyy-MM-dd");
+            int a = 0, b = 0, c = 0, d = 0;
+            foreach (var (day, counts) in region.PredictionDaily) {
+                if (days > 0 && string.CompareOrdinal(day, cutoff) < 0)
+                    continue;
+                a += counts[0]; b += counts[1];
+                c += counts[2]; d += counts[3];
+            }
+            return (a, b, c, d);
+        }
+
+        static object PredictionEntry(RegionMap region, DateTime nowUtc) {
+            object Window(int days) {
+                var (a, b, c, d) = PredictionTotals(region, nowUtc, days);
+                return new {
+                    passableOk = a, passableFail = b,
+                    hardOk = c, hardFail = d,
+                    passableRate = a + b == 0 ? (double?)null
+                        : Math.Round((double)a / (a + b), 4),
+                    hardRate = c + d == 0 ? (double?)null
+                        : Math.Round((double)d / (c + d), 4),
+                };
+            }
+            return new { last7d = Window(7), total = Window(0) };
+        }
+
+        // ---- 道選び (段階3、mode=on のときだけ呼び出し側が使う) ----
+
+        // 引っかかった辺をしばらく避ける。地図への失敗記録とは別に、
+        // その場の再計画で同じ辺をすぐ再試行しないための一時記憶。
+        public void BlockEdgeTemporarily(string regionName,
+                double fromX, double fromY, double towardX, double towardY,
+                DateTime nowUtc) {
+            lock (this.gate) {
+                string? hash = this.RegionHash(regionName);
+                if (hash == null) return;
+                var from = CellOf(fromX, fromY, 0);
+                int stepX = Math.Abs(towardX - fromX) < 0.5
+                    ? 0 : Math.Sign(towardX - fromX);
+                int stepY = Math.Abs(towardY - fromY) < 0.5
+                    ? 0 : Math.Sign(towardY - fromY);
+                if (stepX == 0 && stepY == 0) return;
+                string key = hash + ":" + from.Gx + "," + from.Gy + "->"
+                    + Math.Clamp(from.Gx + stepX, 0, 127) + ","
+                    + Math.Clamp(from.Gy + stepY, 0, 127);
+                this.blockedEdges[key] = nowUtc.AddMinutes(10);
+                foreach (string stale in this.blockedEdges
+                        .Where(kv => kv.Value <= nowUtc)
+                        .Select(kv => kv.Key).ToList())
+                    this.blockedEdges.Remove(stale);
+            }
+        }
+
+        // 層をまたいだ地形 (斜面で層が切り替わる) でも使えるよう、
+        // 辺とセルの実績は平面セル (gx,gy) 単位に集約して読む。
+        static Dictionary<((int, int), (int, int)), (int Success, int Failure)>
+                AggregateEdges(RegionMap region) {
+            var result = new Dictionary<((int, int), (int, int)), (int, int)>();
+            foreach (var (key, edge) in region.Edges) {
+                var flat = ((key.Item1.Item1, key.Item1.Item2),
+                    (key.Item2.Item1, key.Item2.Item2));
+                var current = result.GetValueOrDefault(flat);
+                result[flat] = (current.Item1 + edge.Success,
+                    current.Item2 + edge.Failure);
+            }
+            return result;
+        }
+
+        static Dictionary<(int, int), (int Pass, int Stuck, double RepZ)>
+                AggregateCells(RegionMap region) {
+            var result = new Dictionary<(int, int), (int, int, double)>();
+            foreach (var (key, cell) in region.Cells) {
+                var flat = (key.Item1, key.Item2);
+                var current = result.GetValueOrDefault(flat);
+                int pass = current.Item1 + cell.Pass;
+                double repZ = pass == 0 ? cell.RepZ
+                    : (current.Item3 * current.Item1
+                        + cell.RepZ * cell.Pass) / Math.Max(pass, 1);
+                result[flat] = (pass, current.Item2 + cell.Stuck, repZ);
+            }
+            return result;
+        }
+
+        // 目標選び: 通行実績のあるセルと、その縁にある未探索セル
+        // から重み付きで選ぶ。失敗優勢のセルは選ばない。
+        // 候補が少なければ null (呼び出し側が従来の選び方へ倒す)。
+        public (double X, double Y, double Z)? TryPickTarget(
+                string regionName, Random random,
+                double centerX, double centerY, double centerZ,
+                double currentX, double currentY,
+                double radiusMeters, bool near, DateTime nowUtc) {
+            lock (this.gate) {
+                string? hash = this.RegionHash(regionName);
+                if (hash == null) return null;
+                var region = this.GetOrLoadRegion(hash, nowUtc);
+                var cells = AggregateCells(region);
+                var candidates = new List<((int, int) Cell, double Weight)>();
+                foreach (var (cell, data) in cells) {
+                    if (data.Pass == 0 || data.Stuck > data.Pass) continue;
+                    double x = cell.Item1 * CellSizeMeters + 1;
+                    double y = cell.Item2 * CellSizeMeters + 1;
+                    if (!IsPickable(x, y, centerX, centerY, currentX,
+                            currentY, radiusMeters, near)) continue;
+                    double weight = data.Pass >= 3 ? 2.0 : 1.0;
+                    // 縁 (未知セルに隣接) は少し優先して探索を進める。
+                    bool frontier = false;
+                    for (int dx = -1; dx <= 1 && !frontier; dx++)
+                        for (int dy = -1; dy <= 1; dy++) {
+                            if (dx == 0 && dy == 0) continue;
+                            if (!cells.ContainsKey(
+                                    (cell.Item1 + dx, cell.Item2 + dy)))
+                                frontier = true;
+                        }
+                    if (frontier) weight *= 1.5;
+                    candidates.Add((cell, weight));
+                    // 未探索の縁セルも低めの重みで候補に入れる。
+                    for (int dx = -1; dx <= 1; dx++)
+                        for (int dy = -1; dy <= 1; dy++) {
+                            if (dx == 0 && dy == 0) continue;
+                            var neighbor = (cell.Item1 + dx, cell.Item2 + dy);
+                            if (neighbor.Item1 < 0 || neighbor.Item1 > 127
+                                    || neighbor.Item2 < 0
+                                    || neighbor.Item2 > 127
+                                    || cells.ContainsKey(neighbor))
+                                continue;
+                            double nx = neighbor.Item1 * CellSizeMeters + 1;
+                            double ny = neighbor.Item2 * CellSizeMeters + 1;
+                            if (IsPickable(nx, ny, centerX, centerY,
+                                    currentX, currentY, radiusMeters, near))
+                                candidates.Add((neighbor, 0.4));
+                        }
+                }
+                // 同じ縁セルが複数回入ることがあるので重みを合算し、
+                // 上限で頭打ちにする (一点に集中させない)。
+                var merged = new Dictionary<(int, int), double>();
+                foreach (var (cell, weight) in candidates)
+                    merged[cell] = Math.Min(
+                        merged.GetValueOrDefault(cell) + weight, 3.0);
+                if (merged.Count < 5) return null;
+                if (this.lastPickedCell.TryGetValue(hash, out var lastCell)
+                        && merged.ContainsKey(lastCell))
+                    merged[lastCell] *= 0.25;
+                double total = merged.Values.Sum();
+                double roll = random.NextDouble() * total;
+                foreach (var (cell, weight) in merged) {
+                    roll -= weight;
+                    if (roll > 0) continue;
+                    this.targetsPickedFromMap++;
+                    this.lastPickedCell[hash] = cell;
+                    double z = cells.TryGetValue(cell, out var data)
+                        && data.Pass > 0 ? data.RepZ : centerZ;
+                    return (cell.Item1 * CellSizeMeters + 1,
+                        cell.Item2 * CellSizeMeters + 1, z);
+                }
+                return null;
+            }
+        }
+
+        static bool IsPickable(double x, double y,
+                double centerX, double centerY,
+                double currentX, double currentY,
+                double radiusMeters, bool near) {
+            if (x < 1 || x > 255 || y < 1 || y > 255) return false;
+            double fromCurrent = Math.Sqrt(
+                Math.Pow(x - currentX, 2) + Math.Pow(y - currentY, 2));
+            if (fromCurrent < 2.0) return false;
+            if (near) return fromCurrent >= 2.5 && fromCurrent <= 5.5;
+            double fromCenter = Math.Sqrt(
+                Math.Pow(x - centerX, 2) + Math.Pow(y - centerY, 2));
+            return fromCenter <= radiusMeters;
+        }
+
+        // 既知セル上のA*。未知セルは高コスト、失敗優勢の辺は
+        // さらに高コストだが通行止めにはしない (地図が嘘になって
+        // いても探索と自己修復で回復できるように)。
+        // 探索範囲は中心半径と開始・目標の外接に余白を足した範囲に
+        // 閉じ、リージョン境界も越えない。計画できなければ null
+        // (呼び出し側が直線移動へ倒す)。
+        public WalkMapRoute? TryPlanRoute(string regionName,
+                double startX, double startY, double startZ,
+                double goalX, double goalY, double goalZ,
+                double centerX, double centerY, double radiusMeters,
+                DateTime nowUtc) {
+            lock (this.gate) {
+                string? hash = this.RegionHash(regionName);
+                if (hash == null) { this.routeFallbacks++; return null; }
+                var region = this.GetOrLoadRegion(hash, nowUtc);
+                var edges = AggregateEdges(region);
+                var cells = AggregateCells(region);
+                var start = CellOf(startX, startY, 0);
+                var goal = CellOf(goalX, goalY, 0);
+                if ((start.Gx, start.Gy) == (goal.Gx, goal.Gy)) {
+                    this.routeFallbacks++;
+                    return null;
+                }
+                int margin = 3;
+                int minGx = Math.Clamp(Math.Min(start.Gx,
+                    Math.Min(goal.Gx,
+                        (int)Math.Floor((centerX - radiusMeters)
+                            / CellSizeMeters))) - margin, 0, 127);
+                int maxGx = Math.Clamp(Math.Max(start.Gx,
+                    Math.Max(goal.Gx,
+                        (int)Math.Floor((centerX + radiusMeters)
+                            / CellSizeMeters))) + margin, 0, 127);
+                int minGy = Math.Clamp(Math.Min(start.Gy,
+                    Math.Min(goal.Gy,
+                        (int)Math.Floor((centerY - radiusMeters)
+                            / CellSizeMeters))) - margin, 0, 127);
+                int maxGy = Math.Clamp(Math.Max(start.Gy,
+                    Math.Max(goal.Gy,
+                        (int)Math.Floor((centerY + radiusMeters)
+                            / CellSizeMeters))) + margin, 0, 127);
+
+                double EdgeCost((int, int) from, (int, int) to) {
+                    double distance = CellSizeMeters * Math.Sqrt(
+                        Math.Pow(to.Item1 - from.Item1, 2)
+                        + Math.Pow(to.Item2 - from.Item2, 2));
+                    string blockKey = hash + ":" + from.Item1 + ","
+                        + from.Item2 + "->" + to.Item1 + "," + to.Item2;
+                    if (this.blockedEdges.TryGetValue(blockKey, out var until)
+                            && until > nowUtc)
+                        return distance * 50;
+                    if (!edges.TryGetValue((from, to), out var stat)) {
+                        // 斜めの未知辺は、角を構成する辺が失敗優勢なら
+                        // 壁の角をすり抜けないよう硬く扱う。
+                        if (from.Item1 != to.Item1
+                                && from.Item2 != to.Item2) {
+                            var corners = new[] {
+                                ((from.Item1, to.Item2), to),
+                                (from, (to.Item1, from.Item2)),
+                                ((to.Item1, from.Item2), to),
+                                (from, (from.Item1, to.Item2)),
+                            };
+                            foreach (var leg in corners) {
+                                if (edges.TryGetValue(leg, out var legStat)
+                                        && legStat.Failure > legStat.Success)
+                                    return distance * 8;
+                            }
+                        }
+                        return distance * 2.5; // 未知: 探索は許すが高め
+                    }
+                    if (stat.Failure > stat.Success)
+                        return distance * (6 + Math.Min(stat.Failure, 10));
+                    if (stat.Success > stat.Failure) return distance;
+                    return distance * 2.0; // 拮抗
+                }
+                double Heuristic((int, int) cell) => CellSizeMeters
+                    * Math.Sqrt(Math.Pow(goal.Gx - cell.Item1, 2)
+                        + Math.Pow(goal.Gy - cell.Item2, 2));
+
+                var open = new PriorityQueue<(int, int), double>();
+                var cameFrom = new Dictionary<(int, int), (int, int)>();
+                var costSoFar = new Dictionary<(int, int), double> {
+                    [(start.Gx, start.Gy)] = 0,
+                };
+                open.Enqueue((start.Gx, start.Gy),
+                    Heuristic((start.Gx, start.Gy)));
+                int expansions = 0;
+                (int, int)? reached = null;
+                while (open.Count > 0) {
+                    var current = open.Dequeue();
+                    if (current == (goal.Gx, goal.Gy)) {
+                        reached = current;
+                        break;
+                    }
+                    if (++expansions > 4000) break;
+                    for (int dx = -1; dx <= 1; dx++)
+                        for (int dy = -1; dy <= 1; dy++) {
+                            if (dx == 0 && dy == 0) continue;
+                            var next = (current.Item1 + dx,
+                                current.Item2 + dy);
+                            if (next.Item1 < minGx || next.Item1 > maxGx
+                                    || next.Item2 < minGy
+                                    || next.Item2 > maxGy)
+                                continue;
+                            double cost = costSoFar[current]
+                                + EdgeCost(current, next);
+                            if (costSoFar.TryGetValue(next, out var known)
+                                    && known <= cost)
+                                continue;
+                            costSoFar[next] = cost;
+                            cameFrom[next] = current;
+                            open.Enqueue(next, cost + Heuristic(next));
+                        }
+                }
+                if (reached == null) { this.routeFallbacks++; return null; }
+
+                var path = new List<(int, int)> { reached.Value };
+                while (path[^1] != (start.Gx, start.Gy))
+                    path.Add(cameFrom[path[^1]]);
+                path.Reverse();
+                int knownEdges = 0, unknownEdges = 0, hardEdges = 0;
+                for (int i = 1; i < path.Count; i++) {
+                    if (!edges.TryGetValue((path[i - 1], path[i]), out var st))
+                        unknownEdges++;
+                    else if (st.Failure > st.Success) hardEdges++;
+                    else knownEdges++;
+                }
+                // 方向が変わる点だけを中継点にする。最後は目標そのもの。
+                var waypoints = new List<(double, double, double)>();
+                for (int i = 1; i < path.Count - 1; i++) {
+                    int inX = Math.Sign(path[i].Item1 - path[i - 1].Item1);
+                    int inY = Math.Sign(path[i].Item2 - path[i - 1].Item2);
+                    int outX = Math.Sign(path[i + 1].Item1 - path[i].Item1);
+                    int outY = Math.Sign(path[i + 1].Item2 - path[i].Item2);
+                    if (inX == outX && inY == outY) continue;
+                    double z = cells.TryGetValue(path[i], out var cellData)
+                        && cellData.Pass > 0 ? cellData.RepZ : startZ;
+                    waypoints.Add((path[i].Item1 * CellSizeMeters + 1,
+                        path[i].Item2 * CellSizeMeters + 1, z));
+                }
+                waypoints.Add((goalX, goalY, goalZ));
+                // 中継点が多すぎる場合は間引く (最後は必ず残す)。
+                while (waypoints.Count > 12) {
+                    var thinned = new List<(double, double, double)>();
+                    for (int i = 0; i < waypoints.Count; i += 2)
+                        thinned.Add(waypoints[i]);
+                    if (thinned[^1] != waypoints[^1])
+                        thinned.Add(waypoints[^1]);
+                    waypoints = thinned;
+                }
+                this.routesPlanned++;
+                this.routeWaypoints += waypoints.Count;
+                return new WalkMapRoute(waypoints, knownEdges,
+                    unknownEdges, hardEdges);
+            }
         }
 
         // ---- ソルトとハッシュ ----
@@ -780,6 +1156,31 @@ namespace SecondBot.Client {
                     LastObservedUtc = lastAt, RepZ = repZ,
                 };
             }
+            if (root.TryGetProperty("predictionDaily", out var prediction)
+                    && prediction.ValueKind == JsonValueKind.Array
+                    && prediction.GetArrayLength() <= 31) {
+                foreach (var element in prediction.EnumerateArray()) {
+                    if (!element.TryGetProperty("date", out var dateElement)
+                            || dateElement.ValueKind != JsonValueKind.String)
+                        continue;
+                    string day = dateElement.GetString() ?? "";
+                    if (!DateTime.TryParseExact(day, "yyyy-MM-dd", null,
+                            System.Globalization.DateTimeStyles.None,
+                            out var parsedDay)
+                            || parsedDay > nowUtc.AddDays(1)
+                            || parsedDay < nowUtc.AddDays(-31))
+                        continue;
+                    var counts = new int[4];
+                    bool valid = true;
+                    string[] names = { "passableOk", "passableFail",
+                        "hardOk", "hardFail" };
+                    for (int i = 0; i < names.Length; i++) {
+                        if (!TryReadCount(element, names[i], out counts[i]))
+                            valid = false;
+                    }
+                    if (valid) region.PredictionDaily[day] = counts;
+                }
+            }
             foreach (var element in edges.EnumerateArray()) {
                 if (!TryReadCellKey(element, "f", out var from)
                         || !TryReadCellKey(element, "t", out var to)
@@ -892,6 +1293,12 @@ namespace SecondBot.Client {
                 }
                 region.DecayedAtUtc = region.DecayedAtUtc.AddDays(30);
             }
+            string predictionCutoff = nowUtc.AddDays(-14)
+                .ToString("yyyy-MM-dd");
+            foreach (string day in region.PredictionDaily.Keys
+                    .Where(day => string.CompareOrdinal(
+                        day, predictionCutoff) < 0).ToList())
+                region.PredictionDaily.Remove(day);
             var cutoff = nowUtc.AddDays(-config.RetentionDays);
             foreach (var key in region.Cells
                     .Where(kv => kv.Value.LastObservedUtc < cutoff)
@@ -929,6 +1336,15 @@ namespace SecondBot.Client {
                     success = kv.Value.Success, failure = kv.Value.Failure,
                     lastObservedUtc = kv.Value.LastObservedUtc.ToString("o"),
                 }).ToList(),
+                predictionDaily = region.PredictionDaily
+                    .OrderBy(kv => kv.Key)
+                    .Select(kv => new {
+                        date = kv.Key,
+                        passableOk = kv.Value[0],
+                        passableFail = kv.Value[1],
+                        hardOk = kv.Value[2],
+                        hardFail = kv.Value[3],
+                    }).ToList(),
             };
             Directory.CreateDirectory(this.mapDirectory);
             File.WriteAllText(tmp, JsonSerializer.Serialize(data));
@@ -1056,8 +1472,8 @@ namespace SecondBot.Client {
             var snapshot = new {
                 generatedAtUtc = nowUtc.ToString("yyyy-MM-ddTHH:mm:ssZ"),
                 mode = config.Mode.ToString().ToLowerInvariant(),
-                // on でも今回は記録のみ (道選びは段階3)。
-                recordOnly = true,
+                // shadow は記録のみ。on は道選びにも使う (段階3)。
+                recordOnly = config.Mode != WalkMapMode.On,
                 currentRadiusMeters = CurrentRadiusMeters,
                 radiusLimitMeters = config.RadiusLimitMeters,
                 expand = config.Expand,
@@ -1175,6 +1591,7 @@ namespace SecondBot.Client {
                     x = centerCell.Gx, y = centerCell.Gy,
                     layer = centerCell.Layer,
                 },
+                prediction = PredictionEntry(region, nowUtc),
                 fileBytes = region.FileBytes,
                 saveBlocked = region.SaveBlocked,
                 cellListTruncated = cellList.Count < region.Cells.Count,
@@ -1206,6 +1623,10 @@ namespace SecondBot.Client {
                 + " selfRepair=" + this.selfRepairs
                 + " jumps=" + this.jumpsDiscarded
                 + " saveBlocked=" + saveBlocked
+                + " routes=" + this.routesPlanned
+                + " routeFallbacks=" + this.routeFallbacks
+                + " routeWaypoints=" + this.routeWaypoints
+                + " mapTargets=" + this.targetsPickedFromMap
                 + " skipped " + skipped);
             this.observedCount = 0;
             this.cellCrossings = 0;
@@ -1213,6 +1634,10 @@ namespace SecondBot.Client {
             this.edgeFailures = 0;
             this.selfRepairs = 0;
             this.jumpsDiscarded = 0;
+            this.routesPlanned = 0;
+            this.routeFallbacks = 0;
+            this.routeWaypoints = 0;
+            this.targetsPickedFromMap = 0;
             this.skippedReasons.Clear();
         }
     }

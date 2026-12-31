@@ -61,6 +61,12 @@ namespace SecondBot.Client {
         // 段階2 (issue #208): 歩ける場所の地図のshadow記録と集計出力。
         private WalkMapConfigStore walkMapConfig;
         private WalkMapRecorder walkMapRecorder;
+        // 段階3 (issue #208): mode=on の道選びで渡す中継点の残り。
+        // 先頭が現在の移動目標 (loiterTargetPos) で、到達したら
+        // 1秒タイマーで次を渡す。引っかかり・座位・追従・巡回等で
+        // うろうろが止まったら捨てる。
+        private readonly Queue<Vector3> walkRouteWaypoints = new Queue<Vector3>();
+        private DateTime walkRouteWaypointSince = DateTime.MinValue;
         public DateTime lastChatDateTime;
         // 相手から話しかけられた最後の時刻 (自分のランダム発言では更新しない)。巡回・うろうろの会話中判定用。
         public DateTime lastIncomingChatDateTime = DateTime.MinValue;
@@ -1571,6 +1577,7 @@ namespace SecondBot.Client {
             this.loiterAvoidance.Clear();
             this.loiterStuckAttempt = 0;
             this.loiterNearTarget = false;
+            this.walkRouteWaypoints.Clear();
             this.loiter = true;
             // 自律行動はUUID.Zeroで呼ぶ。相手に頼まれた場合だけ
             // 明示依頼として会話中ガードを素通りし、すぐ立つ。
@@ -2071,9 +2078,10 @@ namespace SecondBot.Client {
             Console.WriteLine("greet: greeted kind=" + kind
                 + " distance=" + distanceBand + " stay=" + (int)stay + "s");
         }
-        // 歩ける場所の地図 (issue #208 段階2)。記録するのは
+        // 歩ける場所の地図 (issue #208 段階2+3)。記録するのは
         // うろうろ歩行中だけ。座位・飛行・追従・ダンス中は理由付きで
-        // 見送り、診断ログの件数にだけ残す。道選びには使わない。
+        // 見送り、診断ログの件数にだけ残す。mode=on のときだけ
+        // 道選び (目標選びと中継点) にも使う。
         private void CheckWalkMap() {
             var config = this.walkMapConfig.Current;
             var sim = this.mclient.Network.CurrentSim;
@@ -2102,6 +2110,74 @@ namespace SecondBot.Client {
                 .ToList();
             this.walkMapRecorder.Tick(DateTime.UtcNow, config,
                 observation, rolePlaces);
+        }
+
+        // 段階3: 中継点への到達を見て次の中継点をAutoPilotへ渡す。
+        // 1秒タイマーから呼ばれる。うろうろが止まる条件では経路を
+        // 捨てる (座位・追従・ダンス・巡回テレポートを跨がない)。
+        // ログは件数だけ (座標・リージョン名なし)。
+        private void AdvanceWalkRoute() {
+            if (this.walkRouteWaypoints.Count == 0) return;
+            if (!this.loiter || this.dancing
+                    || this.followTargetId != UUID.Zero
+                    || this.mclient.Self.SittingOn != 0
+                    || this.mclient.Self.Movement.Fly
+                    || !this.mclient.Network.Connected
+                    || this.mclient.Network.CurrentSim == null
+                    || this.walkMapConfig.Current.Mode != WalkMapMode.On) {
+                this.walkRouteWaypoints.Clear();
+                return;
+            }
+            if (!this.loiterTargetPos.HasValue) {
+                this.walkRouteWaypoints.Clear();
+                return;
+            }
+            // 会話中は中継点を進めない (明示うろうろは除く)。
+            // 一時停止の間はタイムアウトも進めない。
+            if (!this.explicitLoiter
+                    && (DateTime.Now - this.lastIncomingChatDateTime)
+                        .TotalMinutes < 5) {
+                this.walkRouteWaypointSince = DateTime.UtcNow;
+                return;
+            }
+            Vector3 nowPos = this.mclient.Self.SimPosition;
+            Vector3 waypoint = this.loiterTargetPos.Value;
+            double distance = Math.Sqrt(
+                Math.Pow(waypoint.X - nowPos.X, 2)
+                + Math.Pow(waypoint.Y - nowPos.Y, 2));
+            bool timedOut = (DateTime.UtcNow - this.walkRouteWaypointSince)
+                > TimeSpan.FromSeconds(30);
+            if (distance > 1.6 && !timedOut) return;
+            if (timedOut && distance > 1.6) {
+                // 中継点へ届かないまま時間が過ぎたら経路を捨て、
+                // 次のうろうろ行動で選び直す (押し込み続けない)。
+                Console.WriteLine("walkmap route: abandoned reason=timeout"
+                    + " remaining=" + this.walkRouteWaypoints.Count);
+                this.walkRouteWaypoints.Clear();
+                this.loiterTargetPos = null;
+                this.mclient.Self.AutoPilotCancel();
+                return;
+            }
+            Vector3 next = this.walkRouteWaypoints.Dequeue();
+            this.IssueLoiterMove(next);
+            if (this.walkRouteWaypoints.Count == 0)
+                Console.WriteLine("walkmap route: final waypoint issued");
+        }
+
+        // うろうろ移動を1つ発行する。目標と開始位置を記録し、
+        // 引っかかり検知と地図の失敗記録がこの目標で働くようにする。
+        private void IssueLoiterMove(Vector3 target) {
+            var sim = this.mclient.Network.CurrentSim;
+            if (sim == null) return;
+            this.mclient.Self.Movement.TurnToward(target);
+            this.mclient.Self.Movement.SendUpdate(false);
+            uint regionX, regionY;
+            Utils.LongToUInts(sim.Handle, out regionX, out regionY);
+            this.mclient.Self.AutoPilot(target.X + regionX,
+                target.Y + regionY, target.Z - 2f);
+            this.loiterTargetPos = target;
+            this.loiterMoveStartPos = this.mclient.Self.SimPosition;
+            this.walkRouteWaypointSince = DateTime.UtcNow;
         }
 
         // 集計スナップショットの役割名。場所の正式名やリージョン名は
@@ -2149,6 +2225,7 @@ namespace SecondBot.Client {
             try {
                 // 内部で観測1.5秒・保存/集計3分・診断30分に間引かれる。
                 this.CheckWalkMap();
+                this.AdvanceWalkRoute();
             } catch (Exception ex) {
                 Console.WriteLine("walkmap: " + ex.GetType().Name);
             }
@@ -2296,6 +2373,18 @@ namespace SecondBot.Client {
                         float toTarget = Vector3.Distance(nowPos, this.loiterTargetPos.Value);
                         float moved = Vector3.Distance(nowPos, this.loiterMoveStartPos);
                         if (toTarget > 2f && moved < 0.5f) {
+                            // 段階3: 経路は捨て、引っかかった辺を
+                            // しばらく避けて再計画させる。
+                            this.walkRouteWaypoints.Clear();
+                            if (this.walkMapConfig.Current.Mode
+                                    == WalkMapMode.On
+                                    && this.mclient.Network.CurrentSim != null)
+                                this.walkMapRecorder.BlockEdgeTemporarily(
+                                    this.mclient.Network.CurrentSim.Name,
+                                    nowPos.X, nowPos.Y,
+                                    this.loiterTargetPos.Value.X,
+                                    this.loiterTargetPos.Value.Y,
+                                    DateTime.UtcNow);
                             double stuckAngle = Math.Atan2(
                                 this.loiterTargetPos.Value.Y - nowPos.Y,
                                 this.loiterTargetPos.Value.X - nowPos.X);
@@ -2328,6 +2417,12 @@ namespace SecondBot.Client {
                             this.lastLoiterDateTime = DateTime.Now;
                             return;
                         }
+                        if (this.walkRouteWaypoints.Count > 0) {
+                            // 経路の途中。中継点の受け渡しは1秒タイマーが
+                            // 行うので、ここでは行動を選び直さない。
+                            this.lastLoiterDateTime = DateTime.Now;
+                            return;
+                        }
                         this.loiterTargetPos = null;
                         this.loiterStuckAttempt = 0;
                     }
@@ -2343,22 +2438,54 @@ namespace SecondBot.Client {
                         Vector3 nowPos = this.mclient.Self.SimPosition;
                         bool near = this.loiterNearTarget;
                         this.loiterNearTarget = false;
-                        var pick = this.loiterAvoidance.PickTarget(r,
-                            this.loiterStartRegionPos.X, this.loiterStartRegionPos.Y,
-                            nowPos.X, nowPos.Y,
-                            Constants.LOITER_RADIUS, near, DateTime.UtcNow);
-                        double pickX, pickY;
-                        if (pick != null) {
-                            (pickX, pickY) = pick.Value;
-                        } else {
-                            pickX = this.loiterStartRegionPos.X
-                                + r.Next(Constants.LOITER_RADIUS * -1, Constants.LOITER_RADIUS);
-                            pickY = this.loiterStartRegionPos.Y
-                                + r.Next(Constants.LOITER_RADIUS * -1, Constants.LOITER_RADIUS);
+                        bool routing = this.walkMapConfig.Current.Mode
+                            == WalkMapMode.On
+                            && this.mclient.Network.CurrentSim != null;
+                        double pickX = 0, pickY = 0;
+                        double pickZ = this.loiterStartRegionPos.Z;
+                        bool pickedFromMap = false;
+                        if (routing) {
+                            // 段階3: 通行実績のあるセルとその縁から選ぶ。
+                            // 引っかかり方向なら引き直し、それでも駄目なら
+                            // 従来の選び方へ倒す。
+                            for (int attempt = 0; attempt < 3
+                                    && !pickedFromMap; attempt++) {
+                                var mapPick = this.walkMapRecorder
+                                    .TryPickTarget(
+                                        this.mclient.Network.CurrentSim!.Name,
+                                        r, this.loiterStartRegionPos.X,
+                                        this.loiterStartRegionPos.Y,
+                                        this.loiterStartRegionPos.Z,
+                                        nowPos.X, nowPos.Y,
+                                        Constants.LOITER_RADIUS, near,
+                                        DateTime.UtcNow);
+                                if (mapPick == null) break;
+                                double angle = Math.Atan2(
+                                    mapPick.Value.Y - nowPos.Y,
+                                    mapPick.Value.X - nowPos.X);
+                                if (this.loiterAvoidance.IsAvoided(
+                                        angle, DateTime.UtcNow))
+                                    continue;
+                                (pickX, pickY, pickZ) = mapPick.Value;
+                                pickedFromMap = true;
+                            }
+                        }
+                        if (!pickedFromMap) {
+                            var pick = this.loiterAvoidance.PickTarget(r,
+                                this.loiterStartRegionPos.X, this.loiterStartRegionPos.Y,
+                                nowPos.X, nowPos.Y,
+                                Constants.LOITER_RADIUS, near, DateTime.UtcNow);
+                            if (pick != null) {
+                                (pickX, pickY) = pick.Value;
+                            } else {
+                                pickX = this.loiterStartRegionPos.X
+                                    + r.Next(Constants.LOITER_RADIUS * -1, Constants.LOITER_RADIUS);
+                                pickY = this.loiterStartRegionPos.Y
+                                    + r.Next(Constants.LOITER_RADIUS * -1, Constants.LOITER_RADIUS);
+                            }
                         }
                         Vector3 newDirection = new Vector3(
-                            (float)pickX, (float)pickY,
-                            (float)this.loiterStartRegionPos.Z);
+                            (float)pickX, (float)pickY, (float)pickZ);
                         double targetDistance = Math.Sqrt(
                             Math.Pow(pickX - nowPos.X, 2)
                             + Math.Pow(pickY - nowPos.Y, 2));
@@ -2366,20 +2493,38 @@ namespace SecondBot.Client {
                             + targetDistance.ToString("0.0") + "m dir="
                             + LoiterAvoidance.SectorName(Math.Atan2(
                                 pickY - nowPos.Y, pickX - nowPos.X))
-                            + (near ? " near" : ""));
-                        this.mclient.Self.Movement.TurnToward(newDirection);
-                        this.mclient.Self.Movement.SendUpdate(false);
+                            + (near ? " near" : "")
+                            + (pickedFromMap ? " mapTarget" : ""));
 
                         if (this.mclient.Network.CurrentSim != null) {
-                            uint regionX, regionY;
-                            Utils.LongToUInts(this.mclient.Network.CurrentSim.Handle,
-                                out regionX, out regionY);
-                            double xTarget = pickX + (double)regionX;
-                            double yTarget = pickY + (double)regionY;
-                            double zTarget = this.loiterStartRegionPos.Z - 2f;
-                            this.mclient.Self.AutoPilot(xTarget, yTarget, zTarget);
-                            this.loiterTargetPos = newDirection;
-                            this.loiterMoveStartPos = this.mclient.Self.SimPosition;
+                            this.walkRouteWaypoints.Clear();
+                            WalkMapRoute? route = routing
+                                ? this.walkMapRecorder.TryPlanRoute(
+                                    this.mclient.Network.CurrentSim.Name,
+                                    nowPos.X, nowPos.Y, nowPos.Z,
+                                    pickX, pickY, pickZ,
+                                    this.loiterStartRegionPos.X,
+                                    this.loiterStartRegionPos.Y,
+                                    Constants.LOITER_RADIUS,
+                                    DateTime.UtcNow)
+                                : null;
+                            if (route != null && route.Waypoints.Count > 0) {
+                                Console.WriteLine("walkmap route: waypoints="
+                                    + route.Waypoints.Count
+                                    + " knownEdges=" + route.KnownEdges
+                                    + " unknownEdges=" + route.UnknownEdges
+                                    + " hardEdges=" + route.HardEdges);
+                                var first = route.Waypoints[0];
+                                foreach (var waypoint in route.Waypoints.Skip(1))
+                                    this.walkRouteWaypoints.Enqueue(new Vector3(
+                                        (float)waypoint.X, (float)waypoint.Y,
+                                        (float)waypoint.Z));
+                                this.IssueLoiterMove(new Vector3(
+                                    (float)first.X, (float)first.Y,
+                                    (float)first.Z));
+                            } else {
+                                this.IssueLoiterMove(newDirection);
+                            }
                         }
                     } else if (nextAction < 12 ) { // sit
                         this.findRandomObject();
