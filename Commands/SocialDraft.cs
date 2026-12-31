@@ -23,7 +23,8 @@ namespace SecondBot.Client {
     //   (設定でも増やせないハードリミット)。enabled=false が緊急停止。
     //
     // ファイル: social.json (BOTフォルダ、無ければ既定。壊れたJSONは前の設定保持)
-    //           memory/social-state.json (最後に下書きした日、再起動後も1日1回。
+    //           memory/social-state.json (最後に下書きした日と、その日の
+    //           材料の抽象カウントだけ。再起動後も1日1回・材料を引き継ぐ。
     //           壊れたJSONは退避してから保存する)
 
     public class SocialSettings {
@@ -93,9 +94,66 @@ namespace SecondBot.Client {
 
     public class SocialState {
         public string LastDraftDateJst { get; set; } = "";
+        // その日の日記材料の抽象カウント (issue #210)。個人名・UUID・
+        // 会話内容は持たず、JST日付と数だけを最新1日分保持する。
+        // 旧形式ファイルには無い項目で、欠けていれば既定値 (空・0)。
+        public string MaterialDateJst { get; set; } = "";
+        public int TalkedWithCount { get; set; }
+        public int LearnedAnniversaryCount { get; set; }
+        public int CelebratedCount { get; set; }
+
+        internal SocialState Clone() => new SocialState {
+            LastDraftDateJst = this.LastDraftDateJst,
+            MaterialDateJst = this.MaterialDateJst,
+            TalkedWithCount = this.TalkedWithCount,
+            LearnedAnniversaryCount = this.LearnedAnniversaryCount,
+            CelebratedCount = this.CelebratedCount,
+        };
+
+        internal bool SameAs(SocialState other) =>
+            this.LastDraftDateJst == other.LastDraftDateJst
+            && this.MaterialDateJst == other.MaterialDateJst
+            && this.TalkedWithCount == other.TalkedWithCount
+            && this.LearnedAnniversaryCount == other.LearnedAnniversaryCount
+            && this.CelebratedCount == other.CelebratedCount;
+
+        // 2つの状態を合流する。最後に下書きした日は新しい方、材料は
+        // 新しい日の方を採り、同じ日なら各カウントの大きい方を採って
+        // 巻き戻らないようにする (保存停止中の合流、issue #210)。
+        internal static SocialState Merge(SocialState a, SocialState b) {
+            var merged = new SocialState {
+                LastDraftDateJst = string.CompareOrdinal(
+                    a.LastDraftDateJst, b.LastDraftDateJst) >= 0
+                    ? a.LastDraftDateJst : b.LastDraftDateJst,
+            };
+            int cmp = string.CompareOrdinal(a.MaterialDateJst, b.MaterialDateJst);
+            if (cmp > 0) {
+                merged.MaterialDateJst = a.MaterialDateJst;
+                merged.TalkedWithCount = a.TalkedWithCount;
+                merged.LearnedAnniversaryCount = a.LearnedAnniversaryCount;
+                merged.CelebratedCount = a.CelebratedCount;
+            } else if (cmp < 0) {
+                merged.MaterialDateJst = b.MaterialDateJst;
+                merged.TalkedWithCount = b.TalkedWithCount;
+                merged.LearnedAnniversaryCount = b.LearnedAnniversaryCount;
+                merged.CelebratedCount = b.CelebratedCount;
+            } else {
+                merged.MaterialDateJst = a.MaterialDateJst;
+                merged.TalkedWithCount = Math.Max(
+                    a.TalkedWithCount, b.TalkedWithCount);
+                merged.LearnedAnniversaryCount = Math.Max(
+                    a.LearnedAnniversaryCount, b.LearnedAnniversaryCount);
+                merged.CelebratedCount = Math.Max(
+                    a.CelebratedCount, b.CelebratedCount);
+            }
+            return merged;
+        }
     }
 
     public class SocialStateStore {
+        // カウントの上限。異常値で材料判定が壊れないための歯止め。
+        internal const int MaxMaterialCount = 9999;
+
         private readonly string path;
         private readonly object lockObject = new object();
         // 壊れたファイルの退避に失敗した間は保存を止める (issue #193 の続き)。
@@ -103,9 +161,10 @@ namespace SecondBot.Client {
         private bool saveBlocked = false;
         private DateTime blockedMtime = DateTime.MinValue;
         private string? blockedHash = null;
-        // 保存停止中に下書きした日。修復後の読み直しで消えて同じ日に
-        // 二重に書かないよう保持する (issue #200)。
-        private string pendingDateJst = "";
+        // 保存停止中・保存失敗時の状態。修復後の読み直しで消えて
+        // 同じ日に二重に書いたり材料が巻き戻ったりしないよう保持する
+        // (issue #200、#210)。
+        private SocialState? pendingState = null;
 
         public SocialStateStore(string memoryDirectory) {
             this.path = Path.Combine(memoryDirectory, "social-state.json");
@@ -118,44 +177,59 @@ namespace SecondBot.Client {
                     System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.None, out _));
 
-        // 状態ファイルを読んで最後に下書きした日を返す。壊れていたら
-        // CorruptJsonGuard で退避して空文字を返し、退避できない間は
-        // 保存停止にする。呼び出し側で lockObject を保持していること。
-        private string LoadLocked() {
+        private static bool IsValidState(SocialState state) =>
+            IsValidDateJst(state.LastDraftDateJst)
+            && IsValidDateJst(state.MaterialDateJst)
+            && state.TalkedWithCount is >= 0 and <= MaxMaterialCount
+            && state.LearnedAnniversaryCount is >= 0 and <= MaxMaterialCount
+            && state.CelebratedCount is >= 0 and <= MaxMaterialCount
+            // 日付なしでカウントだけある形は壊れた扱いにする
+            && (state.MaterialDateJst.Length > 0
+                || (state.TalkedWithCount == 0
+                    && state.LearnedAnniversaryCount == 0
+                    && state.CelebratedCount == 0));
+
+        // 状態ファイルを読んで現在の状態を返す。壊れていたら
+        // CorruptJsonGuard で退避して pending (無ければ空) を返し、
+        // 退避できない間は保存停止にする。pending との合流で内容が
+        // 変わる場合は保存し、保存成功後にだけ pending を消す。
+        // 呼び出し側で lockObject を保持していること。
+        private SocialState LoadLocked() {
             if (!File.Exists(this.path)) {
                 // 壊れたファイルが消されたら保存停止を解除し、pending を保存する
                 bool wasBlocked = this.saveBlocked;
                 this.saveBlocked = false;
                 this.blockedHash = null;
-                if (wasBlocked && this.pendingDateJst.Length > 0
-                        && this.SaveLocked(this.pendingDateJst))
-                    this.pendingDateJst = "";
-                return this.pendingDateJst;
+                if (wasBlocked && this.pendingState != null
+                        && this.SaveLocked(this.pendingState))
+                    this.pendingState = null;
+                return this.pendingState?.Clone() ?? new SocialState();
             }
             DateTime current = File.GetLastWriteTimeUtc(this.path);
             // 保存停止中はmtime一致でも中身が変わっていれば読み直す。
             if (this.saveBlocked && current == this.blockedMtime
                     && CorruptJsonGuard.FileHash(this.path) == this.blockedHash)
-                return this.pendingDateJst;
+                return this.pendingState?.Clone() ?? new SocialState();
             try {
                 var loaded = CorruptJsonGuard.LoadWithRetry<SocialState>(
-                    this.path, state => IsValidDateJst(state.LastDraftDateJst),
-                    "LastDraftDateJst");
+                    this.path, IsValidState, "LastDraftDateJst");
                 this.saveBlocked = false;
                 this.blockedHash = null;
-                if (this.pendingDateJst.Length > 0) {
-                    if (string.CompareOrdinal(this.pendingDateJst,
-                            loaded.LastDraftDateJst) > 0) {
-                        // 保存停止中の下書き日の方が新しい。合流して保存し、
+                if (this.pendingState != null) {
+                    var merged = SocialState.Merge(loaded, this.pendingState);
+                    if (!merged.SameAs(loaded)) {
+                        // 保存停止中の変更の方が新しい。合流して保存し、
                         // 保存成功後にだけ pending を消す (issue #200)。
-                        string pending = this.pendingDateJst;
-                        if (this.SaveLocked(pending))
-                            this.pendingDateJst = "";
-                        return pending;
+                        if (this.SaveLocked(merged))
+                            this.pendingState = null;
+                        else
+                            this.pendingState = merged;
+                    } else {
+                        this.pendingState = null;
                     }
-                    this.pendingDateJst = "";
+                    return merged;
                 }
-                return loaded.LastDraftDateJst;
+                return loaded;
             } catch (Exception e) {
                 // 壊れたまま保存で上書きしないよう退避する。退避でき
                 // なければ、ファイルが直されるか消えるまで保存を止める。
@@ -163,25 +237,39 @@ namespace SecondBot.Client {
                         this.path, "SocialState", e.GetType().Name)) {
                     this.saveBlocked = false;
                     this.blockedHash = null;
-                    if (this.pendingDateJst.Length > 0) {
-                        string pending = this.pendingDateJst;
-                        if (this.SaveLocked(pending))
-                            this.pendingDateJst = "";
-                        return pending;
-                    }
+                    if (this.pendingState != null
+                            && this.SaveLocked(this.pendingState))
+                        this.pendingState = null;
                 } else {
                     this.saveBlocked = true;
                     this.blockedMtime = current;
                     this.blockedHash = CorruptJsonGuard.FileHash(this.path);
                 }
-                return this.pendingDateJst;
+                return this.pendingState?.Clone() ?? new SocialState();
             }
+        }
+
+        // 状態を保存する。保存停止中・保存失敗時は pending へ合流して
+        // 保持する。呼び出し側で lockObject を保持していること。
+        private void PersistLocked(SocialState state) {
+            if (this.saveBlocked) {
+                this.pendingState = this.pendingState == null
+                    ? state.Clone()
+                    : SocialState.Merge(this.pendingState, state);
+                return;
+            }
+            if (this.SaveLocked(state))
+                this.pendingState = null;
+            else
+                this.pendingState = this.pendingState == null
+                    ? state.Clone()
+                    : SocialState.Merge(this.pendingState, state);
         }
 
         public string LastDraftDateJst {
             get {
                 lock (this.lockObject) {
-                    return this.LoadLocked();
+                    return this.LoadLocked().LastDraftDateJst;
                 }
             }
         }
@@ -190,30 +278,81 @@ namespace SecondBot.Client {
             lock (this.lockObject) {
                 // 壊れたファイルを退避せずに上書きしない。読み取りを
                 // 経由していなくても、保存前に退避・保存停止を確認する。
-                this.LoadLocked();
-                if (this.saveBlocked) {
-                    // 保存停止中でも下書きした日は覚えておく (issue #200)
-                    if (string.CompareOrdinal(dateJst, this.pendingDateJst) > 0)
-                        this.pendingDateJst = dateJst;
-                    return;
+                var state = this.LoadLocked();
+                if (string.CompareOrdinal(dateJst, state.LastDraftDateJst) > 0)
+                    state.LastDraftDateJst = dateJst;
+                // 下書き済みの日以前の材料はもう要らないので消す
+                // (最新1日分だけ保持する、issue #210)。
+                if (state.MaterialDateJst.Length > 0
+                        && string.CompareOrdinal(
+                            state.MaterialDateJst, dateJst) <= 0) {
+                    state.MaterialDateJst = "";
+                    state.TalkedWithCount = 0;
+                    state.LearnedAnniversaryCount = 0;
+                    state.CelebratedCount = 0;
                 }
-                if (string.CompareOrdinal(this.pendingDateJst, dateJst) > 0)
-                    dateJst = this.pendingDateJst;
-                // 保存成功後にだけ pending を消す。失敗したら残す。
-                if (this.SaveLocked(dateJst))
-                    this.pendingDateJst = "";
-                else if (string.CompareOrdinal(dateJst, this.pendingDateJst) > 0)
-                    this.pendingDateJst = dateJst;
+                this.PersistLocked(state);
+            }
+        }
+
+        // その日の材料カウントを返す (再起動後の引き継ぎ用)。
+        // 保存分が前の日のものなら破棄して 0 を返す。
+        public (int TalkedWith, int LearnedAnniversary, int Celebrated)
+                GetMaterialCounts(string dateJst) {
+            lock (this.lockObject) {
+                var state = this.LoadLocked();
+                if (state.MaterialDateJst.Length > 0
+                        && string.CompareOrdinal(
+                            state.MaterialDateJst, dateJst) < 0) {
+                    state.MaterialDateJst = "";
+                    state.TalkedWithCount = 0;
+                    state.LearnedAnniversaryCount = 0;
+                    state.CelebratedCount = 0;
+                    this.PersistLocked(state);
+                    return (0, 0, 0);
+                }
+                if (state.MaterialDateJst != dateJst)
+                    return (0, 0, 0);
+                return (state.TalkedWithCount,
+                    state.LearnedAnniversaryCount, state.CelebratedCount);
+            }
+        }
+
+        // その日の材料カウント (絶対値) を記録し、合流後の値を返す。
+        // 同じ日は各カウントの大きい方を採って巻き戻さない。
+        public (int TalkedWith, int LearnedAnniversary, int Celebrated)
+                RecordMaterialCounts(string dateJst, int talkedWith,
+                    int learnedAnniversary, int celebrated) {
+            lock (this.lockObject) {
+                var state = this.LoadLocked();
+                if (string.CompareOrdinal(state.MaterialDateJst, dateJst) > 0) {
+                    // 保存分の方が新しい日。古い日の記録では上書きしない
+                    return (0, 0, 0);
+                }
+                bool sameDay = state.MaterialDateJst == dateJst;
+                state.MaterialDateJst = dateJst;
+                state.TalkedWithCount = Math.Clamp(
+                    sameDay ? Math.Max(state.TalkedWithCount, talkedWith)
+                        : talkedWith, 0, MaxMaterialCount);
+                state.LearnedAnniversaryCount = Math.Clamp(
+                    sameDay ? Math.Max(
+                        state.LearnedAnniversaryCount, learnedAnniversary)
+                        : learnedAnniversary, 0, MaxMaterialCount);
+                state.CelebratedCount = Math.Clamp(
+                    sameDay ? Math.Max(state.CelebratedCount, celebrated)
+                        : celebrated, 0, MaxMaterialCount);
+                this.PersistLocked(state);
+                return (state.TalkedWithCount,
+                    state.LearnedAnniversaryCount, state.CelebratedCount);
             }
         }
 
         // 呼び出し側で lockObject を保持していること。保存できたら true。
-        private bool SaveLocked(string dateJst) {
+        private bool SaveLocked(SocialState state) {
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(this.path)!);
                 string json = JsonSerializer.Serialize(
-                    new SocialState { LastDraftDateJst = dateJst },
-                    new JsonSerializerOptions { WriteIndented = true });
+                    state, new JsonSerializerOptions { WriteIndented = true });
                 string tmpPath = this.path + ".tmp";
                 File.WriteAllText(tmpPath, json);
                 if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {

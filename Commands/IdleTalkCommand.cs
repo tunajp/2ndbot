@@ -296,19 +296,54 @@ namespace SecondBot.Client {
         private readonly HashSet<string> socialTalkedWith = new HashSet<string>();
         private int socialLearnedCount;
         private int socialCelebratedCount;
+        // 再起動前に保存されたその日の抽象カウント (issue #210)。
+        // 個人名・UUIDは保存せず、数だけを引き継ぐ。話した相手の
+        // 重複判定はプロセス内のままなので、再起動を跨いだ同一相手は
+        // 二重に数え得る (人数は大まかな判定にしか使わない)。
+        private int socialBaseTalkedWithCount;
+        private int socialBaseLearnedCount;
+        private int socialBaseCelebratedCount;
         private DateTime lastSocialCheckUtc = DateTime.MinValue;
         private bool socialPostModeWarned;
+
+        // 日付が変わったら、その日の保存済みカウントを引き継いで
+        // プロセス内の記録を始める。socialGate 保持中に呼ぶこと。
+        private void EnsureSocialActivityDateLocked(string todayJst) {
+            if (this.socialActivityDateJst == todayJst) return;
+            this.socialActivityDateJst = todayJst;
+            this.socialTalkedWith.Clear();
+            this.socialLearnedCount = 0;
+            this.socialCelebratedCount = 0;
+            var saved = this.socialState.GetMaterialCounts(todayJst);
+            this.socialBaseTalkedWithCount = saved.TalkedWith;
+            this.socialBaseLearnedCount = saved.LearnedAnniversary;
+            this.socialBaseCelebratedCount = saved.Celebrated;
+        }
 
         private void RecordSocialActivity(Action record) {
             string todayJst = DateTime.UtcNow.AddHours(9).ToString("yyyy-MM-dd");
             lock (this.socialGate) {
-                if (this.socialActivityDateJst != todayJst) {
-                    this.socialActivityDateJst = todayJst;
-                    this.socialTalkedWith.Clear();
-                    this.socialLearnedCount = 0;
-                    this.socialCelebratedCount = 0;
-                }
+                this.EnsureSocialActivityDateLocked(todayJst);
+                var before = (
+                    this.socialBaseTalkedWithCount + this.socialTalkedWith.Count,
+                    this.socialBaseLearnedCount + this.socialLearnedCount,
+                    this.socialBaseCelebratedCount + this.socialCelebratedCount);
                 record();
+                var after = (
+                    this.socialBaseTalkedWithCount + this.socialTalkedWith.Count,
+                    this.socialBaseLearnedCount + this.socialLearnedCount,
+                    this.socialBaseCelebratedCount + this.socialCelebratedCount);
+                if (after == before) return;
+                // カウントが変わったときだけ保存する。再起動しても
+                // その日の材料を失わない (issue #210)。
+                var merged = this.socialState.RecordMaterialCounts(
+                    todayJst, after.Item1, after.Item2, after.Item3);
+                this.socialBaseTalkedWithCount = Math.Max(0,
+                    merged.TalkedWith - this.socialTalkedWith.Count);
+                this.socialBaseLearnedCount = Math.Max(0,
+                    merged.LearnedAnniversary - this.socialLearnedCount);
+                this.socialBaseCelebratedCount = Math.Max(0,
+                    merged.Celebrated - this.socialCelebratedCount);
             }
         }
 
@@ -843,12 +878,18 @@ namespace SecondBot.Client {
             DateTime nowJst = utcNow.AddHours(9);
             SocialMaterials materials;
             lock (this.socialGate) {
-                bool today = this.socialActivityDateJst == nowJst.ToString("yyyy-MM-dd");
+                // 再起動直後でまだ活動記録が無くても、保存済みの
+                // その日のカウントを引き継ぐ (issue #210)。
+                this.EnsureSocialActivityDateLocked(
+                    nowJst.ToString("yyyy-MM-dd"));
                 materials = new SocialMaterials {
                     Place = this.mclient.Network.CurrentSim?.Name ?? "",
-                    TalkedWithCount = today ? this.socialTalkedWith.Count : 0,
-                    LearnedAnniversaryCount = today ? this.socialLearnedCount : 0,
-                    CelebratedCount = today ? this.socialCelebratedCount : 0,
+                    TalkedWithCount = this.socialBaseTalkedWithCount
+                        + this.socialTalkedWith.Count,
+                    LearnedAnniversaryCount = this.socialBaseLearnedCount
+                        + this.socialLearnedCount,
+                    CelebratedCount = this.socialBaseCelebratedCount
+                        + this.socialCelebratedCount,
                 };
             }
             var decision = SocialDraft.Decide(settings, nowJst,
