@@ -4,7 +4,7 @@
   "replyOnDeny": true,
   "_comment_replyIntervalSeconds": "同じ相手への返信間隔の下限（秒）。既定は10。ボット同士の即レス往復が続くと間隔は倍々に伸びます（上限300秒）。間隔内の連投は最後の1件だけに返します。0で無効。オーナーは対象外です。",
   "replyIntervalSeconds": 10,
-  "_comment_dailyApiLimit": "1日あたりの会話返信API呼び出し上限（回）。既定は400。日本時間の日付でリセットされ、超えると返信しなくなります。0で無効。",
+  "_comment_dailyApiLimit": "1日あたりの会話返信API呼び出し上限（回）。既定は400。日本時間の日付でリセットされ、再起動してもその日の回数は引き継がれます。超えると返信しなくなります。0で無効。",
   "dailyApiLimit": 400,
   "_comment_intentCooldownSeconds": "会話意図の同じ相手へのクールダウン（秒）。既定は60。0で無効。仲いい人は半分、オーナーは免除です。",
   "intentCooldownSeconds": 60,

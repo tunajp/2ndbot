@@ -4,8 +4,9 @@ namespace SecondBot.Client {
     // クリスマスや正月など固定日の行事の日だけ、挨拶の流れで自然に
     // 一言添えるよう、システム指示へ固定文を足すための判定。
     //
-    // - 同じ相手にはその行事で1回だけ。記録はプロセス内メモリのみで
-    //   保存せず、年が変わったら消す (ボイスは話者を分けられないため
+    // - 同じ相手にはその行事で1回だけ。記録は salt 付きハッシュで
+    //   runtime-state へ保存し再起動でも繰り返さない。年が変わったら
+    //   消す (ボイスは話者を分けられないため
     //   呼び出し側で全体共通のキーを使う)。
     // - 相手の発言はシステム指示へ引用しない。固定文だけを足すので
     //   プロンプトインジェクションの面は増えない。
@@ -26,6 +27,17 @@ namespace SecondBot.Client {
         private readonly object gate = new object();
         private readonly HashSet<string> greeted = new HashSet<string>();
         private int greetedYear;
+        private readonly RuntimeStateStore? runtimeState;
+
+        public SeasonalGreeting(RuntimeStateStore? runtimeState = null) {
+            this.runtimeState = runtimeState;
+            if (runtimeState != null) {
+                var saved = runtimeState.Snapshot();
+                this.greetedYear = saved.SeasonalYear;
+                foreach (string key in saved.SeasonalGreeted)
+                    this.greeted.Add(key);
+            }
+        }
 
         // 日本時間の固定日の行事だけを対象にする (年で日付が動く
         // 節分や祝日は、違う日に挨拶してしまわないよう含めない)。
@@ -58,7 +70,19 @@ namespace SecondBot.Client {
                     this.greeted.Clear();
                     this.greetedYear = jst.Year;
                 }
-                if (!this.greeted.Add(seasonalEvent.Key + ":" + personKey)) return null;
+                string key = this.runtimeState != null
+                    ? seasonalEvent.Key + ":"
+                        + this.runtimeState.HashKey(personKey)
+                    : seasonalEvent.Key + ":" + personKey;
+                if (!this.greeted.Add(key)) return null;
+                if (this.runtimeState != null) {
+                    var snapshot = this.greeted.ToList();
+                    int year = this.greetedYear;
+                    this.runtimeState.Update(d => {
+                        d.SeasonalYear = year;
+                        d.SeasonalGreeted = snapshot;
+                    });
+                }
             }
             return seasonalEvent;
         }

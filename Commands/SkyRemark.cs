@@ -273,6 +273,16 @@ namespace SecondBot.Client {
 
         private readonly object gate = new object();
         private DateTime? lastInstructionAtUtc;
+        private readonly RuntimeStateStore? runtimeState;
+
+        public SkyRemarkGate(RuntimeStateStore? runtimeState = null) {
+            this.runtimeState = runtimeState;
+            if (runtimeState != null) {
+                this.lastInstructionAtUtc = RuntimeStateStore.ParseUtc(
+                    runtimeState.Snapshot().SkyLastUtc, DateTime.UtcNow);
+            }
+        }
+
         private DateTime? lastSkipLogAtUtc;
         private string? lastSkipReason;
 
@@ -298,6 +308,9 @@ namespace SecondBot.Client {
                         skipReason = SkyRemark.SkipCooldown;
                     } else {
                         this.lastInstructionAtUtc = utcNow;
+                        this.runtimeState?.Update(d =>
+                            d.SkyLastUtc =
+                                RuntimeStateStore.FormatUtc(utcNow));
                         return evaluation.Reading;
                     }
                 }

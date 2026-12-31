@@ -4,7 +4,7 @@
   "replyOnDeny": true,
   "_comment_replyIntervalSeconds": "Minimum seconds between replies to the same person. Default is 10. If a bot keeps replying instantly, the interval doubles each round (up to 300 seconds). Bursts within the interval get a reply to the last message only. 0 disables it. The owner is exempt.",
   "replyIntervalSeconds": 10,
-  "_comment_dailyApiLimit": "Maximum conversation-reply API calls per day. Default is 400. Resets at midnight Japan time; once reached, the BOT stops replying. 0 disables it.",
+  "_comment_dailyApiLimit": "Maximum conversation-reply API calls per day. Default is 400. Resets at midnight Japan time and survives restarts; once reached, the BOT stops replying. 0 disables it.",
   "dailyApiLimit": 400,
   "_comment_intentCooldownSeconds": "Per-person cooldown for conversational intents, in seconds. Default is 60. 0 disables it. Friends get half; the owner is exempt.",
   "intentCooldownSeconds": 60,

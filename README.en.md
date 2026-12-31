@@ -370,9 +370,13 @@ JSON keeps the previous settings.
   interval doubles each round (up to 300 seconds, resetting after
   10 quiet minutes). Normal human-paced conversation is unaffected
 - Conversation-reply API calls also have a daily cap (`dailyApiLimit`,
-  default 400, 0 disables it; resets at midnight Japan time). Once
+  default 400, 0 disables it; resets at midnight Japan time; the day's count survives restarts via `memory/api-usage.json`). Once
   reached, the BOT stops replying. Throttling and cap hits are logged
-  as `rate limit:` lines
+  as `rate limit:` lines. Requested states (patrol pause, random
+  speech off, following, etc.) and guards (seasonal greetings already
+  sent, reply streaks, etc.) also survive restarts via
+  `memory/runtime-state.json` (partner keys are hashed; pending
+  confirmations and voice history are not stored)
 - Conversational intent execution has a per-person cooldown
   (`intentCooldownSeconds`, default 60 seconds, 0 disables it).
   Posture intents (sit/stand) use a shorter separate cooldown

@@ -91,12 +91,15 @@ internal static class VoiceReplyTests {
                     entry != (index % 2 == 0 ? "user" : "assistant",
                         (index % 2 == 0 ? "発言" : "返答") + (index / 2))).Any())
                 throw new Exception("voice history did not retain the last ten complete turns");
-            if (Directory.GetFiles(Path.Combine(root, "memory")).Length != 0)
+            if (Directory.GetFiles(Path.Combine(root, "memory"))
+                    .Count(f => Path.GetFileName(f) != "api-usage.json"
+                        && Path.GetFileName(f) != "runtime-state.json"
+                        && Path.GetFileName(f) != "runtime-state.salt") != 0)
                 throw new Exception("voice history was persisted as speaker memory");
         } finally {
             File.Delete(version);
             Directory.Delete(Path.Combine(root, "log"));
-            Directory.Delete(Path.Combine(root, "memory"));
+            Directory.Delete(Path.Combine(root, "memory"), true);
             Directory.Delete(root);
         }
     }
@@ -127,7 +130,7 @@ internal static class VoiceReplyTests {
         } finally {
             File.Delete(version);
             Directory.Delete(Path.Combine(root, "log"));
-            Directory.Delete(Path.Combine(root, "memory"));
+            Directory.Delete(Path.Combine(root, "memory"), true);
             Directory.Delete(root);
         }
     }
@@ -197,12 +200,19 @@ internal static class VoiceReplyTests {
                 throw new Exception("skip was sent to chat");
             if (!maySkip && (output.Count != 1 || output[0] != "こんにちは！"))
                 throw new Exception("voice reply did not reach public chat");
-            if (Directory.GetFiles(Path.Combine(root, "memory")).Length != 0)
-                throw new Exception("anonymous voice created speaker memory");
+            var memoryFiles = Directory.GetFiles(Path.Combine(root, "memory"))
+                    .Select(Path.GetFileName)
+                    .Where(f => f != "api-usage.json"
+                        && f != "runtime-state.json"
+                        && f != "runtime-state.salt")
+                    .ToList();
+            if (memoryFiles.Count != 0)
+                throw new Exception("anonymous voice created speaker memory: "
+                    + string.Join(",", memoryFiles));
         } finally {
             File.Delete(version);
             Directory.Delete(Path.Combine(root, "log"));
-            Directory.Delete(Path.Combine(root, "memory"));
+            Directory.Delete(Path.Combine(root, "memory"), true);
             Directory.Delete(root);
         }
     }

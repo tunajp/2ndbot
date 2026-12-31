@@ -70,5 +70,76 @@ public static class ReplyRateLimitTests {
         Assert.Equal(0, daily.DailyCount(nextDay));
         Assert.True(daily.Commit("c", nextDay, nextDay, 0, 2));
         Assert.Equal(1, daily.DailyCount(nextDay));
+
+        // 日次カウントの永続化 (issue #213): 再起動相当で引き継ぐ
+        string dir = Path.Combine(Path.GetTempPath(),
+            "2ndbot-api-usage-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try {
+            string usagePath = Path.Combine(dir, "api-usage.json");
+            var first = new ReplyRateLimiter(usagePath, t0);
+            Assert.True(first.Commit("a", t0, t0, 0, 3));
+            Assert.True(first.TryCountDaily(t0, 3));
+            // 保存は日付と回数だけ (個人名・UUID等を含まない)
+            string saved = File.ReadAllText(usagePath);
+            Assert.True(saved.Contains("\"DateJst\": \"2026-12-23\""));
+            Assert.True(saved.Contains("\"Count\": 2"));
+            // 再起動相当: 同じ日の分を引き継ぎ、上限まであと1回
+            var restarted = new ReplyRateLimiter(usagePath, t0);
+            Assert.Equal(2, restarted.DailyCount(t0));
+            Assert.True(restarted.Commit("b", t0, t0, 0, 3));
+            Assert.True(restarted.MakePlan("c", t0, 0, 3)
+                .DailyLimitReached);
+            Assert.False(restarted.TryCountDaily(t0, 3));
+            // 翌日は引き継がず0から
+            var tomorrow = new ReplyRateLimiter(usagePath, nextDay);
+            Assert.Equal(0, tomorrow.DailyCount(nextDay));
+            Assert.True(tomorrow.Commit("a", nextDay, nextDay, 0, 3));
+            Assert.Equal(1, new ReplyRateLimiter(usagePath, nextDay)
+                .DailyCount(nextDay));
+
+            // 未来日付の保存分は巻き戻さず保持する (時計の巻き戻り対策)
+            File.WriteAllText(usagePath,
+                "{\"DateJst\":\"2026-12-25\",\"Count\":7}");
+            var future = new ReplyRateLimiter(usagePath, t0);
+            Assert.Equal(7, future.DailyCount(t0));
+            Assert.True(future.TryCountDaily(t0, 0));
+            Assert.Equal(8, future.DailyCount(t0));
+            Assert.True(File.ReadAllText(usagePath)
+                .Contains("\"DateJst\": \"2026-12-25\""));
+
+            // 壊れたファイルは退避して0から始め、保存で作り直す
+            File.WriteAllText(usagePath, "{broken");
+            var corrupt = new ReplyRateLimiter(usagePath, t0);
+            Assert.Equal(0, corrupt.DailyCount(t0));
+            Assert.True(Directory.GetFiles(dir,
+                "api-usage.json.corrupt-*").Length >= 1);
+            Assert.True(corrupt.Commit("a", t0, t0, 0, 3));
+            Assert.Equal(1, new ReplyRateLimiter(usagePath, t0)
+                .DailyCount(t0));
+
+            // {} や負数・巨大値は壊れた扱い (0から、上書き消去しない)
+            foreach (string bad in new[] {
+                    "{}",
+                    "{\"DateJst\":\"2026-12-23\",\"Count\":-1}",
+                    "{\"DateJst\":\"2026-12-23\",\"Count\":99999999}",
+                    "{\"DateJst\":\"not-a-date\",\"Count\":1}",
+                }) {
+                File.WriteAllText(usagePath, bad);
+                var badLimiter = new ReplyRateLimiter(usagePath, t0);
+                Assert.Equal(0, badLimiter.DailyCount(t0));
+            }
+
+            // 稼働中にファイルを消してもメモリ上の値で作り直す
+            File.WriteAllText(usagePath,
+                "{\"DateJst\":\"2026-12-23\",\"Count\":2}");
+            var running = new ReplyRateLimiter(usagePath, t0);
+            File.Delete(usagePath);
+            Assert.True(running.TryCountDaily(t0, 0));
+            Assert.Equal(3, new ReplyRateLimiter(usagePath, t0)
+                .DailyCount(t0));
+        } finally {
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 }

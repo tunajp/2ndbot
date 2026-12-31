@@ -62,26 +62,26 @@ namespace SecondBot.Client {
         public string? OwnerName;
         public UUID? OwnerUuid;
         // ボット同士の無限会話対策 (issue #138)。設定は security.json。
-        private readonly ReplyRateLimiter replyRateLimiter = new();
+        private readonly ReplyRateLimiter replyRateLimiter;
         private readonly SecuritySettingsStore securitySettings;
         private readonly Dictionary<string, CancellationTokenSource> pendingReplies = new();
         private readonly object pendingGate = new();
         // ランダム発言で流した記事を覚えて重複を避ける。
-        private readonly RandomSpeechPicker randomSpeech = new RandomSpeechPicker();
+        private readonly RandomSpeechPicker randomSpeech;
         // ランダム発言の設定 (BOTフォルダ random-speech.json、無ければ既定)。
         private readonly RandomSpeechConfigStore randomSpeechConfig;
         // 直近に話題提供した記事 (リンク要求が来たら出す)。
-        private readonly LastRandomTopic lastRandomTopic = new LastRandomTopic();
+        private readonly LastRandomTopic lastRandomTopic;
         // 会話が途切れたら軽く話題を振る判定 (公開チャットのみ)。
         // 話題プールは言語ファイルから相手の言語で選ぶ。
         private readonly TopicNudge topicNudge;
         // 夜遅くは眠そうな一言をたまに混ぜる判定 (issue #140)。
-        private readonly SleepyLateNight sleepyLateNight = new SleepyLateNight();
+        private readonly SleepyLateNight sleepyLateNight;
         // 季節・行事の挨拶を相手ごとに1回だけ添える判定 (issue #142)。
-        private readonly SeasonalGreeting seasonalGreeting = new SeasonalGreeting();
+        private readonly SeasonalGreeting seasonalGreeting;
         // SLの空の一言をたまに添える判定 (issue #155)。最新の環境情報は
         // MyApplication が保持し、ここへ渡す。
-        private readonly SkyRemarkGate skyRemarkGate = new SkyRemarkGate();
+        private readonly SkyRemarkGate skyRemarkGate;
         public Func<SkyRemark.SkySnapshot?>? SkySnapshotProvider;
         // SLフレンドリストの準備完了状態 (MyApplicationが設定)。
         // 未設定なら準備済みとして扱う。未準備の間は新規検知を
@@ -120,12 +120,23 @@ namespace SecondBot.Client {
             }
         }
 
-        public IdleTalkCommand(MyClient mclient, BotData botData, string displayName, string firstPerson = "ボク", Lang? lang = null)
-            : this(mclient, botData, displayName, firstPerson, null, null, null, lang) { }
+        public IdleTalkCommand(MyClient mclient, BotData botData, string displayName, string firstPerson = "ボク", Lang? lang = null,
+                RuntimeStateStore? runtimeState = null)
+            : this(mclient, botData, displayName, firstPerson, null, null, null, lang,
+                runtimeState: runtimeState) { }
 
         internal IdleTalkCommand(MyClient mclient, BotData botData, string displayName, string firstPerson,
             Func<HttpClient>? voiceHttpClient, Action<string>? voiceOutput, Action<bool>? voiceTyping,
-            Lang? lang = null, Action<UUID, string, int>? replyOutput = null, Action<bool>? replyTyping = null) {
+            Lang? lang = null, Action<UUID, string, int>? replyOutput = null, Action<bool>? replyTyping = null,
+            RuntimeStateStore? runtimeState = null) {
+            // 再起動で忘れる状態の永続化 (issue #213 棚卸し)。
+            runtimeState ??= new RuntimeStateStore(botData.MemoryDirectory);
+            this.randomSpeech = new RandomSpeechPicker(
+                new Random(), runtimeState);
+            this.lastRandomTopic = new LastRandomTopic(runtimeState);
+            this.sleepyLateNight = new SleepyLateNight(runtimeState);
+            this.seasonalGreeting = new SeasonalGreeting(runtimeState);
+            this.skyRemarkGate = new SkyRemarkGate(runtimeState);
             this.mclient = mclient;
             this.botData = botData;
             this.displayName = displayName;
@@ -146,6 +157,10 @@ namespace SecondBot.Client {
             this.timezoneMemory = new TimezoneMemoryStore(botData.MemoryDirectory);
             this.socialSettings = new SocialSettingsStore(botData.SocialPath);
             this.socialState = new SocialStateStore(botData.MemoryDirectory);
+            // 日次API上限のカウントは再起動で戻らないよう永続化する (issue #213)
+            this.replyRateLimiter = new ReplyRateLimiter(
+                Path.Combine(botData.MemoryDirectory, "api-usage.json"),
+                runtimeState);
             // レズデイ (プロフィールの Born) の取得結果を受ける (issue #145)。
             this.mclient.Avatars.AvatarPropertiesReply += this.OnAvatarPropertiesReply;
             this.chatApi = ChatApi.gemini;

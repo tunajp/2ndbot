@@ -44,6 +44,10 @@ namespace SecondBot.Client {
         private string postureHoldReason = "";
         private DateTime lastLoiterSkipLog = DateTime.MinValue;
         private Patrol patrol;
+        private RuntimeStateStore runtimeState;
+        private string manualGroupId = "";
+        private DateTime lastRuntimeStateCheck = DateTime.MinValue;
+        private string lastRuntimeStateSignature = "";
         private BuildObject buildObject;
         private MemoryWatch memoryWatch;
         private DiskWatch diskWatch;
@@ -256,7 +260,10 @@ namespace SecondBot.Client {
             if (!string.IsNullOrWhiteSpace(first_person)) this.firstPerson = first_person;
             this.botData = new BotData(firstname, lastname, data_dir);
             this.lang = Lang.Load(language, this.botData.DirectoryPath);
-            this.patrol = new Patrol(this.botData.PatrolPath);
+            this.runtimeState = new RuntimeStateStore(
+                this.botData.MemoryDirectory);
+            this.patrol = new Patrol(this.botData.PatrolPath,
+                this.runtimeState);
             this.security = new SecuritySettingsStore(this.botData.SecurityPath);
             this.sharedFriends = new SharedMemoryStore(this.botData.DirectoryPath);
             this.gestures = new Gestures(this.botData.GesturesPath);
@@ -278,16 +285,44 @@ namespace SecondBot.Client {
             this.logger = new Logger(firstname + "_" + lastname, this.botData.LogDirectory);
 
             this.chatMode = ChatMode.All; // 既定は全レスモード (指名モードへは「立川君チャットモード指名」で切替)
+            // 頼まれた状態は再起動で初期値に戻さない (issue #213)。
+            {
+                var saved = this.runtimeState.Snapshot();
+                var nowUtc = DateTime.UtcNow;
+                if (saved.RandomChat is bool randomChatSaved)
+                    this.randomChat = randomChatSaved;
+                else this.randomChat = true;
+                if (saved.ChatModeManual.Length > 0
+                        && RuntimeStateStore.ParseUtc(
+                            saved.ChatModeManualUntilUtc, nowUtc, true)
+                            is DateTime manualUntil
+                        && manualUntil > nowUtc) {
+                    this.chatMode = saved.ChatModeManual == "nominate"
+                        ? ChatMode.Nominate : ChatMode.All;
+                    this.chatModeManualUntil = manualUntil;
+                }
+                if (saved.FollowTargetId.Length > 0
+                        && UUID.TryParse(saved.FollowTargetId, out var followId))
+                    this.followTargetId = followId;
+                this.explicitLoiter = saved.ExplicitLoiter;
+                this.loiter = saved.ExplicitLoiter;
+                this.manualGroupId = saved.ManualGroupId;
+                if (RuntimeStateStore.ParseUtc(
+                        saved.FirstLoginFailureUtc, nowUtc) is DateTime firstFail) {
+                    this.firstLoginFailureUtc = firstFail;
+                    this.loginFailureCount = saved.LoginFailureCount;
+                }
+                if (RuntimeStateStore.ParseUtc(
+                        saved.LastRandomSpeechUtc, nowUtc) is DateTime lastRandom)
+                    this.lastChatDateTime = lastRandom.ToLocalTime();
+            }
             // gemini_apikeyが設定されていたら最初からGeminiで会話する
             this.chatApi = (gemini_apikey != null && gemini_apikey.Length > 0) ? ChatApi.gemini : ChatApi.chatgpt;
             this.currentAnims = new List<UUID>();
-            this.followTargetId = UUID.Zero;
-            this.randomChat = true;
-            this.loiter = false;
-            this.explicitLoiter = false;
             this.dancing = false;
             this.lastLoiterDateTime = DateTime.Now;
-            this.lastChatDateTime = DateTime.Now;
+            if (this.lastChatDateTime == DateTime.MinValue)
+                this.lastChatDateTime = DateTime.Now;
 
             // firstname とフルネームは設定に無くても常に呼び名として扱う
             // (BotConfig.NicknameList でも補完されるが、ここでも保証する)。
@@ -310,6 +345,8 @@ namespace SecondBot.Client {
             this.danceDic = this.botData.LoadDances();
 
             this.mclient = new MyClient();
+            this.mclient.galMojiMode =
+                this.runtimeState.Snapshot().GalMoji;
             // LLSDログインは新ライブラリで既定 (USE_LLSD_LOGIN廃止)
             this.mclient.Settings.AssetCache.Enabled = true;
             // 周囲のプリム一覧を使うため (ゴミ片付け・椅子探し等)
@@ -379,7 +416,8 @@ namespace SecondBot.Client {
             updateTimer.Elapsed += new System.Timers.ElapsedEventHandler(updateTimer_Elapsed);
             updateTimer.Start();
 
-            this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson, this.lang);
+            this.idletalkcommand = new IdleTalkCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : firstname, this.firstPerson, this.lang,
+                runtimeState: this.runtimeState);
             this.idletalkcommand.OwnerName = this.owner;
             this.idletalkcommand.OwnerUuid = this.ownerUuid;
             this.idletalkcommand.IntentBotNames = this.nicknames;
@@ -419,7 +457,58 @@ namespace SecondBot.Client {
 
         }
 
+        // 頼まれた状態を runtime-state へ保存する (issue #213)。
+        // 変化があったときだけ書くよう、署名で間引く。
+        private void PersistRuntimeState(bool force = false) {
+            string signature = string.Join("|",
+                this.randomChat, this.mclient?.galMojiMode ?? false,
+                this.chatMode, this.chatModeManualUntil.Ticks,
+                this.followTargetId, this.explicitLoiter,
+                this.manualGroupId, this.loginFailureCount,
+                this.firstLoginFailureUtc.Ticks,
+                this.lastChatDateTime.Ticks / TimeSpan.TicksPerMinute);
+            if (!force && signature == this.lastRuntimeStateSignature) return;
+            this.lastRuntimeStateSignature = signature;
+            this.runtimeState.Update(d => {
+                d.RandomChat = this.randomChat;
+                d.GalMoji = this.mclient?.galMojiMode ?? false;
+                bool manualActive =
+                    DateTime.UtcNow < this.chatModeManualUntil;
+                d.ChatModeManual = manualActive
+                    ? (this.chatMode == ChatMode.Nominate
+                        ? "nominate" : "all") : "";
+                d.ChatModeManualUntilUtc = manualActive
+                    ? RuntimeStateStore.FormatUtc(this.chatModeManualUntil)
+                    : "";
+                d.FollowTargetId = this.followTargetId == UUID.Zero
+                    ? "" : this.followTargetId.ToString();
+                d.FollowUntilUtc = this.followTargetId == UUID.Zero
+                    ? "" : RuntimeStateStore.FormatUtc(
+                        DateTime.UtcNow.AddHours(12));
+                d.ExplicitLoiter = this.explicitLoiter;
+                d.ManualGroupId = this.manualGroupId;
+                d.FirstLoginFailureUtc =
+                    this.firstLoginFailureUtc == DateTime.MinValue
+                        ? "" : RuntimeStateStore.FormatUtc(
+                            this.firstLoginFailureUtc);
+                d.LoginFailureCount = this.loginFailureCount;
+                d.LastRandomSpeechUtc = RuntimeStateStore.FormatUtc(
+                    this.lastChatDateTime.ToUniversalTime());
+            });
+        }
+
         public void exitApp() {
+            // 終了時に地図の未保存分を書き出す (最大3分分の消失防止)。
+            try {
+                this.walkMapRecorder?.Flush(DateTime.UtcNow,
+                    this.walkMapConfig?.Current
+                        ?? new WalkMapConfig(),
+                    null, Array.Empty<WalkMapRolePlace>());
+            } catch (Exception ex) {
+                Console.WriteLine("walkmap: flush on exit failed reason="
+                    + ex.GetType().Name);
+            }
+            this.PersistRuntimeState(force: true);
             this.intentionalExit = true;
             // ログイン再試行の待機中なら、止めたはずのBOTが復活しないよう止める。
             this.loginRetryCts?.Cancel();
@@ -503,6 +592,7 @@ namespace SecondBot.Client {
             var now = DateTime.UtcNow;
             if (this.loginFailureCount == 0) this.firstLoginFailureUtc = now;
             this.loginFailureCount += 1;
+            this.PersistRuntimeState(force: true);
             int failures30Min = RecordLoginFailure(this.loginFailureCount);
             // ファイル側件数も再試行判定に使う (再起動を挟んだ連続失敗対策)。
             int effectiveFailures = LoginRetry.EffectiveFailureCount(
@@ -556,6 +646,7 @@ namespace SecondBot.Client {
                 Console.WriteLine("Login success");
                 this.loginFailureCount = 0;
                 this.firstLoginFailureUtc = DateTime.MinValue;
+                this.PersistRuntimeState(force: true);
                 this.loginRetryPending = false;
                 this.loginRetryCts?.Cancel();
                 this.voiceProbe?.Dispose();
@@ -571,7 +662,23 @@ namespace SecondBot.Client {
                 // .settings.xml の active_group で指定でき、未指定なら何もしない、
                 // 空か none なら何もしない。
                 string groupName = this.activeGroupName ?? "";
-                if (groupName.Length > 0 && groupName != "none") {
+                if (this.manualGroupId.Length > 0
+                        && UUID.TryParse(this.manualGroupId, out var manualGroup)) {
+                    // 手動で変えたグループタグを再起動後も戻す。
+                    Task.Run(() => {
+                        for (int attempt = 0; attempt < 12; attempt++) {
+                            try {
+                                if (attempt > 0) Thread.Sleep(10000);
+                                if (this.ActivateConversationalGroup(manualGroup))
+                                    return;
+                            } catch (Exception ex) {
+                                Console.WriteLine(
+                                    "failed to restore manual group: "
+                                    + ex.GetType().Name);
+                            }
+                        }
+                    });
+                } else if (groupName.Length > 0 && groupName != "none") {
                     Task.Run(() => {
                         // ログイン直後はグループ一覧がまだ届いていないことがあるので、
                         // 見つかるまで少し待って何度か試す。
@@ -1180,7 +1287,12 @@ namespace SecondBot.Client {
                 this.mclient.Network.RegisterCallback(PacketType.AgentDataUpdate, callback);
                 try {
                     this.mclient.Groups.ActivateGroup(group);
-                    return completed.Task.Wait(TimeSpan.FromSeconds(30));
+                    bool ok = completed.Task.Wait(TimeSpan.FromSeconds(30));
+                    if (ok) {
+                        this.manualGroupId = group.ToString();
+                        this.PersistRuntimeState(force: true);
+                    }
+                    return ok;
                 } finally {
                     this.mclient.Network.UnregisterCallback(PacketType.AgentDataUpdate, callback);
                 }
@@ -2268,6 +2380,12 @@ namespace SecondBot.Client {
         }
 
         private void updateTimer_Elapsed(object? sender, System.Timers.ElapsedEventArgs e) {
+            // 頼まれた状態の変化を30秒ごとに保存する (issue #213)。
+            if ((DateTime.Now - this.lastRuntimeStateCheck)
+                    .TotalSeconds >= 30) {
+                this.lastRuntimeStateCheck = DateTime.Now;
+                try { this.PersistRuntimeState(); } catch { }
+            }
             if (this.idletalkcommand != null) {
                 if (this.idletalkcommand.LastChatAt > this.lastChatDateTime) this.lastChatDateTime = this.idletalkcommand.LastChatAt;
                 if (this.idletalkcommand.LastIncomingAt > this.lastIncomingChatDateTime) this.lastIncomingChatDateTime = this.idletalkcommand.LastIncomingAt;
@@ -2787,7 +2905,7 @@ namespace SecondBot.Client {
                 case "build":
                     this.loiter = false;
                     this.explicitLoiter = false;
-                    if (this.buildObject == null) this.buildObject = new BuildObject(this.mclient, this.firstname);
+                    if (this.buildObject == null) this.buildObject = new BuildObject(this.mclient, this.firstname, this.runtimeState);
                     this.buildObject.BuildInSandbox(new Vector3(place.X, place.Y, place.Z));
                     break;
             }
