@@ -60,9 +60,23 @@ namespace SecondBot.Client {
         };
 
         private readonly string botName;
-        public BuildObject(MyClient mclient, string botName = "2ndbot") {
+        private readonly RuntimeStateStore? runtimeState;
+        public BuildObject(MyClient mclient, string botName = "2ndbot",
+                RuntimeStateStore? runtimeState = null) {
             this.mclient = mclient;
             this.botName = botName;
+            this.runtimeState = runtimeState;
+            // 30分に1個・同時3個の制限は再起動で緩めない (issue #213)。
+            if (runtimeState != null) {
+                var now = DateTime.UtcNow;
+                foreach (string text in runtimeState.Snapshot().BuildTimesUtc) {
+                    if (RuntimeStateStore.ParseUtc(text, now) is DateTime at
+                            && (now - at).TotalMinutes <= 30) {
+                        this.builtAt.Add(at);
+                        if (at > this.lastBuild) this.lastBuild = at;
+                    }
+                }
+            }
         }
 
         private static float ClampSize(float v) {
@@ -250,6 +264,11 @@ namespace SecondBot.Client {
             this.CleanupCreated();
             this.lastBuild = DateTime.UtcNow;
             this.builtAt.Add(DateTime.UtcNow);
+            if (this.runtimeState != null) {
+                var snapshot = this.builtAt
+                    .Select(t => RuntimeStateStore.FormatUtc(t)).ToList();
+                this.runtimeState.Update(d => d.BuildTimesUtc = snapshot);
+            }
             Console.WriteLine("build: creating " + template.Name + " at " + at
                 + " scale=" + scale + " temporary");
             // 作られたプリムを見つけて名前・説明・スクリプトを付ける。

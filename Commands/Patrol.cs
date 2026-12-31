@@ -88,9 +88,39 @@ namespace SecondBot.Client {
         private DateTime nextRetry = DateTime.MinValue;
         private DateTime lastCheck = DateTime.MinValue;
         private DateTime lastWatchdogReturn = DateTime.MinValue; // 見守り帰還のクールダウン
+        private readonly RuntimeStateStore? runtimeState;
 
-        public Patrol(string? configPath = null) {
+        public Patrol(string? configPath = null,
+                RuntimeStateStore? runtimeState = null) {
             this.configPath = configPath ?? Path.Combine(AppContext.BaseDirectory, "patrol.json");
+            this.runtimeState = runtimeState;
+            // 巡回停止・手動移動後の抑制・テレポ失敗の抑制は
+            // 再起動で忘れない (issue #213 棚卸し)。
+            if (runtimeState != null) {
+                var saved = runtimeState.Snapshot();
+                this.paused = saved.PatrolPaused;
+                var now = DateTime.UtcNow;
+                if (RuntimeStateStore.ParseUtc(
+                        saved.PatrolSuspendUntilUtc, now, true) is DateTime su
+                        && su > now) this.suspendUntil = su;
+                this.failedPlaceName = saved.PatrolFailedPlace;
+                this.failCount = saved.PatrolFailCount;
+                if (RuntimeStateStore.ParseUtc(
+                        saved.PatrolNextRetryUtc, now, true) is DateTime nr)
+                    this.nextRetry = nr;
+            }
+        }
+
+        private void PersistRuntimeState() {
+            this.runtimeState?.Update(d => {
+                d.PatrolPaused = this.paused;
+                d.PatrolSuspendUntilUtc = this.suspendUntil > DateTime.UtcNow
+                    ? RuntimeStateStore.FormatUtc(this.suspendUntil) : "";
+                d.PatrolFailedPlace = this.failedPlaceName;
+                d.PatrolFailCount = this.failCount;
+                d.PatrolNextRetryUtc = this.nextRetry > DateTime.MinValue
+                    ? RuntimeStateStore.FormatUtc(this.nextRetry) : "";
+            });
         }
 
         public bool Paused => this.paused;
@@ -149,13 +179,18 @@ namespace SecondBot.Client {
             this.ReloadConfig();
             return this.config.Places?.ToList() ?? new List<PatrolPlace>();
         }
-        public void Pause() { this.paused = true; }
-        public void Resume() { this.paused = false; this.currentPlaceName = ""; }
+        public void Pause() { this.paused = true; this.PersistRuntimeState(); }
+        public void Resume() {
+            this.paused = false;
+            this.currentPlaceName = "";
+            this.PersistRuntimeState();
+        }
 
         // 手動テレポ (既存コマンド・招待・帰宅) の後に呼ぶ。30分間は巡回で引き戻さない。
         public void SuspendForManualMove() {
             this.suspendUntil = DateTime.UtcNow.AddMinutes(30);
             this.currentPlaceName = "";
+            this.PersistRuntimeState();
         }
 
         private void ReloadConfig() {
@@ -359,6 +394,7 @@ namespace SecondBot.Client {
                 this.currentPlaceName = place.Name;
                 this.failedPlaceName = "";
                 this.failCount = 0;
+                this.PersistRuntimeState();
                 Console.WriteLine("patrol: moved to " + place.Name);
             } else {
                 if (this.failedPlaceName != place.Name) {
@@ -367,6 +403,7 @@ namespace SecondBot.Client {
                 }
                 this.failCount++;
                 this.nextRetry = DateTime.UtcNow.AddMinutes(10);
+                this.PersistRuntimeState();
                 Console.WriteLine("patrol: teleport to " + place.Name + " failed ("
                     + this.failCount + " times)");
             }

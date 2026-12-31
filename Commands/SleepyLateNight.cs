@@ -20,6 +20,15 @@ namespace SecondBot.Client {
 
         private readonly object gate = new object();
         private DateTime? lastInstructionAtUtc;
+        private readonly RuntimeStateStore? runtimeState;
+
+        public SleepyLateNight(RuntimeStateStore? runtimeState = null) {
+            this.runtimeState = runtimeState;
+            if (runtimeState != null) {
+                this.lastInstructionAtUtc = RuntimeStateStore.ParseUtc(
+                    runtimeState.Snapshot().SleepyLastUtc, DateTime.UtcNow);
+            }
+        }
 
         public static bool IsLateNightJst(DateTime jst) {
             return jst.Hour >= StartHourJst || jst.Hour < EndHourJst;
@@ -36,6 +45,8 @@ namespace SecondBot.Client {
                     && utcNow - last < Cooldown) return null;
                 this.lastInstructionAtUtc = utcNow;
             }
+            this.runtimeState?.Update(d =>
+                d.SleepyLastUtc = RuntimeStateStore.FormatUtc(utcNow));
             return jst.ToString("HH:mm");
         }
 

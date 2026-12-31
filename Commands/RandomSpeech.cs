@@ -23,8 +23,8 @@ namespace SecondBot.Client {
     // 選ぶ。全部流し終えていたら、一番前に流した記事を再び選ぶ
     // (ホットエントリーは入れ替わるので、再起動なしでも同じ記事
     // ばかりにならない)。覚えるのは直近100件までで、それより
-    // 古いものは忘れる。プロセス内だけの記憶で、再起動したら
-    // リセットされる。
+    // 古いものは忘れる。リンクのハッシュだけを runtime-state へ
+    // 保存し、再起動後も同じ記事を流し直さない (issue #213)。
     class RandomSpeechPicker {
         const int Capacity = 100;
         readonly object gate = new object();
@@ -32,13 +32,22 @@ namespace SecondBot.Client {
         // 流した順のリンク。先頭が一番古い。
         readonly Queue<string> postedOrder = new Queue<string>();
         readonly HashSet<string> posted = new HashSet<string>();
+        readonly RuntimeStateStore? runtimeState;
 
         public RandomSpeechPicker() : this(new Random()) {
         }
 
         // テスト用に乱数を差し替えられる。
-        public RandomSpeechPicker(Random random) {
+        public RandomSpeechPicker(Random random,
+                RuntimeStateStore? runtimeState = null) {
             this.random = random;
+            this.runtimeState = runtimeState;
+            if (runtimeState != null) {
+                foreach (string hash in
+                        runtimeState.Snapshot().PostedLinkHashes) {
+                    if (this.posted.Add(hash)) this.postedOrder.Enqueue(hash);
+                }
+            }
         }
 
         // 覚えている件数 (診断ログ用)。
@@ -59,7 +68,8 @@ namespace SecondBot.Client {
                     .ToList();
                 if (candidates.Count == 0) return null;
                 var unseen = candidates
-                    .Where(i => !posted.Contains(i.Link))
+                    .Where(i => !posted.Contains(
+                        RuntimeStateStore.HashLink(i.Link)))
                     .ToList();
                 RandomSpeechItem picked;
                 if (unseen.Count > 0) {
@@ -68,7 +78,8 @@ namespace SecondBot.Client {
                     // 全部流し済み: 一番前に流したものを選ぶ。
                     var order = postedOrder.ToList();
                     picked = candidates
-                        .OrderBy(i => order.IndexOf(i.Link))
+                        .OrderBy(i => order.IndexOf(
+                            RuntimeStateStore.HashLink(i.Link)))
                         .First();
                 }
                 Remember(picked.Link);
@@ -77,6 +88,7 @@ namespace SecondBot.Client {
         }
 
         void Remember(string link) {
+            link = RuntimeStateStore.HashLink(link);
             if (posted.Contains(link)) {
                 // 再び流した分は新しいものとして数え直す。
                 var kept = postedOrder.Where(l => l != link).ToList();
@@ -88,6 +100,11 @@ namespace SecondBot.Client {
             postedOrder.Enqueue(link);
             while (postedOrder.Count > Capacity) {
                 posted.Remove(postedOrder.Dequeue());
+            }
+            if (this.runtimeState != null) {
+                var snapshot = this.postedOrder.ToList();
+                this.runtimeState.Update(d =>
+                    d.PostedLinkHashes = snapshot);
             }
         }
 
@@ -443,6 +460,24 @@ namespace SecondBot.Client {
         private string sourceName = "";
         private string language = "ja";
         private DateTime offeredAt = DateTime.MinValue;
+        private readonly RuntimeStateStore? runtimeState;
+
+        public LastRandomTopic(RuntimeStateStore? runtimeState = null) {
+            this.runtimeState = runtimeState;
+            if (runtimeState != null) {
+                var saved = runtimeState.Snapshot();
+                if (saved.TopicLink.Length > 0
+                        && RuntimeStateStore.ParseUtc(
+                            saved.TopicOfferedAtUtc, DateTime.UtcNow)
+                            is DateTime offered) {
+                    this.item = new RandomSpeechItem(
+                        saved.TopicTitle, saved.TopicLink);
+                    this.sourceName = saved.TopicSource;
+                    this.language = saved.TopicLanguage;
+                    this.offeredAt = offered.ToLocalTime();
+                }
+            }
+        }
 
         public void Offer(RandomSpeechItem item, string sourceName,
                 string language, DateTime now) {
@@ -452,6 +487,15 @@ namespace SecondBot.Client {
                 this.language = language;
                 this.offeredAt = now;
             }
+            // 公開記事だけを保存する。個人名・会話内容は含まない。
+            this.runtimeState?.Update(d => {
+                d.TopicTitle = item.Title;
+                d.TopicLink = item.Link;
+                d.TopicSource = sourceName;
+                d.TopicLanguage = language;
+                d.TopicOfferedAtUtc =
+                    RuntimeStateStore.FormatUtc(now.ToUniversalTime());
+            });
         }
 
         public bool TryGet(DateTime now, TimeSpan maxAge,

@@ -170,7 +170,8 @@ namespace SecondBot.Client {
         private static readonly HashSet<string> LegacyMemoryFiles = new HashSet<string> {
             "names.json", "birthdays.json", "timezones.json",
             "shared.json", "messages.json", "blacklists.json",
-            "greet-history.json", "social-state.json",
+            "greet-history.json", "social-state.json", "api-usage.json",
+            "runtime-state.json", "runtime-state.salt",
         };
 
         private static int CopyLegacyMemory(string src, string dst) {
