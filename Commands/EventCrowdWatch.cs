@@ -22,6 +22,13 @@ namespace SecondBot.Client {
     //   再起動したら通常状態から始まるのが安全側。
     public enum EventCrowdTransition { None, Entered, Exited }
 
+    // 場所ごとのイベント時の振る舞い (2027-01-01夜、つな発案で
+    // はっちゃけモードを追加)。Sit = うろうろを止めて端で座る、
+    // Join = 集まりへ寄って一緒に盛り上がる。場所フラグ
+    // EventSitOnCrowd / EventJoinOnCrowd から決め、両方 true の
+    // ときは安全側の Sit を優先する (排他)。
+    public enum EventCrowdPlaceMode { None, Sit, Join }
+
     // 感度プリセット (汎用化、2027-01-01 つな発案)。オーナーは
     // 数値を直接いじらず、event-crowd.json の sensitivity で
     // loose / normal / sensitive の3段階から選ぶ。極端な値を
@@ -191,6 +198,51 @@ namespace SecondBot.Client {
             }
             if (best != int.MaxValue) return best;
             return this.samples.Count > 0 ? this.samples[0].Value : 0;
+        }
+
+        // 場所フラグから振る舞いを決める。両方 true は設定ミス
+        // として conflict=true を返し、安全側の Sit を優先する。
+        public static EventCrowdPlaceMode ResolvePlaceMode(
+                bool sitOnCrowd, bool joinOnCrowd, out bool conflict) {
+            conflict = sitOnCrowd && joinOnCrowd;
+            if (sitOnCrowd) return EventCrowdPlaceMode.Sit;
+            if (joinOnCrowd) return EventCrowdPlaceMode.Join;
+            return EventCrowdPlaceMode.None;
+        }
+
+        // はっちゃけモードの寄り先: 集まりの重心から
+        // joinDistance (既定3m) の、自分側の点を返す。
+        // 既にその距離以内にいたら null (寄る必要なし)。
+        // 目標点の clearance (既定1.2m) 以内に他のアバターが
+        // いたら、自分側へ1mずつ最大3回引いて空いた点を探し、
+        // それでも空かなければ null (無理に割り込まない。
+        // 子分Geminiの設計レビュー採用)。
+        // 扱うのは座標の数字だけで、名前・UUIDは引数に取らない。
+        public static (float X, float Y)? ChooseJoinTarget(
+                (float X, float Y) me, (float X, float Y) centroid,
+                IReadOnlyList<(float X, float Y)> others,
+                float joinDistance = 3f, float clearance = 1.2f) {
+            float dx = me.X - centroid.X;
+            float dy = me.Y - centroid.Y;
+            float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+            if (dist <= joinDistance) return null;
+            float ux = dx / dist, uy = dy / dist;
+            for (int step = 0; step <= 3; step++) {
+                float d = joinDistance + step;
+                if (d >= dist) return null;
+                float tx = centroid.X + ux * d;
+                float ty = centroid.Y + uy * d;
+                bool blocked = false;
+                foreach (var o in others) {
+                    float ox = o.X - tx, oy = o.Y - ty;
+                    if (ox * ox + oy * oy < clearance * clearance) {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if (!blocked) return (tx, ty);
+            }
+            return null;
         }
 
         // 端っこの椅子選び: 集まりの重心から一番遠い候補を選ぶ。
