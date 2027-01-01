@@ -372,7 +372,12 @@ JSON keeps the previous settings.
 - Conversation-reply API calls also have a daily cap (`dailyApiLimit`,
   default 400, 0 disables it; resets at midnight Japan time; the day's count survives restarts via `memory/api-usage.json`). Once
   reached, the BOT stops replying. Throttling and cap hits are logged
-  as `rate limit:` lines. Requested states (patrol pause, random
+  as `rate limit:` lines (after the first, they are summarized at
+  intervals with the suppressed count, so busy periods do not flood
+  the log; summaries are split by reason and partner, with the
+  partner shown as the same salted hash used for reply streaks in
+  `runtime-state.json` as `partner=`, never a name or UUID, so a
+  burst concentrated on one partner can be traced afterwards). Requested states (patrol pause, random
   speech off, following, etc.) and guards (seasonal greetings already
   sent, reply streaks, etc.) also survive restarts via
   `memory/runtime-state.json` (partner keys are hashed; pending

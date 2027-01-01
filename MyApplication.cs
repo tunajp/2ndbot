@@ -158,6 +158,8 @@ namespace SecondBot.Client {
             OwnerIdentity.Matches(fromUUID, fromName, this.owner, this.ownerUuid, diagnostic: true);
 
         private readonly SecurityDenyReplyLimiter denyReplyLimiter = new();
+        // 拒否返信の抑制ログも連打しない (issue #216)。
+        private readonly SuppressionLogGate denyLogGate = new();
 
         // 自動受諾の可否判定 (security.json)。拒否時は判定基準を
         // 明かさない一言だけIMで返す (無言拒否は不親切なため)。
@@ -178,8 +180,18 @@ namespace SecondBot.Client {
                 string fromName, string? message) {
             if (!this.security.Current.ReplyOnDenyEnabled) return;
             if (!this.denyReplyLimiter.TryAcquire(fromUUID.ToString(), DateTime.UtcNow)) {
-                Console.WriteLine("security: deny reply suppressed (rate limit)"
-                    + " action=" + action + " from=" + fromName);
+                // 要約は相手別に出す (issue #216)。相手は平文ではなく
+                // runtime-state と同じ salt 付きハッシュで出す。
+                string partnerHash =
+                    this.runtimeState.HashKey(fromUUID.ToString());
+                if (this.denyLogGate.ShouldLog(
+                        "deny:" + action, partnerHash,
+                        DateTime.UtcNow, out int suppressed)) {
+                    Console.WriteLine("security: deny reply suppressed (rate limit)"
+                        + " action=" + action
+                        + " partner=" + partnerHash
+                        + (suppressed > 0 ? " suppressed=" + suppressed : ""));
+                }
                 return;
             }
             string key = action switch {
