@@ -63,6 +63,11 @@ namespace SecondBot.Client {
         public UUID? OwnerUuid;
         // ボット同士の無限会話対策 (issue #138)。設定は security.json。
         private readonly ReplyRateLimiter replyRateLimiter;
+        // 抑制ログの連打抑制 (issue #216)。挙動は変えずログ頻度だけ間引く。
+        private readonly SuppressionLogGate rateLimitLogGate = new();
+        // 相手キーの salt 付きハッシュ用 (issue #213 の RuntimeStateStore)。
+        // 抑制ログの相手識別子はこのハッシュで出す (平文は出さない)。
+        private readonly RuntimeStateStore runtimeState;
         private readonly SecuritySettingsStore securitySettings;
         private readonly Dictionary<string, CancellationTokenSource> pendingReplies = new();
         private readonly object pendingGate = new();
@@ -131,6 +136,7 @@ namespace SecondBot.Client {
             RuntimeStateStore? runtimeState = null) {
             // 再起動で忘れる状態の永続化 (issue #213 棚卸し)。
             runtimeState ??= new RuntimeStateStore(botData.MemoryDirectory);
+            this.runtimeState = runtimeState;
             this.randomSpeech = new RandomSpeechPicker(
                 new Random(), runtimeState);
             this.lastRandomTopic = new LastRandomTopic(runtimeState);
@@ -1218,6 +1224,27 @@ namespace SecondBot.Client {
             this.LastChatAt = DateTime.Now;
         }
 
+        // 抑制ログをゲート経由で出す (issue #216)。初回はそのまま、
+        // 以降は間隔・件数がたまった時点で抑制件数つきの要約にする。
+        // 要約は理由区分×相手ごとに分ける。相手は平文の名前・UUIDでは
+        // 出さず、runtime-state の返信ストリークと同じ salt 付き
+        // ハッシュ (partner=) で出すので、会話ログ・IMログの相手とも
+        // ハッシュ経由で照合できる。相手なし (ボイス等) は partner=
+        // を付けない。
+        private void LogRateLimit(string kind, string detail,
+                string? partnerKey = null) {
+            string partnerHash = partnerKey == null
+                ? "" : this.runtimeState.HashKey(partnerKey);
+            if (this.rateLimitLogGate.ShouldLog(
+                    kind, partnerHash, DateTime.UtcNow, out int suppressed)) {
+                Console.WriteLine("rate limit: " + kind
+                    + (detail.Length > 0 ? " " + detail : "")
+                    + (partnerHash.Length > 0
+                        ? " partner=" + partnerHash : "")
+                    + (suppressed > 0 ? " suppressed=" + suppressed : ""));
+            }
+        }
+
         // 返信間隔・日次上限の歯止めを通してからAPIへ回す (issue #138)。
         // 間隔内の連投は最後の1件だけに遅らせて返し、それ以外は捨てる。
         private void DispatchReply(UUID fromUUID, string fromName, string message,
@@ -1231,8 +1258,8 @@ namespace SecondBot.Client {
             var plan = this.replyRateLimiter.MakePlan(
                 key, incomingAt, intervalSeconds, dailyLimit);
             if (plan.DailyLimitReached) {
-                Console.WriteLine("rate limit: daily api limit reached ("
-                    + dailyLimit + ") from=" + fromName);
+                this.LogRateLimit("daily-limit",
+                    "limit=" + dailyLimit, key);
                 return;
             }
             // 前の保留があれば捨てて、最後の発言にだけ返す。
@@ -1241,7 +1268,7 @@ namespace SecondBot.Client {
                 if (this.pendingReplies.TryGetValue(key, out var old)) {
                     old.Cancel();
                     this.pendingReplies.Remove(key);
-                    Console.WriteLine("rate limit: coalesced burst from=" + fromName);
+                    this.LogRateLimit("coalesced", "", key);
                 }
                 if (plan.Delay > TimeSpan.Zero) {
                     pending = new CancellationTokenSource();
@@ -1253,10 +1280,11 @@ namespace SecondBot.Client {
                     maySkip, incomingAt, intervalSeconds, dailyLimit, revision);
                 return;
             }
-            Console.WriteLine("rate limit: delaying reply "
-                + plan.Delay.TotalSeconds.ToString("F0") + "s streak=" + plan.Streak
+            this.LogRateLimit("delaying",
+                "delay=" + plan.Delay.TotalSeconds.ToString("F0")
+                + "s streak=" + plan.Streak
                 + " interval=" + plan.Interval.TotalSeconds.ToString("F0")
-                + "s from=" + fromName);
+                + "s", key);
             var token = pending.Token;
             _ = Task.Run(async () => {
                 try {
@@ -1282,8 +1310,8 @@ namespace SecondBot.Client {
                 int intervalSeconds, int dailyLimit, long revision) {
             if (!this.replyRateLimiter.Commit(key, DateTime.UtcNow, incomingAt,
                     intervalSeconds, dailyLimit)) {
-                Console.WriteLine("rate limit: daily api limit reached ("
-                    + dailyLimit + ") from=" + fromName);
+                this.LogRateLimit("daily-limit",
+                    "limit=" + dailyLimit, key);
                 return;
             }
             _ = this.GenerateReplyAsync(fromUUID, fromName, message, type, maySkip, revision: revision);
@@ -1314,8 +1342,8 @@ namespace SecondBot.Client {
             // ボイス返答も日次上限に数える (間隔制限はボイス側のクールダウンに任せる)。
             int dailyLimit = this.securitySettings.Current.DailyApiLimitValue;
             if (!this.replyRateLimiter.TryCountDaily(DateTime.UtcNow, dailyLimit)) {
-                Console.WriteLine("rate limit: daily api limit reached ("
-                    + dailyLimit + ") channel=voice");
+                this.LogRateLimit("daily-limit",
+                    "limit=" + dailyLimit + " channel=voice");
                 return Task.CompletedTask;
             }
             return this.GenerateReplyAsync(UUID.Zero, "", message, 0, maySkip, true, cancellationToken);

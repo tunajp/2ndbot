@@ -290,6 +290,9 @@ public class UnitTests {
     public void ReplyRateLimit() => ReplyRateLimitTests.Run();
 
     [Fact]
+    public void SuppressionLogGate() => SuppressionLogGateTests.Run();
+
+    [Fact]
     public void RuntimeState() => RuntimeStateTests.Run();
 
     [Fact]
