@@ -19,6 +19,7 @@ namespace SecondBot.Client {
         public string SocialPath => Path.Combine(this.DirectoryPath, "social.json");
         public string GreetPath => Path.Combine(this.DirectoryPath, "greet.json");
         public string EventCrowdPath => Path.Combine(this.DirectoryPath, "event-crowd.json");
+        public string ProfilePath => Path.Combine(this.DirectoryPath, "profile.json");
         public string WalkmapPath => Path.Combine(this.DirectoryPath, "walkmap.json");
         public string DancesPath => Path.Combine(this.DirectoryPath, "dances.json");
         public string PromptPath => Path.Combine(this.DirectoryPath, "prompt.txt");
@@ -265,6 +266,7 @@ namespace SecondBot.Client {
                     + " prompt=" + Present(this.PromptPath)
                     + " examples=" + Present(this.ExamplesPath)
                     + " gestures=" + Present(this.GesturesPath)
+                    + " profile=" + Present(this.ProfilePath)
                     + " dances=" + Present(this.DancesPath)
                     + " notecard=" + Present(this.NotecardPath));
                 if (memoryFiles == 0 && !File.Exists(this.PatrolPath)

@@ -1,5 +1,6 @@
 using System.Runtime.Loader;
 using System.Reflection;
+using System.Text;
 
 using NMeCab.Specialized;
 using System.Linq;
@@ -108,6 +109,20 @@ namespace SecondBot.Client {
         // shadow は判断とログだけで行動はしない (データ取り用)。
         // 検知してもオーナーへIM通知はしない (2027-01-01 つな判断)。
         private EventCrowdConfigStore eventCrowdConfig;
+        // プロフィール管理 (profile.json)。ファイルがなければ何も
+        // しない。適用は「現行取得→指定項目だけ差し替え→送信→
+        // 再取得で確認」の順で、状態機械は CheckProfile が回す。
+        private ProfileConfigStore profileConfig;
+        private string profileAppliedHash = "";
+        private int profileStage = 0; // 0=待機 1=取得中 2=確認の再取得中
+        private DateTime profileStageSince = DateTime.MinValue;
+        private DateTime profileNextAttempt = DateTime.MinValue;
+        private ProfileConfig? profilePending;
+        private string profilePendingHash = "";
+        private Avatar.AvatarProperties? profileFetched;
+        private Avatar.Interests? profileFetchedInterests;
+        private Avatar.AvatarProperties? profileDesired;
+        private Avatar.Interests? profileDesiredInterests;
         private EventCrowdWatch eventCrowd = new EventCrowdWatch();
         private bool eventCrowdActive = false;
         private bool eventCrowdShadowActive = false;
@@ -295,6 +310,7 @@ namespace SecondBot.Client {
             this.gestures = new Gestures(this.botData.GesturesPath);
             this.greetConfig = new GreetConfigStore(this.botData.GreetPath);
             this.eventCrowdConfig = new EventCrowdConfigStore(this.botData.EventCrowdPath);
+            this.profileConfig = new ProfileConfigStore(this.botData.ProfilePath);
             this.greetHistory = new GreetHistory(
                 System.IO.Path.Combine(this.botData.MemoryDirectory, "greet-history.json"));
             this.walkMapConfig = new WalkMapConfigStore(this.botData.WalkmapPath);
@@ -380,6 +396,8 @@ namespace SecondBot.Client {
             this.mclient.Settings.World.TrackObjects = true;
 
             this.mclient.Network.LoginProgress += Network_OnLogin;
+            this.mclient.Avatars.AvatarPropertiesReply += OnOwnProfilePropertiesReply;
+            this.mclient.Avatars.AvatarInterestsReply += OnOwnProfileInterestsReply;
             this.mclient.Network.SimConnected += Network_OnSimConnected;
             this.mclient.Network.Disconnected += Network_OnDisconnected;
 
@@ -671,6 +689,10 @@ namespace SecondBot.Client {
             String mes = await SecondLifeFeedCommand.feed();
             if (e.Status == LoginStatus.Success) {
                 Console.WriteLine("Login success");
+                // プロフィール適用はログイン直後のバーストを避けて
+                // 少し置いてから始める (CheckProfile が見る)。
+                if (this.profileStage == 0)
+                    this.profileNextAttempt = DateTime.UtcNow.AddSeconds(30);
                 this.loginFailureCount = 0;
                 this.firstLoginFailureUtc = DateTime.MinValue;
                 this.PersistRuntimeState(force: true);
@@ -1685,6 +1707,211 @@ namespace SecondBot.Client {
             }
         }
 
+        // プロフィール管理 (profile.json) の定期確認。
+        // ログイン後しばらくしてから、ファイル内容が前回適用時と
+        // 変わっているときだけ適用する。流れは:
+        // 自分の現行プロフィールを問い合わせ→指定項目だけ差し替え
+        // →差分だけ送信→少し待って再取得し反映を確認する。
+        // 取得できなければ送信しない (空で潰さないための大原則)。
+        private void CheckProfile() {
+            var config = this.profileConfig.Current;
+            if (config == null) return;
+            if (!config.HasPropertiesChange && !config.HasInterestsChange) {
+                if (this.profileAppliedHash != this.profileConfig.CurrentHash) {
+                    this.profileAppliedHash = this.profileConfig.CurrentHash;
+                    Console.WriteLine("profile: config has no managed fields, nothing to apply");
+                }
+                return;
+            }
+            if (!this.mclient.Network.Connected
+                    || this.mclient.Self.AgentID == UUID.Zero) return;
+            DateTime now = DateTime.UtcNow;
+            if (this.profileStage == 1) {
+                // 取得待ち。プロフィール側が届いていれば、興味側は
+                // 少し待ってから無しで進む (興味だけ見送る)。
+                bool interestsSettled = this.profileFetchedInterests != null
+                    || now - this.profileStageSince > TimeSpan.FromSeconds(5)
+                    || !(this.profilePending?.HasInterestsChange ?? false);
+                if (this.profileFetched != null && interestsSettled) {
+                    this.ApplyFetchedProfile();
+                } else if (now - this.profileStageSince > TimeSpan.FromSeconds(15)) {
+                    Console.WriteLine("profile: fetch timed out, will retry later");
+                    this.profileStage = 0;
+                    this.profileNextAttempt = now.AddMinutes(5);
+                }
+                return;
+            }
+            if (this.profileStage == 2) {
+                if (now - this.profileStageSince > TimeSpan.FromSeconds(20)) {
+                    Console.WriteLine("profile: verify reply not received");
+                    this.profileStage = 0;
+                }
+                return;
+            }
+            if (this.profileConfig.CurrentHash == this.profileAppliedHash) return;
+            if (now < this.profileNextAttempt) return;
+            // ログイン直後のバーストを避け、少し置いてから始める。
+            this.profilePending = config;
+            this.profilePendingHash = this.profileConfig.CurrentHash;
+            this.profileFetched = null;
+            this.profileFetchedInterests = null;
+            this.profileStage = 1;
+            this.profileStageSince = now;
+            try {
+                this.mclient.Avatars.RequestAvatarProperties(this.mclient.Self.AgentID);
+                Console.WriteLine("profile: requested own current profile");
+            } catch (Exception ex) {
+                Console.WriteLine("profile: request failed: " + ex.GetType().Name);
+                this.profileStage = 0;
+                this.profileNextAttempt = now.AddMinutes(5);
+            }
+        }
+
+        private void OnOwnProfilePropertiesReply(object? sender, AvatarPropertiesReplyEventArgs e) {
+            if (e.AvatarID != this.mclient.Self.AgentID) return;
+            if (this.profileStage == 1) {
+                this.profileFetched = e.Properties;
+                LogProfileValues("profile: current", e.Properties);
+            } else if (this.profileStage == 2 && this.profileDesired != null) {
+                LogProfileValues("profile: after update", e.Properties);
+                var desired = this.profileDesired.Value;
+                bool match = string.Equals(e.Properties.AboutText ?? "", desired.AboutText ?? "", StringComparison.Ordinal)
+                    && string.Equals(e.Properties.ProfileURL ?? "", desired.ProfileURL ?? "", StringComparison.Ordinal)
+                    && string.Equals(e.Properties.FirstLifeText ?? "", desired.FirstLifeText ?? "", StringComparison.Ordinal);
+                Console.WriteLine(match
+                    ? "profile: verified, values match"
+                    : "profile: verify mismatch (may still be propagating; check again later)");
+                this.profileStage = 0;
+                this.profileDesired = null;
+                this.profileDesiredInterests = null;
+            }
+        }
+
+        private void OnOwnProfileInterestsReply(object? sender, AvatarInterestsReplyEventArgs e) {
+            if (e.AvatarID != this.mclient.Self.AgentID) return;
+            if (this.profileStage == 1) {
+                this.profileFetchedInterests = e.Interests;
+                Console.WriteLine("profile: current interests languagesBytes="
+                    + Encoding.UTF8.GetByteCount(e.Interests.LanguagesText ?? "")
+                    + " skillsBytes=" + Encoding.UTF8.GetByteCount(e.Interests.SkillsText ?? "")
+                    + " wantToBytes=" + Encoding.UTF8.GetByteCount(e.Interests.WantToText ?? "")
+                    + " skillsMask=" + e.Interests.SkillsMask
+                    + " wantToMask=" + e.Interests.WantToMask);
+            } else if (this.profileStage == 2 && this.profileDesiredInterests != null) {
+                var desired = this.profileDesiredInterests.Value;
+                bool match = string.Equals(e.Interests.LanguagesText ?? "", desired.LanguagesText ?? "", StringComparison.Ordinal)
+                    && string.Equals(e.Interests.SkillsText ?? "", desired.SkillsText ?? "", StringComparison.Ordinal)
+                    && string.Equals(e.Interests.WantToText ?? "", desired.WantToText ?? "", StringComparison.Ordinal)
+                    && e.Interests.SkillsMask == desired.SkillsMask
+                    && e.Interests.WantToMask == desired.WantToMask;
+                Console.WriteLine(match
+                    ? "profile: interests verified, values match"
+                    : "profile: interests verify mismatch (may still be propagating)");
+            }
+        }
+
+        // 本人の公開プロフィールなので、値はそのままログに残す
+        // (初回の診断で目視確認できるように)。UUIDは出さない。
+        private static void LogProfileValues(string prefix, Avatar.AvatarProperties p) {
+            Console.WriteLine(prefix
+                + " aboutBytes=" + Encoding.UTF8.GetByteCount(p.AboutText ?? "")
+                + " url=[" + (p.ProfileURL ?? "") + "]"
+                + " hasImage=" + (p.ProfileImage != UUID.Zero)
+                + " hasPartner=" + (p.Partner != UUID.Zero));
+            Console.WriteLine(prefix + " about=[" + (p.AboutText ?? "") + "]");
+            Console.WriteLine(prefix + " firstLife=[" + (p.FirstLifeText ?? "") + "]");
+        }
+
+        // 取得できた現行値へ設定を差し替えて、差分だけ送る。
+        private void ApplyFetchedProfile() {
+            var config = this.profilePending;
+            var current = this.profileFetched;
+            this.profileStage = 0;
+            if (config == null || current == null) return;
+            var props = current.Value;
+            var (merged, changed) = ProfileMerge.MergeProperties(props, config);
+            List<string> changedInterests = new List<string>();
+            Avatar.Interests? mergedInterests = null;
+            if (config.HasInterestsChange) {
+                if (this.profileFetchedInterests != null) {
+                    var result = ProfileMerge.MergeInterests(
+                        this.profileFetchedInterests.Value, config);
+                    mergedInterests = result.Merged;
+                    changedInterests = result.Changed;
+                } else {
+                    Console.WriteLine("profile: interests reply not received, skipping interests update");
+                }
+            }
+            if (changed.Count == 0 && changedInterests.Count == 0) {
+                Console.WriteLine("profile: already up to date");
+                this.profileAppliedHash = this.profilePendingHash;
+                return;
+            }
+            try {
+                bool sentProperties = false;
+                if (changed.Count > 0) {
+                    bool needsFirstLife = changed.Contains("firstLifeText");
+                    if (needsFirstLife) {
+                        // 全体送信 (UDP) は画像・パートナーも含む。
+                        // 取得値の画像が空なら取得欠けの疑いがある
+                        // ため送らない (実在する画像を消さない)。
+                        if (props.ProfileImage == UUID.Zero) {
+                            Console.WriteLine("profile: fetched image is empty; skipping full update to avoid wiping (firstLifeText not applied)");
+                            changed.Remove("firstLifeText");
+                            if (changed.Count > 0) {
+                                SendProfileAboutUrl(merged);
+                                sentProperties = true;
+                            }
+                        } else {
+                            this.mclient.Self.UpdateProfile(merged);
+                            sentProperties = true;
+                            Console.WriteLine("profile: sent full update fields=" + string.Join(",", changed));
+                        }
+                    } else {
+                        SendProfileAboutUrl(merged);
+                        sentProperties = true;
+                    }
+                }
+                if (changedInterests.Count > 0 && mergedInterests != null) {
+                    this.mclient.Self.UpdateInterests(mergedInterests.Value);
+                    Console.WriteLine("profile: sent interests update fields=" + string.Join(",", changedInterests));
+                }
+                this.profileAppliedHash = this.profilePendingHash;
+                if (sentProperties || changedInterests.Count > 0) {
+                    // 反映確認: 伝播を少し待ってから再取得する。
+                    this.profileDesired = merged;
+                    this.profileDesiredInterests = mergedInterests;
+                    this.profileStage = 2;
+                    this.profileStageSince = DateTime.UtcNow;
+                    Task.Run(() => {
+                        Thread.Sleep(3000);
+                        if (this.profileStage != 2) return;
+                        try {
+                            this.mclient.Avatars.RequestAvatarProperties(this.mclient.Self.AgentID);
+                        } catch (Exception ex) {
+                            Console.WriteLine("profile: verify request failed: " + ex.GetType().Name);
+                            this.profileStage = 0;
+                        }
+                    });
+                }
+            } catch (Exception ex) {
+                Console.WriteLine("profile: update failed: " + ex.GetType().Name + ": " + ex.Message);
+                this.profileNextAttempt = DateTime.UtcNow.AddMinutes(5);
+            }
+        }
+
+        // 自己紹介文・URLだけの送信はHTTP経路を使う (画像等を
+        // 触らないため、取得欠けがあっても安全)。
+        private void SendProfileAboutUrl(Avatar.AvatarProperties merged) {
+            _ = this.mclient.Self.UpdateProfileAsync(merged, CancellationToken.None)
+                .ContinueWith(t => {
+                    if (t.IsFaulted)
+                        Console.WriteLine("profile: about/url update failed: "
+                            + (t.Exception?.InnerException?.GetType().Name ?? "error"));
+                }, TaskScheduler.Default);
+            Console.WriteLine("profile: sent about/url update");
+        }
+
         // オーナーの「イベントじゃない」による誤検知の解除。
         // 通知とは別機能で、オーナーがその場で言ったときだけ
         // 通常へ戻す手段として残す (2027-01-01、通知廃止と同時に
@@ -2670,6 +2897,7 @@ namespace SecondBot.Client {
             try {
                 this.AutoChatMode();
                 this.CheckEventCrowd();
+                this.CheckProfile();
                 this.AutonomousBehavior();
             } catch (Exception ex) {
                 Console.WriteLine("behavior: " + ex.Message);

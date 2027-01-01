@@ -435,6 +435,16 @@ When people start gathering at an event venue, the bot judges that an event is s
 - If it was a false detection, the owner can say "not an event" (public chat or IM; only the owner's own words count) to return to normal. It will not re-enter for 30 minutes after that
 - Only counts are used; names and UUIDs are never kept or logged. While at a watched place, a summary (`event crowd: sample ...` with the current count, the window minimum/maximum, and the baseline) is logged every 5 minutes, so other presets can be re-evaluated later from the same data
 
+### profile.json (profile management)
+
+Manage your own Second Life profile from a file. **Without `profile.json`, nothing happens** (off by default).
+
+- Settings live in `profile.json` in the BOT folder (see `samples/profile_sample.en.json`). Edits apply without a restart; broken JSON applies nothing
+- Manageable fields: `aboutText`, `profileUrl`, `firstLifeText`, `languagesText`, `skillsText`, `wantToText`, and the advanced `skillsMask` / `wantToMask`. All are optional: **only fields you write are replaced; omitted fields keep their current profile values**. An empty string clears that field. The profile image is not managed
+- How applying works: after login the bot requests its own current profile, merges only the specified fields onto the fetched values, and sends only the fields that actually differ. If the fetch fails, nothing is sent. After sending, it waits briefly, re-requests the profile, and the resulting values can be checked in the `profile:` log lines (it is the bot's own public profile, so values are logged as-is; no UUIDs)
+- Changes limited to the about text and URL are sent through a route that never touches images. A full update is used only when `firstLifeText` changes, and if the fetched current image is empty in that case, sending is skipped as a suspected partial fetch (so a real image is never wiped)
+- Very long about texts may be truncated by the server; byte counts are logged, so check them for long texts
+
 ### walkmap.json (walkable-area map)
 
 This addresses getting stuck while loitering. The map-free avoidance (avoid the direction that just got stuck for the rest of that loiter session, pick the next target 3-5m away, and escape sideways as well as backwards) is always on. On top of that, the bot can record a map of where it has walked. **The default is fully off.** Start with shadow mode, which only records.
