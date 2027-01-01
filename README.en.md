@@ -330,6 +330,16 @@ conversationally by name or alias ("go to the usual place"); only
 close friends or the owner can ask, with a confirmation first, and
 region names and coordinates are never shown. `Askable` defaults to
 false, so set it only for places you are happy to be asked about.
+A place with `EventSitOnCrowd: true` (default false, for known event
+venues) watches only the number of avatars within 20m: when the crowd
+rises above the minimum of the last 10 minutes, it judges that an
+event is starting, stops wandering, sits on the chair farthest from
+the crowd's centre (the edge), and stops random speech. It returns to
+normal when the crowd thins, or after 60 minutes. Only counts are
+used; names and UUIDs are never kept or logged. Set it only for
+places you know host events, since always-crowded places can cause
+false detections. The global settings in `event-crowd.json` (mode and
+sensitivity, see below) must also be enabled for it to act.
 
 ### security.json (auto-accept permissions)
 
@@ -413,6 +423,17 @@ The bot can briefly greet people who stay nearby. **The default is fully off.** 
 - By default only close friends, SL friends, and people with conversation memory are greeted (`target: "known"`); use `target: "anyone"` to include newcomers. Only people who stay within range and are not walking away qualify; passersby, seated people, and people at a different height (through floors) are skipped
 - No greetings in sandboxes, crowds, during conversation, dancing, following, or posture hold. There is a minimum interval between greetings and a per-person interval in days; ignored greetings are not repeated. History is kept in `memory/greet-history.json`
 - Distance and frequency have hard caps in code that settings cannot exceed. Broken JSON disables the feature immediately. Edits apply without restart. Suppression statistics are logged every 30 minutes as `greet: suppressed ...` (no names or UUIDs)
+
+### event-crowd.json (event crowd detection)
+
+When people start gathering at an event venue, the bot judges that an event is starting and keeps quiet at the edge. **The default is fully off.** Start with shadow mode to collect data.
+
+- Settings live in `event-crowd.json` in the BOT folder (see `samples/event-crowd_sample.en.json`). Only places with `EventSitOnCrowd: true` in `patrol.json` are watched (both the per-place flag and this global setting are required). Edits apply without restart; broken JSON disables the feature immediately
+- `mode`: `off` (default) / `shadow` (judge and log only; no action) / `on` (actually stop wandering, sit on an edge chair, and stop random speech). Detection never sends the owner an IM; it is only logged
+- `sensitivity`: a preset. `loose` (10+ people and a rise of +5), `normal` (8+ and +4, default), `sensitive` (6+ and +3). Raw numbers cannot be set directly. The `normal` preset is provisional and will be revisited with real-world data
+- The judgement watches the *rise*: arriving at an already crowded place does not trigger it; it enters only when the number of avatars within 20m has risen from the minimum of the last 10 minutes. It returns to normal when the crowd thins or after 60 minutes, with a cooldown so it does not flap at the boundary
+- If it was a false detection, the owner can say "not an event" (public chat or IM; only the owner's own words count) to return to normal. It will not re-enter for 30 minutes after that
+- Only counts are used; names and UUIDs are never kept or logged. While at a watched place, a summary (`event crowd: sample ...` with the current count, the window minimum/maximum, and the baseline) is logged every 5 minutes, so other presets can be re-evaluated later from the same data
 
 ### walkmap.json (walkable-area map)
 
