@@ -340,6 +340,17 @@ used; names and UUIDs are never kept or logged. Set it only for
 places you know host events, since always-crowded places can cause
 false detections. The global settings in `event-crowd.json` (mode and
 sensitivity, see below) must also be enabled for it to act.
+A place with `EventJoinOnCrowd: true` (default false, mutually
+exclusive with `EventSitOnCrowd`) is the party counterpart: when an
+event is judged to be starting, the BOT does not sit at the edge. It
+moves to an open spot about 3m from the crowd's centre on its own
+side, and joins in by weighting its autonomous actions toward its
+existing random gestures (a dance pad stays in the candidates when
+the place lists `sit_pad`). Random speech is not stopped, and no new
+repetitive speech is added. If both flags are true, the safer
+`EventSitOnCrowd` wins and a warning is logged. While the
+volume-based quiet mode is on, no festive actions are added. Set it
+only for places where joining in is welcome.
 
 ### security.json (auto-accept permissions)
 
@@ -428,7 +439,7 @@ The bot can briefly greet people who stay nearby. **The default is fully off.** 
 
 When people start gathering at an event venue, the bot judges that an event is starting and keeps quiet at the edge. **The default is fully off.** Start with shadow mode to collect data.
 
-- Settings live in `event-crowd.json` in the BOT folder (see `samples/event-crowd_sample.en.json`). Only places with `EventSitOnCrowd: true` in `patrol.json` are watched (both the per-place flag and this global setting are required). Edits apply without restart; broken JSON disables the feature immediately
+- Settings live in `event-crowd.json` in the BOT folder (see `samples/event-crowd_sample.en.json`). Only places with `EventSitOnCrowd: true` or `EventJoinOnCrowd: true` in `patrol.json` are watched (both the per-place flag and this global setting are required). Edits apply without restart; broken JSON disables the feature immediately
 - `mode`: `off` (default) / `shadow` (judge and log only; no action) / `on` (actually stop wandering, sit on an edge chair, and stop random speech). Detection never sends the owner an IM; it is only logged
 - `sensitivity`: a preset. `loose` (10+ people and a rise of +5), `normal` (8+ and +4, default), `sensitive` (6+ and +3). Raw numbers cannot be set directly. The `normal` preset is provisional and will be revisited with real-world data
 - The judgement watches the *rise*: arriving at an already crowded place does not trigger it; it enters only when the number of avatars within 20m has risen from the minimum of the last 10 minutes. It returns to normal when the crowd thins or after 60 minutes, with a cooldown so it does not flap at the boundary

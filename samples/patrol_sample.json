@@ -30,6 +30,8 @@
       "Aliases": [],
       "_comment_EventSitOnCrowd": "イベント開催地向け（任意、既定 false）。true の場所では、周囲の人数が増えてきたらイベント開始と判断して、うろうろを止めて端っこの椅子に座り、ランダム発言も止めます。人数が減ったら通常へ戻ります。普段から混んでいる場所では誤判定のもとになるので、イベント会場と分かっている場所だけ true にしてください。全体設定 event-crowd.json の mode も有効なときだけ働きます",
       "EventSitOnCrowd": false,
+      "_comment_EventJoinOnCrowd": "はっちゃけモード（任意、既定 false、EventSitOnCrowd とは排他）。true の場所では、イベント開始と判断したときに端で座らず、集まりの近くへ寄って既存のダンス・ジェスチャーで一緒に盛り上がります。ランダム発言は止めません。両方 true のときは安全側の EventSitOnCrowd が優先されます。盛り上がってよい場所だけ true にしてください。全体設定 event-crowd.json の mode も有効なときだけ働きます",
+      "EventJoinOnCrowd": false,
       "_comment_Actions": "この場所でできることの候補。自律行動が気分で選びます。idle=ぼーっとする / loiter=うろうろ / sit_chair=椅子に座る / sit_pad=ダンスパッドに座る / stand=立つ / build=サンドボックスで物を作る",
       "Actions": [
         "idle",

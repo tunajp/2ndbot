@@ -60,6 +60,16 @@ namespace SecondBot.Client {
         // 全体設定 event-crowd.json の mode (既定 off) も有効な
         // ときだけ働く (場所フラグと全体設定の両方が必要)。
         public bool EventSitOnCrowd { get; set; } = false;
+        // イベントエリア向け (はっちゃけモード、EventSitOnCrowd の
+        // 対): 人が増えてきたらイベント開始と判断し、集まりの
+        // 重心近くへ寄って、既存のダンス・ジェスチャーで一緒に
+        // 盛り上がる。ランダム発言は止めない。既定 false で、
+        // 運用者が盛り上がってよい場所だけ true にする。
+        // EventSitOnCrowd とは排他で、両方 true のときは安全側の
+        // EventSitOnCrowd を優先し警告ログを出す
+        // (EventCrowdWatch.ResolvePlaceMode)。
+        // 全体設定 event-crowd.json の mode も有効なときだけ働く。
+        public bool EventJoinOnCrowd { get; set; } = false;
     }
 
     // 会話で頼める既知場所。Destination は Sim/X/Y/Z 形式で、

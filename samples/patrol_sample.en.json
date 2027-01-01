@@ -30,6 +30,8 @@
       "Aliases": [],
       "_comment_EventSitOnCrowd": "For event venues (optional, default false). At a true place, when the number of nearby avatars rises, the BOT judges that an event is starting: it stops wandering, sits on a chair at the edge, and stops random speech. It returns to normal when the crowd thins. Places that are always crowded can cause false detections, so set true only for places you know host events. It only acts while the global event-crowd.json mode is also enabled",
       "EventSitOnCrowd": false,
+      "_comment_EventJoinOnCrowd": "Party mode (optional, default false, mutually exclusive with EventSitOnCrowd). At a true place, when an event is judged to be starting, the BOT does not sit at the edge: it moves closer to the crowd and joins in with its existing dance and gesture actions. Random speech is not stopped. If both flags are true, the safer EventSitOnCrowd wins. Set true only for places where joining in is welcome. It only acts while the global event-crowd.json mode is also enabled",
+      "EventJoinOnCrowd": false,
       "_comment_Actions": "Things the BOT can do at this place. Autonomous behavior picks by mood: idle = do nothing / loiter = wander / sit_chair = sit on a chair / sit_pad = sit on a dance pad / stand = stand / build = make objects in a sandbox",
       "Actions": [
         "idle",

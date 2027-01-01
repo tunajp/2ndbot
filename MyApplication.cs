@@ -125,7 +125,12 @@ namespace SecondBot.Client {
         private Avatar.Interests? profileDesiredInterests;
         private EventCrowdWatch eventCrowd = new EventCrowdWatch();
         private bool eventCrowdActive = false;
+        // はっちゃけモード (EventJoinOnCrowd の場所): イベントと
+        // 判断したら集まりへ寄り、既存のダンス・ジェスチャーで
+        // 盛り上がる。eventCrowdActive (静かにする側) とは排他。
+        private bool eventJoinActive = false;
         private bool eventCrowdShadowActive = false;
+        private string eventCrowdConflictWarnedPlace = "";
         private string eventCrowdPlaceName = "";
         private DateTime lastEventCrowdSample = DateTime.MinValue;
         private DateTime lastEventCrowdSummary = DateTime.MinValue;
@@ -1627,10 +1632,24 @@ namespace SecondBot.Client {
         private void CheckEventCrowd() {
             var config = this.eventCrowdConfig.Current;
             var place = this.patrol.CurrentPlace();
+            // 場所の振る舞い: Sit (端で座る) か Join (はっちゃけ) か。
+            // 両フラグ true は安全側の Sit 優先で警告を出す (排他)。
+            bool placeConflict = false;
+            var placeMode = place == null
+                ? EventCrowdPlaceMode.None
+                : EventCrowdWatch.ResolvePlaceMode(
+                    place.EventSitOnCrowd, place.EventJoinOnCrowd,
+                    out placeConflict);
+            if (place != null && placeConflict
+                    && this.eventCrowdConflictWarnedPlace != place.Name) {
+                this.eventCrowdConflictWarnedPlace = place.Name;
+                Console.WriteLine("event crowd: both sit and join flags set, using sit (safe side)");
+            }
             if (config.Mode == EventCrowdMode.Off
-                    || place == null || !place.EventSitOnCrowd) {
-                if (this.eventCrowdActive) {
+                    || place == null || placeMode == EventCrowdPlaceMode.None) {
+                if (this.eventCrowdActive || this.eventJoinActive) {
                     this.eventCrowdActive = false;
+                    this.eventJoinActive = false;
                     Console.WriteLine("event crowd: ended reason=place-or-config-changed");
                 }
                 this.eventCrowdShadowActive = false;
@@ -1641,6 +1660,7 @@ namespace SecondBot.Client {
             if (this.eventCrowdPlaceName != place.Name) {
                 this.eventCrowd.Reset();
                 this.eventCrowdActive = false;
+                this.eventJoinActive = false;
                 this.eventCrowdShadowActive = false;
                 this.eventCrowdPlaceName = place.Name;
             }
@@ -1683,6 +1703,16 @@ namespace SecondBot.Client {
                         + " baseline=" + this.eventCrowd.LastEnterBaseline
                         + " sensitivity=" + config.Sensitivity
                         + " (no action)");
+                } else if (placeMode == EventCrowdPlaceMode.Join) {
+                    // はっちゃけモード: 端で座らず、集まりへ寄って
+                    // 一緒に盛り上がる (JoinCrowd)。ランダム発言は
+                    // 止めない。既存 quietMode が立っている間は
+                    // AutonomousBehavior 側で盛り上がり行動を抑える。
+                    this.eventJoinActive = true;
+                    Console.WriteLine("event crowd: join detected avatars=" + count
+                        + " baseline=" + this.eventCrowd.LastEnterBaseline
+                        + ", joining the crowd");
+                    this.JoinCrowd();
                 } else {
                     this.eventCrowdActive = true;
                     Console.WriteLine("event crowd: detected avatars=" + count
@@ -1700,6 +1730,7 @@ namespace SecondBot.Client {
                     Console.WriteLine("event crowd: shadow ended avatars=" + count);
                 }
                 this.eventCrowdActive = false;
+                this.eventJoinActive = false;
                 Console.WriteLine("event crowd: ended avatars=" + count);
             } else if (this.eventCrowdActive) {
                 // イベント中は自律うろうろを回さない (明示の頼みは除く)
@@ -1938,6 +1969,7 @@ namespace SecondBot.Client {
             bool wasShadow = this.eventCrowdShadowActive;
             this.eventCrowd.ForceExit(DateTime.UtcNow);
             this.eventCrowdActive = false;
+            this.eventJoinActive = false;
             this.eventCrowdShadowActive = false;
             Console.WriteLine("event crowd: owner override, back to normal"
                 + (wasShadow ? " (was shadow)" : ""));
@@ -1953,6 +1985,39 @@ namespace SecondBot.Client {
             this.loiter = false;
             this.loiterTargetPos = null;
             this.mclient.Self.AutoPilotCancel();
+        }
+
+        // はっちゃけモード: 集まりの重心近くへ寄る。座っていたら
+        // 立ち上がり、重心から約3m (自分側) の空いた点へ歩く。
+        // 既に近ければ動かない。目標点が他のアバターで塞がれて
+        // いたら無理に割り込まない (ChooseJoinTarget)。
+        // 扱うのは座標と人数の数字だけで、名前・UUIDは出さない。
+        private void JoinCrowd() {
+            if (this.dancing || this.followTargetId != UUID.Zero) return;
+            var sim = this.mclient.Network.CurrentSim;
+            if (sim == null) return;
+            Vector3 me = this.mclient.Self.SimPosition;
+            var avatars = sim.ObjectsAvatars.Values.Where(av =>
+                av.ID != this.mclient.Self.AgentID
+                && Vector3.Distance(av.Position, me) <= 20).ToList();
+            if (avatars.Count == 0) return;
+            var centroid = (X: avatars.Average(a => a.Position.X),
+                            Y: avatars.Average(a => a.Position.Y));
+            var others = avatars.Select(a => (a.Position.X, a.Position.Y)).ToList();
+            var target = EventCrowdWatch.ChooseJoinTarget(
+                (me.X, me.Y), centroid, others);
+            if (target == null) {
+                Console.WriteLine("event crowd: join already near the crowd or no open spot");
+                return;
+            }
+            if (this.mclient.Self.SittingOn != 0) {
+                standupcommand.setCurrentAnims(this.currentAnims);
+                standupcommand.Execute(UUID.Zero, "", "", 0);
+            }
+            Console.WriteLine("event crowd: join moving toward the crowd");
+            this.loiter = true;
+            this.explicitLoiter = false;
+            this.IssueLoiterMove(new Vector3(target.Value.X, target.Value.Y, me.Z));
         }
 
         // 集まりの重心から一番遠い椅子に座る (端っこで座る)。
@@ -3315,6 +3380,15 @@ namespace SecondBot.Client {
                 actions = actions.FindAll(a => a == "sit_chair" || a == "stand" || a == "idle");
                 if (actions.Count == 0) actions = new List<string> { "idle" };
             }
+            if (this.eventJoinActive && !this.quietMode && !inSandbox) {
+                // はっちゃけモード中は、既存のランダムジェスチャーを
+                // 候補へ多めに入れて一緒に盛り上がる (新しい発言や
+                // 連投は作らない)。場所の Actions に sit_pad が
+                // あればダンスパッドも従来どおり候補に残る。
+                // 発言量ベースの quietMode が立っている間はそちらを
+                // 優先し、盛り上がり行動を足さない (Geminiレビュー)。
+                actions = new List<string>(actions) { "join_gesture", "join_gesture" };
+            }
             if (actions.Count == 0) {
                 this.nextBehaviorAt = DateTime.UtcNow.AddMinutes(1);
                 return;
@@ -3347,6 +3421,14 @@ namespace SecondBot.Client {
                 case "idle":
                     this.loiter = false;
                     this.explicitLoiter = false;
+                    break;
+                case "join_gesture":
+                    // はっちゃけモード専用の仮想候補: 既存の
+                    // ランダムジェスチャーを1回だけ再生する。
+                    this.loiter = false;
+                    this.explicitLoiter = false;
+                    this.gestures.PlayRandom(this.mclient,
+                        this.behaviorRandom.Next(0, 10));
                     break;
                 case "build":
                     this.loiter = false;
