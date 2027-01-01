@@ -100,6 +100,20 @@ namespace SecondBot.Client {
         // おとなしくモード: イベント等で混雑しているときはランダム発言と
         // 自律ダンス・うろうろを止める (指名モードと同じ判定で入る)。
         private bool quietMode = false;
+        // イベント混雑検知 (EventSitOnCrowd の場所だけ): 人が増えたら
+        // イベント開始と判断し、うろうろを止めて端で座り、
+        // ランダム発言も止める。人数の数字だけを見る。
+        // 汎用化 (2027-01-01): 全体設定 event-crowd.json の mode
+        // (off/shadow/on) と感度プリセットで運用者が調整する。
+        // shadow は判断とログだけで行動はしない (データ取り用)。
+        // 検知してもオーナーへIM通知はしない (2027-01-01 つな判断)。
+        private EventCrowdConfigStore eventCrowdConfig;
+        private EventCrowdWatch eventCrowd = new EventCrowdWatch();
+        private bool eventCrowdActive = false;
+        private bool eventCrowdShadowActive = false;
+        private string eventCrowdPlaceName = "";
+        private DateTime lastEventCrowdSample = DateTime.MinValue;
+        private DateTime lastEventCrowdSummary = DateTime.MinValue;
         private readonly List<DateTime> recentChatTimes = new List<DateTime>();
         private readonly Dictionary<UUID, DateTime> recentSpeakers = new Dictionary<UUID, DateTime>();
         // 直近の公開チャット (宛先判定の材料)。名前:本文 を最大8件。
@@ -280,6 +294,7 @@ namespace SecondBot.Client {
             this.sharedFriends = new SharedMemoryStore(this.botData.DirectoryPath);
             this.gestures = new Gestures(this.botData.GesturesPath);
             this.greetConfig = new GreetConfigStore(this.botData.GreetPath);
+            this.eventCrowdConfig = new EventCrowdConfigStore(this.botData.EventCrowdPath);
             this.greetHistory = new GreetHistory(
                 System.IO.Path.Combine(this.botData.MemoryDirectory, "greet-history.json"));
             this.walkMapConfig = new WalkMapConfigStore(this.botData.WalkmapPath);
@@ -943,6 +958,9 @@ namespace SecondBot.Client {
         }
 
         void command(UUID fromUUID, string fromName, string message ,int type) {
+            // イベント誤検知の解除は確認待ちより先に受ける
+            // (本人の明示フレーズだけが効き、確認の「はい」とは重ならない)。
+            if (this.TryEventCrowdOverride(fromUUID, fromName, message, type)) return;
             if (this.idletalkcommand.HandleIntentConfirmation(fromUUID, fromName, message, type,
                     onlyIfPending: false, out long revision)) return;
             bool idleTalkExecute = false;
@@ -1574,6 +1592,185 @@ namespace SecondBot.Client {
                     + " msgs/min=" + msgsPerMin + " speakers=" + speakers + ")");
             }
         }
+        // イベントエリア (patrol.json で EventSitOnCrowd=true の場所、
+        // かつ全体設定 event-crowd.json の mode が shadow/on) での
+        // 混雑検知。30秒ごとに周囲20mの人数を数え (数字だけ)、
+        // EventCrowdWatch の状態機械へ渡す。イベントと判断したら:
+        // 進行中の自律うろうろを止め、集まりの重心から遠い椅子
+        // (端っこ) に座る。ランダム発言は eventCrowdActive の間
+        // ループ側で止める。会話で明示的に頼まれた移動
+        // (explicitLoiter) は止めない (人の頼みが優先)。
+        // 人が減って終了したら、座ったまま通常の自律行動へ戻す
+        // (次の行動選択で自然に動き出す)。
+        private void CheckEventCrowd() {
+            var config = this.eventCrowdConfig.Current;
+            var place = this.patrol.CurrentPlace();
+            if (config.Mode == EventCrowdMode.Off
+                    || place == null || !place.EventSitOnCrowd) {
+                if (this.eventCrowdActive) {
+                    this.eventCrowdActive = false;
+                    Console.WriteLine("event crowd: ended reason=place-or-config-changed");
+                }
+                this.eventCrowdShadowActive = false;
+                this.eventCrowd.Reset();
+                this.eventCrowdPlaceName = "";
+                return;
+            }
+            if (this.eventCrowdPlaceName != place.Name) {
+                this.eventCrowd.Reset();
+                this.eventCrowdActive = false;
+                this.eventCrowdShadowActive = false;
+                this.eventCrowdPlaceName = place.Name;
+            }
+            // 感度プリセットが変わったら、イベント中でないときに
+            // 判定器を作り直す (進行中のイベントは途中で変えない)。
+            if (!this.eventCrowd.Active
+                    && this.eventCrowd.Thresholds != config.Thresholds) {
+                this.eventCrowd = new EventCrowdWatch(config.Thresholds);
+            }
+            DateTime now = DateTime.UtcNow;
+            if (now - this.lastEventCrowdSample
+                    < EventCrowdWatch.SampleInterval - TimeSpan.FromSeconds(5)) return;
+            this.lastEventCrowdSample = now;
+            var sim = this.mclient.Network.CurrentSim;
+            if (sim == null) return;
+            Vector3 me = this.mclient.Self.SimPosition;
+            int count = sim.ObjectsAvatars.Values.Count(av =>
+                av.ID != this.mclient.Self.AgentID
+                && Vector3.Distance(av.Position, me) <= 20);
+            var transition = this.eventCrowd.Observe(count, now);
+            bool shadow = config.Mode == EventCrowdMode.Shadow;
+            // データ取り: 対象場所にいる間、5分ごとに人数の要約を
+            // 残す (数字だけ)。shadow でも on でも同じ形で残し、
+            // 後から別のプリセットでも再判定できるようにする。
+            if (now - this.lastEventCrowdSummary >= TimeSpan.FromMinutes(5)) {
+                this.lastEventCrowdSummary = now;
+                Console.WriteLine("event crowd: sample mode=" + config.Mode
+                    + " sensitivity=" + config.Sensitivity
+                    + " avatars=" + this.eventCrowd.LastCount
+                    + " windowMin=" + this.eventCrowd.WindowMin
+                    + " windowMax=" + this.eventCrowd.WindowMax
+                    + " baseline=" + this.eventCrowd.LastBaseline
+                    + " active=" + this.eventCrowd.Active);
+            }
+            if (transition == EventCrowdTransition.Entered) {
+                if (shadow) {
+                    // 影モード: 判断だけ。行動はしない。
+                    this.eventCrowdShadowActive = true;
+                    Console.WriteLine("event crowd: shadow detected avatars=" + count
+                        + " baseline=" + this.eventCrowd.LastEnterBaseline
+                        + " sensitivity=" + config.Sensitivity
+                        + " (no action)");
+                } else {
+                    this.eventCrowdActive = true;
+                    Console.WriteLine("event crowd: detected avatars=" + count
+                        + " baseline=" + this.eventCrowd.LastEnterBaseline
+                        + ", stopping loiter and sitting at the edge");
+                    this.StopLoiterForEvent();
+                    if (this.mclient.Self.SittingOn == 0 && !this.dancing
+                            && this.followTargetId == UUID.Zero) {
+                        this.sitChairAtEdge();
+                    }
+                }
+            } else if (transition == EventCrowdTransition.Exited) {
+                if (this.eventCrowdShadowActive) {
+                    this.eventCrowdShadowActive = false;
+                    Console.WriteLine("event crowd: shadow ended avatars=" + count);
+                }
+                this.eventCrowdActive = false;
+                Console.WriteLine("event crowd: ended avatars=" + count);
+            } else if (this.eventCrowdActive) {
+                // イベント中は自律うろうろを回さない (明示の頼みは除く)
+                if (this.loiter && !this.explicitLoiter) this.StopLoiterForEvent();
+            }
+        }
+
+        // オーナーの「イベントじゃない」による誤検知の解除。
+        // 通知とは別機能で、オーナーがその場で言ったときだけ
+        // 通常へ戻す手段として残す (2027-01-01、通知廃止と同時に
+        // 残す判断)。
+        // 本人確認は既存のオーナー判定 (OwnerIdentity: UUID優先、
+        // 未設定時は名前) と同じ基準で、フレーズ自体は合言葉では
+        // ない (本人が言ったときだけ効く)。公開チャットでも受け
+        // 付けるが、効くのは本人の発言だけなので、周囲が真似を
+        // しても何も起きない。イベント中でなければ何もしない。
+        internal static bool IsEventCrowdOverridePhrase(string? message) {
+            if (string.IsNullOrWhiteSpace(message)) return false;
+            string m = message.Trim();
+            return m.Contains("イベントじゃない")
+                || m.Contains("イベントではない")
+                || string.Equals(m, "not an event", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool TryEventCrowdOverride(UUID fromUUID, string fromName,
+                string message, int type) {
+            if (!IsEventCrowdOverridePhrase(message)) return false;
+            if (!OwnerIdentity.Matches(fromUUID, fromName, this.owner, this.ownerUuid))
+                return false;
+            if (!this.eventCrowd.Active) return false;
+            bool wasShadow = this.eventCrowdShadowActive;
+            this.eventCrowd.ForceExit(DateTime.UtcNow);
+            this.eventCrowdActive = false;
+            this.eventCrowdShadowActive = false;
+            Console.WriteLine("event crowd: owner override, back to normal"
+                + (wasShadow ? " (was shadow)" : ""));
+            string mes = this.lang.Language == "en"
+                ? "Got it, not an event. I'm back to normal."
+                : "わかった、イベントじゃないんだね。通常に戻るね。";
+            this.mclient.Say(fromUUID, mes, 0, type);
+            return true;
+        }
+
+        private void StopLoiterForEvent() {
+            if (!this.loiter) return;
+            this.loiter = false;
+            this.loiterTargetPos = null;
+            this.mclient.Self.AutoPilotCancel();
+        }
+
+        // 集まりの重心から一番遠い椅子に座る (端っこで座る)。
+        // 椅子がなければ通常の近い椅子、それもなければその場で
+        // idle に倒す (探し回ってうろうろし続けない)。
+        private void sitChairAtEdge() {
+            var sim = this.mclient.Network.CurrentSim;
+            if (sim == null) return;
+            Vector3 me = this.mclient.Self.SimPosition;
+            var avatars = sim.ObjectsAvatars.Values.Where(av =>
+                av.ID != this.mclient.Self.AgentID
+                && Vector3.Distance(av.Position, me) <= 20).ToList();
+            Vector3 centroid = me;
+            if (avatars.Count > 0) {
+                centroid = new Vector3(
+                    avatars.Average(a => a.Position.X),
+                    avatars.Average(a => a.Position.Y),
+                    avatars.Average(a => a.Position.Z));
+            }
+            string[] keywords = { "Chair", "Stool", "Bench", "Sofa" };
+            var prims = sim.ObjectsPrimitives.Values.Where(
+                prim => prim.ParentID == 0 && prim.Position != Vector3.Zero
+                        && Vector3.Distance(prim.Position, me) < 20).ToList();
+            this.RequestObjectProperties(prims, 100);
+            var candidates = new List<Primitive>();
+            var metrics = new List<(float, float)>();
+            foreach (var prim in prims) {
+                string name = prim.Properties?.Name ?? "";
+                if (!Array.Exists(keywords, k =>
+                        name.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+                candidates.Add(prim);
+                metrics.Add((Vector3.Distance(prim.Position, me),
+                    Vector3.Distance(prim.Position, centroid)));
+            }
+            int idx = EventCrowdWatch.ChooseEdgeChair(metrics, 20f);
+            if (idx >= 0) {
+                // オブジェクト名は外部文字列なのでログに出さない。
+                Console.WriteLine("event crowd: sitting on edge chair");
+                this.RequestSitAndVerify(candidates[idx].ID, UUID.Zero, 0, "sit_chair");
+            } else {
+                Console.WriteLine("event crowd: no edge chair, falling back");
+                this.sitChair(holdPosture: false);
+            }
+        }
+
         void chatModeCommand(UUID fromUUID, string fromName, string message ,int type) {
             string mes = "";
             this.chatModeManualUntil = DateTime.UtcNow.AddHours(1);
@@ -2472,6 +2669,7 @@ namespace SecondBot.Client {
             }
             try {
                 this.AutoChatMode();
+                this.CheckEventCrowd();
                 this.AutonomousBehavior();
             } catch (Exception ex) {
                 Console.WriteLine("behavior: " + ex.Message);
@@ -2485,6 +2683,7 @@ namespace SecondBot.Client {
             // 混雑・サンドボックス・ランダム発言OFF・ダンス中・追従中は振らない。
             try {
                 bool nudgeBlocked = !this.randomChat || this.quietMode
+                    || this.eventCrowdActive
                     || !placeAllowsRandom || this.dancing || this.followTargetId != UUID.Zero
                     || !this.mclient.Network.Connected;
                 bool partnerNearby = false;
@@ -2510,7 +2709,8 @@ namespace SecondBot.Client {
             } catch (Exception ex) {
                 Console.WriteLine("greet: " + ex.Message);
             }
-            if (this.randomChat && !this.quietMode && placeAllowsRandom) {
+            if (this.randomChat && !this.quietMode && placeAllowsRandom
+                    && !this.eventCrowdActive) {
                 TimeSpan d = DateTime.Now - this.lastChatDateTime;
                 if (d.TotalSeconds > Constants.RANDOM_CHAT_TIMER
                         && !RandomSpeechPicker.IsQuiet(DateTime.Now,
@@ -2878,6 +3078,12 @@ namespace SecondBot.Client {
                 || string.Equals(place.Kind, "sandbox", StringComparison.OrdinalIgnoreCase));
             if (this.quietMode && !inSandbox) {
                 // イベント中は座る・立つ・ぼーっとするだけにする
+                actions = actions.FindAll(a => a == "sit_chair" || a == "stand" || a == "idle");
+                if (actions.Count == 0) actions = new List<string> { "idle" };
+            }
+            if (this.eventCrowdActive && !inSandbox) {
+                // イベント混雑中はうろうろを始めない。端で座るか、
+                // 立つ・ぼーっとするだけにする (つな発案)。
                 actions = actions.FindAll(a => a == "sit_chair" || a == "stand" || a == "idle");
                 if (actions.Count == 0) actions = new List<string> { "idle" };
             }

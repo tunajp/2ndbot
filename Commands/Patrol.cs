@@ -52,6 +52,14 @@ namespace SecondBot.Client {
         // 会話で使う別名 (任意)。確認要約・候補一覧には最初の別名を
         // 優先して出し、正式名を出したくない場所に使える。
         public List<string> Aliases { get; set; } = new List<string>();
+        // イベントエリア向け: 人が増えてきたらイベント開始と判断し、
+        // うろうろを止めて端っこで座り、ランダム発言も止める
+        // (EventCrowdWatch)。既定 false で、運用者がイベント開催地
+        // と分かっている場所だけ true にする。公開版既定は安全側
+        // (全場所 false のサンプル) のまま。
+        // 全体設定 event-crowd.json の mode (既定 off) も有効な
+        // ときだけ働く (場所フラグと全体設定の両方が必要)。
+        public bool EventSitOnCrowd { get; set; } = false;
     }
 
     // 会話で頼める既知場所。Destination は Sim/X/Y/Z 形式で、

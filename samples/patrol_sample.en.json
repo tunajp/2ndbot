@@ -28,6 +28,8 @@
       "Askable": false,
       "_comment_Aliases": "Optional conversational aliases, e.g. [\"usual\"]. The first alias is shown in confirmations and candidate lists instead of the formal name",
       "Aliases": [],
+      "_comment_EventSitOnCrowd": "For event venues (optional, default false). At a true place, when the number of nearby avatars rises, the BOT judges that an event is starting: it stops wandering, sits on a chair at the edge, and stops random speech. It returns to normal when the crowd thins. Places that are always crowded can cause false detections, so set true only for places you know host events. It only acts while the global event-crowd.json mode is also enabled",
+      "EventSitOnCrowd": false,
       "_comment_Actions": "Things the BOT can do at this place. Autonomous behavior picks by mood: idle = do nothing / loiter = wander / sit_chair = sit on a chair / sit_pad = sit on a dance pad / stand = stand / build = make objects in a sandbox",
       "Actions": [
         "idle",
