@@ -499,7 +499,7 @@ namespace SecondBot.Client {
                 }
             };
             this.standupcommand = new StandupCommand(this.mclient);
-            this.teleportcommand = new TeleportCommand(this.mclient);
+            this.teleportcommand = new TeleportCommand(this.mclient, this.lang);
             this.movecommand = new MoveCommand(this.mclient);
             this.animationcommand = new AnimationCommand(this.mclient);
             this.createnotecardcommand = new CreateNotecardCommand(this.mclient, this.botData, this.nicknames.Count > 0 ? this.nicknames[0] : this.firstname, this.lang);

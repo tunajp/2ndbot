@@ -320,6 +320,9 @@ public class UnitTests {
     public void ConfigLeftovers2() => ConfigLeftovers2Tests.Run();
 
     [Fact]
+    public void TeleportCommand() => TeleportCommandTests.Run();
+
+    [Fact]
     [Trait("Category", "Integration")]
     public async Task VoiceTransportLoopback() => await VoiceTransportTests.RunAsync();
 }
